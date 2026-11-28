@@ -140,7 +140,7 @@ code,
   font-size: 11px;
 }
 .eyelabel {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.105em;
   font-weight: 500;
@@ -674,14 +674,14 @@ main {
 }
 .rowIdentity small,
 code {
-  font: 10px/1.6 var(--mono);
+  font: 12px/1.5 var(--mono);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .eco {
-  font: 10px var(--mono);
+  font: 11px var(--mono);
   color: var(--dim);
   max-width: 108px;
   overflow: hidden;
