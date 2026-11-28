@@ -180,6 +180,14 @@ pub fn tracked(project: &Path, relative: &str, cancel: &AtomicBool) -> Option<&'
         return Some("Git executable unavailable for index verification.");
     };
     let mut git = Command::new(executable);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A GUI process has no console to inherit. Keep read-only Git checks
+        // from opening a console window for every candidate in a repository.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        git.creation_flags(CREATE_NO_WINDOW);
+    }
     // Ignore ambient repository/index overrides and injected command config.
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().get(..4).is_some_and(|prefix| {
