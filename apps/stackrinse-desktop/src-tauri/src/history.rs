@@ -12,7 +12,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -405,7 +405,7 @@ impl HistoryStore {
              PRAGMA secure_delete = ON;
              PRAGMA synchronous = FULL;",
         ))?;
-        migrate(&mut db)?;
+        migrate(&mut db, &self.0)?;
         // These are 4 KiB pages, including SQLite bookkeeping. Rollback journals
         // are transient and may use additional space during a transaction.
         let page_size: i64 = sql(db.pragma_query_value(None, "page_size", |r| r.get(0)))?;
@@ -517,7 +517,7 @@ impl HistoryStore {
     }
 }
 
-fn migrate(db: &mut Connection) -> Result<()> {
+fn migrate(db: &mut Connection, directory: &Path) -> Result<()> {
     let version =
         |db: &Connection| sql(db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)));
     let empty_schema = |db: &Connection| {
@@ -528,8 +528,18 @@ fn migrate(db: &mut Connection) -> Result<()> {
         )
     };
     if version(db)? == 0 {
+        // Page layout must be configured before BEGIN IMMEDIATE. Coordinate
+        // that pre-transaction step across simultaneous first launches.
+        let init_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join("history-init.lock"))
+            .map_err(|error| error.to_string())?;
+        fs2::FileExt::lock_exclusive(&init_lock).map_err(|error| error.to_string())?;
         // SQLite fixes its page layout when the first write transaction begins.
-        if empty_schema(db)? {
+        if version(db)? == 0 && empty_schema(db)? {
             sql(db.execute_batch("PRAGMA page_size = 4096; PRAGMA auto_vacuum = FULL;"))?;
         }
         let transaction = sql(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
