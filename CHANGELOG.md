@@ -18,6 +18,8 @@ First public alpha of the StackRinse desktop workbench and source-built CLI.
 
 ### Distribution and limits
 
+- Serialize initial SQLite page setup across simultaneous launches. Windows Git index checks run without opening a console. Inventory paths and labels use larger type.
+
 - Windows x64 ZIP with an unsigned desktop executable, embedded frontend, launch instructions, dependency notices, build provenance and SHA-256 verification. WebView2 Evergreen is required.
 - Actual cleanup, quarantine, restoration and permanent deletion are unavailable. Measured files do not establish recoverable disk space.
 
