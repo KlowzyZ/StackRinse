@@ -154,6 +154,15 @@ fn concurrent_creation_and_records_do_not_lose_updates() {
     });
     let store = HistoryStore(dir.path().into());
     assert_eq!(store.list().unwrap().entries.len(), 4);
+    let vacuum: i64 = store
+        .connect()
+        .unwrap()
+        .pragma_query_value(None, "auto_vacuum", |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        vacuum, 1,
+        "concurrent initialization must retain FULL auto-vacuum"
+    );
 }
 
 #[test]
