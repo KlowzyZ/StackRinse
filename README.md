@@ -4,9 +4,9 @@
 
 StackRinse is an open-source developer storage workbench by KLOWZY. Choose a workspace to see how much of its logical storage goes to dependencies, build outputs, and caches. Find the largest projects and inspect artifact evidence before deciding what you might rebuild.
 
-![StackRinse desktop interface showing measured storage and its artifact breakdown](docs/screenshots/sprint8/overview-dark.png)
+![StackRinse on Windows showing 27 MiB of artifacts across eleven synthetic projects](docs/screenshots/windows-alpha/dark.png)
 
-*Interface capture using a synthetic workspace and the browser test bridge.*
+*The Windows portable app measured this synthetic workspace on NTFS. [Light appearance](docs/screenshots/windows-alpha/light.png) · [Dry-run review](docs/screenshots/windows-alpha/dry-run.png) · [Scan comparison](docs/screenshots/windows-alpha/comparison.png)*
 
 - **Measure.** Break down observed bytes by artifact type or ecosystem, with reviewable and protected totals.
 - **Understand.** Explore detection evidence, rebuild implications, and project protection.
@@ -16,7 +16,7 @@ StackRinse is an open-source developer storage workbench by KLOWZY. Choose a wor
 
 ## Download and run on Windows
 
-1. Open [GitHub Releases](https://github.com/KlowzyZ/StackRinse/releases) and download the alpha's Windows x64 portable ZIP and `SHA256SUMS.txt` when published.
+1. Download the [Windows x64 portable ZIP](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip) and [SHA256SUMS.txt](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) from the [alpha release](https://github.com/KlowzyZ/StackRinse/releases/tag/v0.1.0-alpha.1).
 2. Compare the ZIP hash with `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256 <path-to-zip>`. Extract the ZIP.
 3. Make sure Microsoft Edge WebView2 Evergreen Runtime is installed on your x64 Windows 10 or 11 machine. [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
 4. Open `StackRinse.exe`. The unsigned alpha may trigger a Windows reputation warning. Follow your organization's policy for unsigned applications.

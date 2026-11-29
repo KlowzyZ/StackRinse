@@ -9,3 +9,5 @@ For a core or CLI change, start with `cargo test --locked`. Full workspace check
 Run `cargo fmt --all -- --check`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`. For desktop changes, run the frontend build and interaction tests. Include a redacted screenshot when the interface changes. In your pull request, list the platforms and paths you exercised and identify any that still need testing.
 
 Contributions are distributed under the MIT license.
+
+For Windows release regressions, identify the portable ZIP version, Windows build, WebView2 version and filesystem. Include the smallest synthetic workspace that shows the problem. The [Windows qualification record](docs/releases/windows-qualification.md) lists the configurations already exercised.
