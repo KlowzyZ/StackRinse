@@ -1,6 +1,9 @@
 """Time read-only scans over a repeatable, freshly generated temporary tree."""
 import argparse
 import json
+import os
+import select
+import signal
 import platform
 import shutil
 import statistics
@@ -61,6 +64,52 @@ def without_rule_provenance(report):
     return report
 
 
+def measure_process(command):
+    """Measure the exact child with wait4, avoiding cumulative process RSS."""
+    start = time.perf_counter()
+    pid = os.posix_spawn(command[0], command, os.environ)
+    _, status, usage = os.wait4(pid, 0)
+    elapsed = time.perf_counter() - start
+    if os.waitstatus_to_exitcode(status) != 0:
+        raise RuntimeError(f"Scan failed with wait status {status}")
+    return elapsed, usage.ru_maxrss
+
+
+def measure_cancellation(executable, root):
+    import pty
+
+    master, terminal = pty.openpty()
+    try:
+        with tempfile.TemporaryFile() as output, subprocess.Popen(
+            [executable, "scan", root, "--verbose", "--json"], stdout=output, stderr=terminal
+        ) as child:
+            os.close(terminal)
+            terminal = None
+            if not select.select([master], [], [], 5)[0]:
+                child.kill()
+                raise RuntimeError("The scan did not provide terminal progress")
+            if b"directories" not in os.read(master, 8192):
+                child.kill()
+                raise RuntimeError("Expected scan progress before sending SIGINT")
+            start = time.perf_counter()
+            child.send_signal(signal.SIGINT)
+            try:
+                code = child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+            elapsed = time.perf_counter() - start
+            output.seek(0)
+            report = json.load(output)
+            if code != 130 or not report["cancelled"] or report["totals"]["reviewable_bytes"]:
+                raise RuntimeError("Cancellation did not disable review")
+            return {"seconds_to_exit": elapsed, "directories_visited": report["directories"]}
+    finally:
+        os.close(master)
+        if terminal is not None:
+            os.close(terminal)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="compiled stackrinse executable")
@@ -75,7 +124,11 @@ def main():
                         help="directory containing tool-generated dart, composer, gradle, python and bun fixtures")
     parser.add_argument("--copies", type=positive, default=32,
                         help="number of nested workspaces in mixed mode")
+    parser.add_argument("--linux-resources", action="store_true",
+                        help="collect per-process peak RSS and three cancellation samples on Linux")
     args = parser.parse_args()
+    if args.linux_resources and platform.system() != "Linux":
+        parser.error("--linux-resources requires Linux")
     binary = args.binary.resolve(strict=True)
     binaries = {"current": binary}
     if args.baseline:
@@ -103,6 +156,7 @@ def main():
         # Validate before timing and warm the same fixture for both binaries.
         reports = {}
         samples = {label: [] for label in binaries}
+        peaks = {label: [] for label in binaries}
         for label, executable in binaries.items():
             report = json.loads(subprocess.check_output([executable, "scan", root, "--json"]))
             if args.mixed_fixtures:
@@ -129,9 +183,19 @@ def main():
         order = list(binaries)
         for run in range(args.runs):
             for label in order if run % 2 == 0 else reversed(order):
-                start = time.perf_counter()
-                subprocess.run([binaries[label], "scan", root, "--quiet"], check=True)
-                samples[label].append(time.perf_counter() - start)
+                command = [binaries[label], "scan", root, "--quiet"]
+                if args.linux_resources:
+                    elapsed, rss = measure_process(command)
+                    peaks[label].append(rss)
+                else:
+                    start = time.perf_counter()
+                    subprocess.run(command, check=True)
+                    elapsed = time.perf_counter() - start
+                samples[label].append(elapsed)
+        cancellations = {
+            label: [measure_cancellation(binary, root) for _ in range(3)]
+            for label, binary in binaries.items()
+        } if args.linux_resources else {}
         print(json.dumps({
             "platform": platform.platform(),
             "fixture": "mixed" if args.mixed_fixtures else "node",
@@ -152,6 +216,8 @@ def main():
                     "logical_bytes": reports[label]["totals"]["logical_bytes"],
                     "warm_scan_seconds": samples[label],
                     "median_seconds": statistics.median(samples[label]),
+                    **({"max_rss_kib": max(peaks[label]), "cancellation": cancellations[label]}
+                       if args.linux_resources else {}),
                 } for label, exe in binaries.items()
             },
         }, indent=2))

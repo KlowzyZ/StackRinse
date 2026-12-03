@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
@@ -57,6 +57,7 @@ export function ScanLocations({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [pendingAll, setPendingAll] = useState(false);
   const [validation, setValidation] = useState<{ key: string; rows: FolderStatus[]; error: string } | null>(null);
   const workspaces = settings.workspaces ?? [];
   const chosenWorkspaces = workspaces.filter((w) => workspaceIds.includes(w.id));
@@ -71,6 +72,14 @@ export function ScanLocations({
   const invalid = checked?.rows.some((row) => !row.canonical) || !!checked?.error;
   const unique = checked?.rows.filter((row) => row.canonical && !row.problem).length ?? 0;
   const locked = busy || picking;
+  useEffect(() => {
+    if (!pendingAll || !inventory || mode !== "all_drives") return;
+    setPendingAll(false);
+    setSelection({
+      ...selection,
+      drives: inventory.volumes.flatMap((v) => v.autoEligible && v.selection ? [v.selection] : []),
+    });
+  }, [inventory, mode, pendingAll, selection, setSelection]);
 
   useEffect(() => {
     if (!native || driveMode || key === "[]") return;
@@ -88,16 +97,19 @@ export function ScanLocations({
   function acceptFolders(picked: string[], replace = false) {
     replaceFolders([...new Set([...(replace ? [] : folderList), ...picked])]);
   }
+  const onDrop = useRef(acceptFolders);
+  onDrop.current = acceptFolders;
+  const dropEnabled = native && !locked && (mode === "folders" || editing !== null);
   useEffect(() => {
-    if (!native || locked || (mode !== "folders" && !editing)) return;
+    if (!dropEnabled) return;
     let live = true;
-    const registration = getCurrentWebview().onDragDropEvent(({ payload }) => {
+    const registration = Promise.resolve().then(() => getCurrentWebview().onDragDropEvent(({ payload }) => {
       if (!live) return;
       setDragging(payload.type === "enter" || payload.type === "over");
-      if (payload.type === "drop") acceptFolders(payload.paths);
-    }).catch(() => () => {});
+      if (payload.type === "drop") onDrop.current(payload.paths);
+    })).catch(() => () => {});
     return () => { live = false; void registration.then((off) => off()); };
-  });
+  }, [dropEnabled]);
   async function pick(replace = false) {
     if (!native) return error("Open the desktop application to choose local folders.");
     setPicking(true);
@@ -112,6 +124,8 @@ export function ScanLocations({
   }
 
   function selectMode(next: Mode) {
+    if (next === mode && !editing) return;
+    setPendingAll(next === "all_drives" && !inventory);
     setEditing(null);
     setConfirmDelete(false);
     setDragging(false);
@@ -124,6 +138,7 @@ export function ScanLocations({
     });
   }
   function loadRecent(recent: RecentScan) {
+    setPendingAll(false);
     setEditing(null);
     const { kind } = recent;
     if (kind.mode === "project") return;
@@ -298,6 +313,7 @@ export function ScanLocations({
               A selected workspace was removed.{" "}
               <button className="linkBtn" onClick={() => setSelection({ ...selection, workspaceIds: chosenWorkspaces.map((w) => w.id) })}>Refresh selection</button>
             </p>}
+            {!!workspaceFolders.length && <h3 className="workspaceFoldersHeading">Folders in this scan</h3>}
             {folderRows(false)}
           </>)}
         </section>
@@ -310,7 +326,8 @@ export function ScanLocations({
             {invalid && <p className="locationProblem">Remove unavailable locations before scanning.</p>}
             <p><ShieldCheck size={16} /> {driveMode
               ? "Skips protected system locations, links, mounted volumes, and cloud placeholders."
-              : "Finds developer artifacts in the folders you choose. Project files stay untouched."}
+              : mode === "workspaces" ? "Overlapping folders are scanned once."
+                : "Folder selection is temporary. Save a workspace to reuse it."}
             </p>
             <button className="primary" disabled={!canStart} onClick={startSelection}><ScanLine size={17} /> Start scan</button>
             {mode === "folders" && !!count && <button className="linkBtn" disabled={locked || !!invalid} onClick={() => editWorkspace()}>Save selection as workspace</button>}

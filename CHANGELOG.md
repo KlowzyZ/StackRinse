@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-alpha.1
+
+- Add New scan with Windows volume selection, all-fixed-drive scans, temporary folders, and saved workspaces.
+- Report native drive capacity, live scan scope, logical observations, warnings, policy skips, and cancellation.
+- Add file-manager and copy-path actions, project rescans, path exclusions, and chart drill-down.
+- Migrate saved folders into a workspace and persist versioned scope metadata for comparisons.
+- Keep production scanning and review read-only.
+
 ## [0.1.0-alpha.1]
 
 First public alpha of the StackRinse desktop workbench and source-built CLI.

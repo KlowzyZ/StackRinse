@@ -91,4 +91,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Smoke-test the extracted app in native Windows
-        run: .github/release/smoke-windows.ps1
+        id: smoke
+        run: |
+          .github/release/smoke-windows.ps1
+          if (Test-Path "$env:RUNNER_TEMP/stackrinse-windows-native.png") {
+            'capture=true' | Add-Content $env:GITHUB_OUTPUT
+          }
+      - name: Retain verified native scan screen capture
+        if: steps.smoke.outputs.capture == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: StackRinse-Windows-native-scan-screen
+          path: ${{ runner.temp }}/stackrinse-windows-native.png
+          retention-days: 14

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bytes, type Report } from "./model";
+import type { ScopeKind } from "./scan-model";
 
 export interface HistoryEntry {
   id: number;
@@ -8,6 +9,8 @@ export interface HistoryEntry {
   duration_ms: number;
   scope_key: string;
   discovery_rule_version: number;
+  traversal_policy_version?: number;
+  skipped?: number;
   root_hint: string;
   root_count: number;
   project_count: number;
@@ -28,6 +31,8 @@ export interface HistoryDetail {
   entry: HistoryEntry;
   roots: string[];
   exclusions: string[];
+  kind?: ScopeKind;
+  protected_projects?: string[];
   warnings: string[];
   ecosystems: Record<string, number>;
   categories: Record<string, number>;

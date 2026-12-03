@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(last.skipped, report.skipped);
         assert_eq!(last.warnings, 0);
         assert_eq!(
-            fs::read(target.join("Mañana/node_modules/sample/package.json")).unwrap(),
+            fs::read(target.join("Mañana/node_modules/.package-lock.json")).unwrap(),
             b"{}"
         );
 

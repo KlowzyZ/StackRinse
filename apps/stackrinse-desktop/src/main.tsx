@@ -489,7 +489,7 @@ function App() {
                   <strong><Activity size={16} /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
                   <p>{cancelling ? "Waiting for the current filesystem operation to return." : progress?.activeRoot || "Checking selected locations…"}</p>
                 </div>
-                <progress aria-label="Scan in progress" />
+                <div className="scanPulse" role="progressbar" aria-label="Scan in progress"><span /></div>
                 <p className="mono" title={progress?.activeDirectory}>{progress?.activeDirectory}</p>
                 <dl>
                   {[

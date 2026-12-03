@@ -14,6 +14,8 @@ StackRinse is an open-source developer storage workbench by KLOWZY. Choose a wor
 
 **First public alpha · v0.1.0-alpha.1.** StackRinse supports read-only discovery and dry-run review only. Actual cleanup, quarantine, restoration and permanent deletion are unavailable. Observed logical bytes measure file lengths and carry no guarantee of recoverable disk space. [Changelog](CHANGELOG.md) · [Alpha release notes](docs/releases/v0.1.0-alpha.1.md) · [Screenshot gallery](docs/visual-audit.md)
 
+**Development preview · v0.2.0-alpha.1.** Open **New scan** to select folders, Windows drives, all eligible fixed drives, or saved workspaces. StackRinse reports observed logical artifact sizes separately from Windows drive capacity. [Scan scope](docs/scan-scope.md) · [Screenshots](docs/screenshots/README.md) · [Candidate notes](docs/releases/v0.2.0-alpha.1.md)
+
 ## Download and run on Windows
 
 1. Download the [Windows x64 portable ZIP](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip) and [SHA256SUMS.txt](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) from the [alpha release](https://github.com/KlowzyZ/StackRinse/releases/tag/v0.1.0-alpha.1).

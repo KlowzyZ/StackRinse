@@ -1,3 +1,4 @@
+import { modeName } from "./scan-model";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowLeft,
@@ -499,6 +500,14 @@ function DetailPanel({
         <>
           <details className="historyDisclosure" open={!entry.complete}>
             <summary>Scope and warnings</summary>
+            {detail.kind && <p>{modeName[detail.kind.mode]} scan
+              {detail.kind.mode === "workspaces" && " · " + detail.kind.ids.length + " saved workspaces"}
+              {"volumes" in detail.kind && " · " + detail.kind.volumes.map((v) => v.root).join(", ")}
+            </p>}
+            {!!entry.traversal_policy_version && <p>Traversal policy v{entry.traversal_policy_version}
+              {!!entry.skipped && " · " + entry.skipped.toLocaleString() + " policy skips"}
+            </p>}
+            {!!detail.protected_projects?.length && <p>{detail.protected_projects.length} protected location preferences</p>}
             <h3>Scanned roots</h3>
             <ul className="scopePaths">
               {detail.roots.map((path) => (

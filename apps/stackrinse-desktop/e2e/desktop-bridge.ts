@@ -16,6 +16,7 @@ export async function connectDesktop(
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
     volumes?: VolumeInventory;
     folders?: string[];
+    onScan?: (request: ScanRequest) => void;
     pickFolder?: () => Promise<boolean>;
     scanReport?: () => Report;
     historyError?: () => boolean;
@@ -151,6 +152,7 @@ export async function connectDesktop(
             settings.protectedProjects.push(String(args.path));
           break;
         case "scan": {
+          options.onScan?.(args.request as ScanRequest);
           if (options.waitForCancel) {
             return new Promise((resolve) => {
               finishScan = () =>
@@ -265,20 +267,31 @@ export async function connectDesktop(
   );
   await page.addInitScript(() => {
     let handle = 0;
+    const callbacks = new Map<number, (payload: unknown) => void>();
+    const listeners = new Map<string, number>();
     Object.assign(window, {
+      emitStackRinseEvent(event: string, payload: unknown) {
+        const handler = listeners.get(event);
+        if (handler !== undefined) callbacks.get(handler)?.({ event, payload });
+      },
       __TAURI_INTERNALS__: {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-        invoke: (command: string, args = {}) =>
-          (
+        invoke: (command: string, args: Record<string, unknown> = {}) => {
+          if (command === "plugin:event|listen") listeners.set(String(args.event), Number(args.handler));
+          return (
             window as unknown as {
               stackrinseTestInvoke: (
                 cmd: string,
                 args: object,
               ) => Promise<unknown>;
             }
-          ).stackrinseTestInvoke(command, args),
-        transformCallback: () => ++handle,
-        unregisterCallback() {},
+          ).stackrinseTestInvoke(command, args);
+        },
+        transformCallback(callback: (payload: unknown) => void) {
+          callbacks.set(++handle, callback);
+          return handle;
+        },
+        unregisterCallback(id: number) { callbacks.delete(id); },
       },
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
     });
