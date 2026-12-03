@@ -11,7 +11,7 @@ pub fn linked(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
+        if meta.file_attributes() & (0x400 | 0x1000 | 0x40000 | 0x400000) != 0 {
             return true;
         }
     }
@@ -63,17 +63,46 @@ pub fn system_path(path: &Path) -> bool {
             std::path::Component::Normal(v) => Some(v.to_string_lossy().to_ascii_lowercase()),
             _ => None,
         });
-        matches!(
-            first.as_deref(),
-            Some(
-                "windows"
-                    | "program files"
-                    | "program files (x86)"
-                    | "programdata"
-                    | "system volume information"
-                    | "$recycle.bin"
+        use std::sync::OnceLock;
+        static SYSTEM_DIRECTORY: OnceLock<Option<String>> = OnceLock::new();
+        let system = SYSTEM_DIRECTORY.get_or_init(|| {
+            let mut path = [0u16; 32768];
+            let size = unsafe {
+                windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(
+                    path.as_mut_ptr(),
+                    path.len() as u32,
+                )
+            } as usize;
+            (size > 0 && size < path.len()).then(|| {
+                let system = String::from_utf16_lossy(&path[..size]);
+                system
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+            })
+        });
+        (first.is_some() && first.as_ref() == system.as_ref())
+            || matches!(
+                first.as_deref(),
+                Some(
+                    "windows"
+                        | "program files"
+                        | "program files (x86)"
+                        | "programdata"
+                        | "system volume information"
+                        | "$recycle.bin"
+                        | "recycler"
+                        | "recovery"
+                        | "boot"
+                        | "windows.old"
+                        | "$windows.~bt"
+                        | "$windows.~ws"
+                        | "efi"
+                        | "perflogs"
+                        | "documents and settings"
+                )
             )
-        )
     }
 }
 
@@ -104,10 +133,32 @@ fn same_basename(name: &std::ffi::OsStr, excluded: &std::ffi::OsStr) -> bool {
     name == excluded
 }
 
+pub fn within(path: &Path, ancestor: &Path) -> bool {
+    #[cfg(not(windows))]
+    return path.starts_with(ancestor);
+    #[cfg(windows)]
+    {
+        let mut child = path.components();
+        ancestor.components().all(|part| {
+            child
+                .next()
+                .is_some_and(|next| same_basename(next.as_os_str(), part.as_os_str()))
+        })
+    }
+}
+
+pub fn drive_discovery_skip(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        ["AppData", "Local Settings"]
+            .iter()
+            .any(|excluded| same_basename(name, std::ffi::OsStr::new(excluded)))
+    })
+}
+
 pub fn excluded(path: &Path, opts: &ScanOptions) -> bool {
     opts.exclusions.iter().any(|e| {
         if e.is_absolute() {
-            path.starts_with(e)
+            within(path, e)
         } else {
             // Traversal checks every visited directory. Keep case folding on
             // the current entry so an outside ancestor (such as AppData/Local)

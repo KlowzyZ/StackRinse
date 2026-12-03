@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connectDesktop } from "./desktop-bridge";
+import { connectDesktop, startFolderScan } from "./desktop-bridge";
 import { scanFixture } from "./workspace";
 
 test("shows the measured ecosystem and separates historical rule versions", async ({
@@ -31,7 +31,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
           : fixture.rescan(),
     });
     await page.goto("/");
-    await nav("Scan folders").click();
+    await startFolderScan(page);
     await expect(page.getByText("Inventory measured")).toBeVisible();
     legacy = false;
 
@@ -39,7 +39,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
     for (const name of ["package_config.json", "package_graph.json"]) {
       put("pub-client/.dart_tool/" + name, readFileSync(join(markers, name)));
     }
-    await nav("Scan folders").click();
+    await startFolderScan(page);
     await expect(
       page.locator(".projectRow").filter({ hasText: "pub-client" }),
     ).toBeVisible();

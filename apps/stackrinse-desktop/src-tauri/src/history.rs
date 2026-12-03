@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const APPLICATION_ID: i64 = 0x5352_494e;
 const DEFAULT_RETENTION: u32 = 50;
 const MAX_RETENTION: u32 = 100;
@@ -39,6 +39,10 @@ pub struct Summary {
     scope_key: String,
     #[serde(default = "legacy_rule_version")]
     discovery_rule_version: u32,
+    #[serde(default)]
+    traversal_policy_version: u32,
+    #[serde(default)]
+    skipped: u64,
     root_hint: String,
     root_count: usize,
     project_count: usize,
@@ -79,6 +83,10 @@ type Breakdown = BTreeMap<String, u64>;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Inventory {
+    #[serde(default)]
+    kind: stackrinse_core::ScopeKind,
+    #[serde(default)]
+    protected_projects: Vec<PathBuf>,
     roots: Vec<PathBuf>,
     exclusions: Vec<PathBuf>,
     warnings: Vec<String>,
@@ -94,6 +102,8 @@ pub struct Snapshot {
 
 #[derive(Serialize)]
 pub struct Detail {
+    kind: stackrinse_core::ScopeKind,
+    protected_projects: Vec<PathBuf>,
     entry: Entry,
     roots: Vec<PathBuf>,
     exclusions: Vec<PathBuf>,
@@ -205,9 +215,17 @@ impl Snapshot {
                 duration_ms: timing.duration_ms,
                 scope_key: format!("{:x}", Sha256::digest(scope_json)),
                 discovery_rule_version: DISCOVERY_RULE_VERSION,
-                root_hint: report.scope.roots.first().map_or_else(String::new, |root| {
-                    capped_text(&root.to_string_lossy(), 512)
-                }),
+                traversal_policy_version: report.scope.traversal_policy_version,
+                skipped: report.skipped,
+                root_hint: report
+                    .scope
+                    .kind
+                    .volumes()
+                    .and_then(|v| v.first().map(|v| v.root.as_path()))
+                    .or_else(|| report.scope.roots.first().map(PathBuf::as_path))
+                    .map_or_else(String::new, |root| {
+                        capped_text(&root.to_string_lossy(), 512)
+                    }),
                 root_count: report.scope.roots.len(),
                 project_count: report.projects.len(),
                 candidate_count,
@@ -218,6 +236,8 @@ impl Snapshot {
                 totals: report.totals(),
             },
             inventory: Inventory {
+                kind: report.scope.kind.clone(),
+                protected_projects: report.scope.protected_projects.clone(),
                 roots: report.scope.roots.clone(),
                 exclusions: report.scope.exclusions.clone(),
                 warnings: report
@@ -252,6 +272,8 @@ impl Snapshot {
         largest_projects.truncate(DISPLAY_LIMIT);
         Detail {
             entry,
+            kind: self.inventory.kind,
+            protected_projects: self.inventory.protected_projects,
             roots: self.inventory.roots,
             exclusions: self.inventory.exclusions,
             warnings: self.inventory.warnings,
@@ -301,9 +323,12 @@ fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison> {
     if before.summary.discovery_rule_version != after.summary.discovery_rule_version {
         return Err("These scans used different discovery rules. Run a fresh scan to start a comparable series.".into());
     }
+    if before.summary.traversal_policy_version != after.summary.traversal_policy_version {
+        return Err("These scans used different traversal policies.".into());
+    }
     if before.summary.scope_key != after.summary.scope_key {
         return Err(
-            "These scans used different folders, exclusions or protection settings.".into(),
+            "These scans used different scan scopes, exclusions or protection settings.".into(),
         );
     }
     let mut comparison = Comparison {
@@ -568,12 +593,21 @@ fn migrate(db: &mut Connection, directory: &Path) -> Result<()> {
         }
         sql(transaction.commit())?;
     }
-    if version(db)? != SCHEMA_VERSION {
-        return Err("This scan history schema is unsupported. The database was preserved.".into());
-    }
     if sql(db.pragma_query_value(None, "application_id", |r| r.get::<_, i64>(0)))? != APPLICATION_ID
     {
         return Err("Scan history uses an unrecognized database. The file was preserved.".into());
+    }
+    if version(db)? == 1 {
+        // The new scope fields live in versioned JSON payloads. Legacy payloads
+        // keep their existing keys and deserialize with version-zero defaults.
+        let tx = sql(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        if version(&tx)? == 1 {
+            sql(tx.pragma_update(None, "user_version", SCHEMA_VERSION))?;
+        }
+        sql(tx.commit())?;
+    }
+    if version(db)? != SCHEMA_VERSION {
+        return Err("This scan history schema is unsupported. The database was preserved.".into());
     }
     Ok(())
 }

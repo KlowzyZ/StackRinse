@@ -1,7 +1,5 @@
 import { useState } from "react";
 import {
-  FolderPlus,
-  Folder,
   Minus,
   Monitor,
   Moon,
@@ -14,15 +12,15 @@ import type { Settings } from "./model";
 
 export function Preferences({
   settings,
-  choose,
-  remove,
+  removeExclusion,
+  openHistory,
   unprotect,
   save,
   busy,
 }: {
   settings: Settings;
-  choose: () => void;
-  remove: (s: string) => void;
+  removeExclusion: (path: string) => void;
+  openHistory: () => void;
   unprotect: (s: string) => void;
   save: (appearance: Settings["appearance"], names: string[]) => Promise<boolean>;
   busy: boolean;
@@ -30,36 +28,6 @@ export function Preferences({
   const [draft, setDraft] = useState("");
   return (
     <div className="preferences">
-      <section className="panel">
-        <header className="sectionHead">
-          <div>
-            <Folder />
-            Scan roots
-          </div>
-          <button disabled={busy} onClick={choose}>
-            <FolderPlus size={14} />
-            Add folder
-          </button>
-        </header>
-        <p className="prefHint">
-          Discovery only runs inside folders you choose.
-        </p>
-        {settings.roots.map((s) => (
-          <div className="prefRow" key={s}>
-            <code>{s}</code>
-            <button
-              aria-label={"Remove root " + s}
-              disabled={busy}
-              onClick={() => remove(s)}
-            >
-              <Minus size={14} />
-            </button>
-          </div>
-        ))}
-        {!settings.roots.length && (
-          <p className="prefHint">No folders selected.</p>
-        )}
-      </section>
       <section className="panel">
         <header className="sectionHead">
           <div>
@@ -134,6 +102,12 @@ export function Preferences({
             </button>
           </div>
         ))}
+        {(settings.excludedPaths ?? []).map((path) => (
+          <div key={path} className="prefRow">
+            <code>{path}</code>
+            <button disabled={busy} aria-label={"Remove exclusion " + path} onClick={() => removeExclusion(path)}><Minus size={14} /></button>
+          </div>
+        ))}
         <p className="prefHint">
           <b>Project protection preferences</b>
         </p>
@@ -149,6 +123,9 @@ export function Preferences({
         ) : (
           <p className="prefHint">Protect a project from its detail view.</p>
         )}
+      </section>
+      <section className="panel">
+        <header className="sectionHead"><div>Scan history</div><button onClick={openHistory}>Manage retention</button></header>
       </section>
       <section className="panel">
         <header className="sectionHead">

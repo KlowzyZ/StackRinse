@@ -3,6 +3,13 @@ identifier = "workspace-inventory"
 description = "Manage the local inventory, scan history, dry-run previews, and exports through a native save dialog."
 commands.allow = [
     "get_settings",
+    "list_volumes",
+    "pick_folders",
+    "inspect_folders",
+    "edit_workspace",
+    "open_folder",
+    "exclude_location",
+    "remove_location_exclusion",
     "choose_root",
     "remove_root",
     "set_preferences",

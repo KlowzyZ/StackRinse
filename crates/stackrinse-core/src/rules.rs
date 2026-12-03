@@ -159,6 +159,7 @@ fn marker_present(
     options: &ScanOptions,
     volume: &fs::Metadata,
 ) -> io::Result<bool> {
+    let _guard = crate::volumes::pin_drive_directory(artifact)?;
     let mut path = artifact.to_path_buf();
     let mut parts = marker.trim_end_matches('/').split('/').peekable();
     while let Some(part) = parts.next() {
@@ -188,6 +189,13 @@ const CACHE_TAG: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
 fn first_line_matches(path: &Path, signature: &[u8], volume: &fs::Metadata) -> io::Result<bool> {
     let read = || {
+        let _guard = path
+            .parent()
+            .map(crate::volumes::pin_drive_directory)
+            .transpose()?;
+        if fs::symlink_metadata(path).is_ok_and(|meta| policy::linked(&meta)) {
+            return Ok(false);
+        }
         let mut open = fs::OpenOptions::new();
         open.read(true);
         #[cfg(unix)]
@@ -198,8 +206,10 @@ fn first_line_matches(path: &Path, signature: &[u8], volume: &fs::Metadata) -> i
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-            open.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+            };
+            open.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL);
         }
         let file = open.open(path)?;
         let meta = file.metadata()?;

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { connectDesktop } from "./desktop-bridge";
+import { connectDesktop, startFolderScan } from "./desktop-bridge";
 import { scanFixture } from "./workspace";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,9 +47,12 @@ for (const theme of ["dark", "light"])
       await btn("Overview").click();
       await snap("01-first-launch");
       delayed = true;
-      await btn("Scan folders").click();
-      await expect(btn("Choosing folder…")).toBeVisible();
+      await btn("New scan").click();
+      await snap("02-new-scan");
+      await btn("Add folders").click();
+      await expect(btn("Choosing folders…")).toBeVisible();
       await snap("02-folder-picker");
+      await btn("Start scan").click();
       await expect(page.locator(".instrumentFoot")).toContainText(
         "Inventory measured",
       );
@@ -74,7 +77,7 @@ for (const theme of ["dark", "light"])
         ),
         Buffer.alloc(3_500_000),
       );
-      await btn("Scan folders").click();
+      await startFolderScan(page);
       await expect(page.locator(".instrumentFoot")).toContainText(
         "Inventory measured",
       );
@@ -94,7 +97,7 @@ for (const theme of ["dark", "light"])
       await btn("Overview").click();
       await snap("12-compact");
       failed = true;
-      await btn("Scan folders").click();
+      await startFolderScan(page);
       await expect(page.getByRole("alert")).toBeVisible();
       await snap("13-error");
       expect(runtimeErrors).toEqual([]);
@@ -140,7 +143,7 @@ for (const theme of ["dark", "light"])
     try {
       await connectDesktop(more, slow, { waitForCancel: true });
       await appearance();
-      await button("Scan folders").click();
+      await startFolderScan(more);
       await expect(button("Cancel scan")).toBeVisible();
       await snap("14-progress", more);
       await button("Cancel scan").click();
@@ -175,12 +178,12 @@ for (const theme of ["dark", "light"])
           theme,
         );
         await action("Overview").click();
-        await action("Scan folders").click();
+        await startFolderScan(scenarios);
         const warning = scenarios.getByText("1 scan warning", { exact: true });
         await warning.click();
         await snap("16-warning", scenarios);
         await scenarios
-          .locator(".projectRow")
+          .locator(".projectRow:visible")
           .filter({ hasText: "relay-engine" })
           .click();
         await expect(
@@ -189,7 +192,7 @@ for (const theme of ["dark", "light"])
         await snap("17-protected", scenarios);
         await action("Overview").click();
         empty = true;
-        await action("Scan folders").click();
+        await startFolderScan(scenarios);
         await expect(
           scenarios.getByText("No projects discovered", { exact: true }),
         ).toBeVisible();

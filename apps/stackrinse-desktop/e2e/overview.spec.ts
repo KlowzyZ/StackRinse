@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scanFixture } from "./workspace";
-import { connectDesktop } from "./desktop-bridge";
+import { connectDesktop, startFolderScan } from "./desktop-bridge";
 
 let fixture: ReturnType<typeof scanFixture>;
 test.beforeAll(() => {
@@ -24,10 +24,7 @@ test("scan results resize without horizontal overflow", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: /Storage overview/i }),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: /Scan folders/i })
-    .first()
-    .click();
+  await startFolderScan(page);
   await expect(
     page.getByText("atlas-console", { exact: true }).first(),
   ).toBeVisible();
@@ -63,10 +60,7 @@ test("scan results resize without horizontal overflow", async ({ page }) => {
 test("category proportions respond to keyboard selection", async ({ page }) => {
   await connectDesktop(page, fixture);
   await page.goto("/");
-  await page
-    .getByRole("button", { name: /Scan folders/i })
-    .first()
-    .click();
+  await startFolderScan(page);
   const legendItem = page.getByRole("button", { name: /^Dependencies /i });
   await legendItem.focus();
   expect(
@@ -109,10 +103,7 @@ test("filter projects, inspect evidence and review an explicit selection", async
 }) => {
   const calls = await connectDesktop(page, fixture);
   await page.goto("/");
-  await page
-    .getByRole("button", { name: /Scan folders/i })
-    .first()
-    .click();
+  await startFolderScan(page);
   await page.getByRole("button", { name: "Explore", exact: true }).click();
   const search = page.getByRole("textbox", { name: "Search projects" });
   await search.fill("relay");
@@ -151,7 +142,7 @@ test("appearance is restored and exclusions invalidate inventory", async ({
 }) => {
   await connectDesktop(page, fixture);
   await page.goto("/");
-  await page.getByRole("button", { name: "Scan folders" }).click();
+  await startFolderScan(page);
   await expect(page.getByText("Inventory measured")).toBeVisible();
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   await settings.click();
@@ -186,7 +177,7 @@ test("cancelling a scan makes the partial result read-only", async ({
     cancelReady: () => ready,
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Scan folders" }).click();
+  await startFolderScan(page);
   await page.getByRole("button", { name: "History", exact: true }).click();
   const cancel = page.getByRole("button", { name: "Cancel scan" });
   await cancel.click();
@@ -207,7 +198,7 @@ test("web preview explains local access and can dismiss the error", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Scan folders" }).click();
+  await page.getByRole("button", { name: "New scan", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText(
     "Open StackRinse in the desktop app",
   );
@@ -226,32 +217,24 @@ test("dismissing the folder picker leaves discovery idle and preserves an existi
       }),
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Scan folders" }).click();
-  await expect.poll(() => calls.includes("choose_root")).toBe(true);
-  await expect(
-    page.getByRole("button", { name: "Choosing folder…" }),
-  ).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Cancel scan" })).toHaveCount(
-    0,
-  );
+  await page.getByRole("button", { name: "New scan", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add folders", exact: true });
+  await add.click();
+  await expect.poll(() => calls.includes("pick_folders")).toBe(true);
+  await expect(page.getByRole("button", { name: "Choosing folders…" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel scan" })).toHaveCount(0);
   finishPicker(false);
-  await expect(
-    page.getByRole("button", { name: "Scan folders" }),
-  ).toBeEnabled();
+  await expect(add).toBeEnabled();
   expect(calls).not.toContain("scan");
 
-  await page.getByRole("button", { name: "Scan folders" }).click();
-  await expect
-    .poll(() => calls.filter((c) => c === "choose_root").length)
-    .toBe(2);
-  finishPicker(true);
-  await expect(page.getByText("Inventory measured")).toBeVisible();
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const add = page.getByRole("button", { name: "Add folder" });
   await add.click();
-  await expect
-    .poll(() => calls.filter((c) => c === "choose_root").length)
-    .toBe(3);
+  await expect.poll(() => calls.filter((c) => c === "pick_folders").length).toBe(2);
+  finishPicker(true);
+  await page.getByRole("button", { name: "Start scan", exact: true }).click();
+  await expect(page.getByText("Inventory measured")).toBeVisible();
+  await page.getByRole("button", { name: "New scan", exact: true }).click();
+  await add.click();
+  await expect.poll(() => calls.filter((c) => c === "pick_folders").length).toBe(3);
   finishPicker(false);
   await expect(add).toBeEnabled();
   await page.getByRole("button", { name: "Overview", exact: true }).click();
@@ -268,7 +251,7 @@ test("repository protection and partial sizes stay visible while inspecting a fi
   try {
     await connectDesktop(page, guarded);
     await page.goto("/");
-    await page.getByRole("button", { name: "Scan folders" }).click();
+    await startFolderScan(page);
     await expect(page.locator(".instrumentFoot")).toContainText(
       "Partial inventory",
     );
@@ -330,7 +313,7 @@ test("zero-byte categories and epoch manifest dates have explicit values", async
   };
   await connectDesktop(page, { ...fixture, report });
   await page.goto("/");
-  await page.getByRole("button", { name: "Scan folders" }).click();
+  await startFolderScan(page);
   await expect(page.locator(".dialCenter span")).toHaveText("category");
   await page.getByRole("button", { name: /^Build outputs/ }).click();
   await expect(page.locator(".dialCenter strong")).toHaveText("0 B");
@@ -357,7 +340,7 @@ test("page and filter artifact paths, then revise the dry-run selection", async 
     const calls = await connectDesktop(page, several);
     await page.setViewportSize({ width: 640, height: 600 });
     await page.goto("/");
-    await page.getByRole("button", { name: "Scan folders" }).click();
+    await startFolderScan(page);
     await page
       .getByRole("button", { name: /^signal-notebook/ })
       .first()
@@ -421,11 +404,11 @@ test("first launch has one scan action and keyboard detail return restores proje
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Storage overview" })).toBeFocused();
-  const scan = page.getByRole("button", { name: "Scan folders", exact: true });
+  const scan = page.getByRole("button", { name: "New scan", exact: true });
   await expect(scan).toHaveCount(1);
   await expect(page.getByText("Scans run locally", { exact: false })).toBeVisible();
   await expect(page.getByRole("img", { name: "Storage map awaiting scan" })).toHaveCount(0);
-  await scan.click();
+  await startFolderScan(page);
   await expect(page.getByText("Inventory measured")).toBeVisible();
   await page.getByRole("navigation", { name: "Workspace" })
     .getByRole("button", { name: "Projects", exact: true }).click();

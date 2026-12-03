@@ -23,13 +23,16 @@ import {
   type Risk,
 } from "./model";
 import { Empty, ProjectRow, RiskLabel } from "./shared";
+import type { ChartFilter } from "./projects";
 
 type Breakdown = "category" | "ecosystem";
 
 function Distribution({
   entries,
   breakdown,
+  explore,
 }: {
+  explore: (filter: ChartFilter) => void;
   entries: [string, number][];
   breakdown: Breakdown;
 }) {
@@ -133,6 +136,7 @@ function Distribution({
         ) : (
           <p>No artifacts measured.</p>
         )}
+        {selected && <button className="linkBtn" onClick={() => explore({ field: breakdown, value: selected[0] })}>View matching projects <ArrowRight size={14} /></button>}
       </div>
     </div>
   );
@@ -147,13 +151,15 @@ export function Overview({
   lastScan,
   busy,
   savedScan,
+  driveOverview,
 }: {
   report: Report | null;
   roots: number;
   scanning: boolean;
   scanAction: ReactNode;
   open: (p: Project) => void;
-  explore: () => void;
+  explore: (filter?: ChartFilter) => void;
+  driveOverview: ReactNode;
   lastScan: string;
   busy: boolean;
   savedScan: ReactNode;
@@ -220,7 +226,7 @@ export function Overview({
             <p>
               {scanning
                 ? "Your inventory will appear here when the scan finishes."
-                : "Choose a workspace folder to see where dependencies, build outputs, and development caches are taking up space."}
+                : "Choose a drive, folder, or saved workspace to find dependencies, build outputs, and development caches."}
             </p>
             {!scanning && scanAction}
             <span className="introStatus">
@@ -255,6 +261,7 @@ export function Overview({
             </p>
           </div>
         </section>
+        {driveOverview}
         {savedScan}
       </>
     );
@@ -338,6 +345,7 @@ export function Overview({
             key={breakdown}
             entries={data.entries[breakdown]}
             breakdown={breakdown}
+            explore={explore}
           />
         </div>
         <footer className="instrumentFoot">
@@ -349,6 +357,7 @@ export function Overview({
           <span>{partial ? "Partial inventory" : "Inventory measured"}</span>
           <span className="footRight">
             {roots} scan {roots === 1 ? "root" : "roots"}
+            {!!report.skipped && ` · ${report.skipped.toLocaleString()} policy skips`}
           </span>
         </footer>
         {!report.cancelled && (
@@ -359,6 +368,7 @@ export function Overview({
           />
         )}
       </section>
+      {driveOverview}
       {!!report.warnings.length && (
         <details className="panel issues">
           <summary>
@@ -378,7 +388,7 @@ export function Overview({
               <FolderOpen />
               Largest projects
             </div>
-            <button className="linkBtn" onClick={explore}>
+            <button className="linkBtn" onClick={() => explore()}>
               Explore <ArrowRight size={14} />
             </button>
           </header>

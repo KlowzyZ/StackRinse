@@ -19,6 +19,22 @@ pub enum Appearance {
     System,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Workspace {
+    pub id: u64,
+    pub name: String,
+    pub folders: Vec<PathBuf>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RecentScan {
+    pub label: String,
+    pub roots: Vec<PathBuf>,
+    pub kind: stackrinse_core::ScopeKind,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Settings {
@@ -26,14 +42,60 @@ pub struct Settings {
     pub appearance: Appearance,
     pub excluded_names: Vec<String>,
     pub protected_projects: Vec<PathBuf>,
+    pub excluded_paths: Vec<PathBuf>,
+    pub location_schema: u32,
+    pub workspaces: Vec<Workspace>,
+    pub next_workspace_id: u64,
+    pub recent_scans: Vec<RecentScan>,
 }
 
 impl Settings {
+    fn migrate_locations(&mut self) {
+        if self.location_schema == 0 {
+            self.location_schema = 1;
+            self.next_workspace_id = 2;
+            if !self.roots.is_empty() {
+                self.workspaces.push(Workspace {
+                    id: 1,
+                    name: "Saved folders".into(),
+                    folders: self.roots.clone(),
+                });
+            }
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         if self.roots.len() > 64 || self.protected_projects.len() > 16_384 {
             return Err("Too many saved locations.".into());
         }
-        for path in self.roots.iter().chain(&self.protected_projects) {
+        if self.location_schema > 1
+            || self.workspaces.len() > 64
+            || self.recent_scans.len() > 8
+            || self.excluded_paths.len() > 512
+        {
+            return Err("The saved locations exceed supported limits.".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for workspace in &self.workspaces {
+            if workspace.id == 0
+                || workspace.id >= self.next_workspace_id
+                || !ids.insert(workspace.id)
+                || workspace.name.trim().is_empty()
+                || workspace.name.len() > 100
+                || workspace.name.chars().any(char::is_control)
+                || workspace.folders.len() > 64
+            {
+                return Err("Use a workspace name of 1 to 100 bytes and up to 64 folders.".into());
+            }
+        }
+        for path in self
+            .roots
+            .iter()
+            .chain(&self.protected_projects)
+            .chain(&self.excluded_paths)
+            .chain(self.workspaces.iter().flat_map(|w| &w.folders))
+            .chain(self.recent_scans.iter().flat_map(|s| &s.roots))
+        {
             if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
                 return Err("A saved location is invalid.".into());
             }
@@ -70,7 +132,11 @@ impl Store {
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_file() => {}
             Ok(_) => return Err("The settings path must be a regular file.".into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut settings = Settings::default();
+                settings.migrate_locations();
+                return Ok(settings);
+            }
             Err(error) => return Err(error.to_string()),
         }
         let file = File::open(path).map_err(|error| error.to_string())?;
@@ -81,8 +147,9 @@ impl Store {
         if bytes.len() as u64 > MAX_SETTINGS_BYTES {
             return Err("The settings file exceeds the size limit.".into());
         }
-        let settings: Settings = serde_json::from_slice(&bytes)
+        let mut settings: Settings = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Cannot read {}: {e}", self.file().display()))?;
+        settings.migrate_locations();
         settings.validate()?;
         Ok(settings)
     }
@@ -123,6 +190,29 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_roots_migrate_once_and_preserve_preferences() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store(tmp.path().to_path_buf());
+        let folder = tmp.path().join("Mañana");
+        fs::write(
+            store.file(),
+            serde_json::to_vec(&serde_json::json!({
+                "roots": [folder], "appearance": "light", "excludedNames": ["vendor"],
+                "protectedProjects": [folder]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let first = store.read().unwrap();
+        assert_eq!(first.workspaces[0].folders, [folder.clone()]);
+        assert_eq!(first.protected_projects, [folder]);
+        assert_eq!(first.excluded_names, ["vendor"]);
+        assert!(matches!(first.appearance, Appearance::Light));
+        store.update(|s| s.workspaces.clear()).unwrap();
+        assert!(store.read().unwrap().workspaces.is_empty());
+    }
+
     #[test]
     fn execution_settings_are_rejected() {
         for key in [

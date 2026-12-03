@@ -151,6 +151,13 @@ fn recovery_is_unavailable_at_production_entry_points() {
         names,
         [
             "get_settings",
+            "list_volumes",
+            "pick_folders",
+            "inspect_folders",
+            "edit_workspace",
+            "open_folder",
+            "exclude_location",
+            "remove_location_exclusion",
             "choose_root",
             "remove_root",
             "set_preferences",

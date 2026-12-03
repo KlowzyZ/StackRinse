@@ -1598,3 +1598,125 @@ select,
 }
 .comparisonSizes dt { font-size: 12px; color: var(--muted); }
 .comparisonSizes dd { font: 13px/1.65 var(--mono); }
+
+.scanModes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.scanModes button {
+  min-height: 40px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.scanModes button[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--strong-line);
+  color: var(--accent);
+}
+.scanLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 300px);
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+.scanSide { display: grid; gap: 12px; min-width: 0; }
+.locationTools, .workspaceName, .projectTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.projectTools { padding: 0; margin: 0 0 12px; }
+.locationTools p { margin: 0; color: var(--muted); }
+.locationTools.dragging { background: var(--tint); }
+.locationList { list-style: none; margin: 0; padding: 0; }
+.locationList > li { border-top: 1px solid var(--line); }
+.locationRow, .driveRow { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.locationRow > svg, .driveIdentity > svg { color: var(--accent); flex: none; }
+.locationIdentity, .workspaceChoice, .recentLocation > span { flex: 1; min-width: 0; }
+.locationIdentity > span, .driveIdentity small, .workspaceChoice small, .recentLocation small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.locationEmpty {
+  min-height: 180px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding: 24px;
+  text-align: center;
+}
+.locationEmpty svg { color: var(--accent); margin-bottom: 5px; }
+.locationEmpty p { margin: 0; color: var(--muted); }
+.locationIcon { padding: 7px; background: transparent; border-color: transparent; }
+.locationList .locationProblem, .locationProblem { color: var(--warn); }
+.locationPanel .sectionHead { flex-wrap: wrap; gap: 8px; }
+.scopePanel { padding: 16px; display: grid; gap: 12px; }
+.scopePanel > strong { font-size: 25px; line-height: 1.15; letter-spacing: -0.02em; }
+.scopePanel p { margin: 0; color: var(--muted); font-size: 13px; }
+.scopePanel p:has(svg) { display: flex; gap: 8px; }
+.scopePanel p svg { color: var(--accent); flex: none; margin-top: 2px; }
+.scopePanel > .primary { min-height: 42px; }
+.scopePanel > .linkBtn { justify-self: start; }
+.scopePanel .locationProblem { color: var(--warn); }
+.recentLocation {
+  width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  padding: 10px 14px; background: transparent; text-align: left;
+}
+.driveRow { display: grid; grid-template-columns: minmax(115px, 1fr) minmax(115px, 1.5fr) minmax(75px, auto); }
+.driveIdentity, .workspaceChoice { display: flex; align-items: center; gap: 10px; }
+.driveIdentity strong { overflow-wrap: anywhere; }
+.driveIdentity code { color: var(--muted); font-size: 12px; margin-left: 4px; }
+.driveMeter { display: grid; gap: 4px; min-width: 0; }
+.driveMeter small, .driveRow > small { color: var(--muted); line-height: 1.4; }
+.driveRow > .driveReady { color: var(--accent); }
+.driveAliases, .driveArtifactLink { grid-column: 1 / -1; }
+.driveArtifactLink { justify-self: start; }
+.driveOverview { margin-bottom: 16px; }
+.driveMeter progress, .liveScan progress {
+  display: block; width: 100%; height: 7px; accent-color: var(--accent);
+  border-radius: 8px; overflow: hidden;
+}
+.driveMeter progress::-webkit-progress-bar { background: var(--raised); }
+.driveMeter progress::-webkit-progress-value { background: var(--accent); }
+.workspaceName input {
+  min-width: 120px; flex: 1; background: var(--inset); color: var(--text);
+  border: 1px solid var(--strong-line); border-radius: 6px; padding: 7px 10px;
+}
+.liveScan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.liveScan strong, .liveScan p { display: flex; align-items: center; gap: 6px; }
+.liveScan > p.mono { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.liveScan dl { display: flex; flex-wrap: wrap; gap: 12px 22px; margin: 0; }
+.liveScan dt { color: var(--muted); font-size: 12px; }
+.liveScan dd { margin: 0; font-family: var(--mono); }
+.locationMenu { position: relative; align-self: center; }
+.locationMenu summary { display: flex; padding: 8px; cursor: pointer; border: 1px solid var(--strong-line); border-radius: 6px; }
+.locationMenu summary::-webkit-details-marker { display: none; }
+.locationMenu > div {
+  position: absolute; inset: calc(100% + 5px) auto auto 0; min-width: 178px;
+  display: grid; padding: 4px; background: var(--surface); border: 1px solid var(--strong-line);
+  border-radius: 7px; z-index: 3; box-shadow: var(--shadow);
+}
+.locationMenu button { justify-content: flex-start; border-color: transparent; background: transparent; white-space: nowrap; }
+.candidateMenu > div { inset: calc(100% + 5px) 0 auto auto; }
+.candidateBottom > .candidateMenu { margin-left: 4px; }
+@media (max-width: 900px) {
+  .scanLayout { grid-template-columns: minmax(0, 1fr) minmax(204px, 235px); }
+  .driveRow { grid-template-columns: minmax(100px, 1fr) minmax(96px, 1fr); }
+  .driveRow > small:not(.driveAliases) { grid-column: 1 / -1; }
+}
+@media (max-width: 715px) {
+  .scanLayout { grid-template-columns: minmax(0, 1fr); }
+  .scanModes button { flex: 1 1 125px; }
+}
