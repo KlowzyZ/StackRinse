@@ -63,7 +63,7 @@ export function ScanLocations({
   const workspaceFolders = [...new Set(chosenWorkspaces.flatMap((w) => w.folders))];
   const driveMode = mode === "drives" || mode === "all_drives";
   const listedDrives = inventory?.volumes ?? [];
-  const eligible = listedDrives.filter((v) => v.selection && (mode !== "all_drives" || v.kind === "fixed"));
+  const eligible = listedDrives.filter((v) => v.selection && (mode !== "all_drives" || v.autoEligible));
   const usableDrives = drives.filter((d) => eligible.some((v) => v.selection?.id === d.id && v.root === d.root));
   const folderList = editing?.folders ?? (mode === "workspaces" ? workspaceFolders : folders);
   const key = JSON.stringify(folderList);
@@ -119,7 +119,7 @@ export function ScanLocations({
       ...selection,
       mode: next,
       drives: next === "all_drives"
-        ? listedDrives.flatMap((v) => v.kind === "fixed" && v.selection ? [v.selection] : [])
+        ? listedDrives.flatMap((v) => v.autoEligible && v.selection ? [v.selection] : [])
         : next === "drives" ? [] : drives,
     });
   }
@@ -232,7 +232,7 @@ export function ScanLocations({
               {listedDrives.map((v) => {
                 const chosen = usableDrives.some((item) => item.root === v.root);
                 const available = eligible.includes(v);
-                const used = v.total !== null && v.free !== null ? Math.max(0, v.total - v.free) : null;
+                const used = v.total !== null && v.free !== null && v.free <= v.total ? v.total - v.free : null;
                 return <li className="driveRow" key={v.root}>
                   <label className="driveIdentity">
                     <input type="checkbox" checked={chosen} disabled={locked || !available} onChange={() => {
@@ -249,7 +249,7 @@ export function ScanLocations({
                       <small>{bytes(used)} used of {bytes(v.total)} · {v.available !== null ? bytes(v.available) + " available" : "Availability unknown"}</small>
                     </> : <small>Capacity unavailable</small>}
                   </div>
-                  <small className={available ? "driveReady" : ""}>{!available && v.selection ? "Excluded by scope" : v.status}</small>
+                  <small className={available ? "driveReady" : ""}>{!available && v.selection ? (v.kind === "fixed" ? "Partition type unverified" : "Excluded by scope") : v.status}</small>
                   {!!v.aliases.length && <small className="driveAliases">Also mounted at {v.aliases.join(", ")}</small>}
                 </li>;
               })}

@@ -1,5 +1,5 @@
 import { CandidateList } from "./candidate-list";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,26 +28,29 @@ import { Empty, ProjectRow, RiskLabel } from "./shared";
 
 export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: string };
 
+export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
+type ExplorerState = typeof initialExplorer;
+
 export function Explorer({
   projects,
   scanned,
   open,
+  state,
+  setState,
   chartFilter,
   clearChart,
   displayPath,
 }: {
   projects: Project[];
   scanned: boolean;
+  state: ExplorerState;
+  setState: (state: ExplorerState) => void;
   chartFilter: ChartFilter | null;
   clearChart: () => void;
   displayPath: (path: string) => string;
   open: (p: Project, button?: HTMLButtonElement) => void;
 }) {
-  const [query, setQuery] = useState(""),
-    [tech, setTech] = useState(""),
-    [risk, setRisk] = useState(""),
-    [sort, setSort] = useState("size"),
-    [page, setPage] = useState(0);
+  const { query, tech, risk, sort, page } = state;
   const search = useDeferredValue(query.toLocaleLowerCase());
   const ecosystems = useMemo(
     () => [...new Set(projects.flatMap((p) => p.ecosystems))].sort(),
@@ -89,8 +92,7 @@ export function Explorer({
             placeholder="Search projects or paths…"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
-              setPage(0);
+              setState({ ...state, query: e.target.value, page: 0 });
             }}
           />
         </label>
@@ -98,8 +100,7 @@ export function Explorer({
           aria-label="Technology filter"
           value={tech}
           onChange={(e) => {
-            setTech(e.target.value);
-            setPage(0);
+            setState({ ...state, tech: e.target.value, page: 0 });
           }}
         >
           <option value="">All technologies</option>
@@ -111,8 +112,7 @@ export function Explorer({
           aria-label="Safety filter"
           value={risk}
           onChange={(e) => {
-            setRisk(e.target.value);
-            setPage(0);
+            setState({ ...state, risk: e.target.value, page: 0 });
           }}
         >
           <option value="">All classifications</option>
@@ -126,8 +126,7 @@ export function Explorer({
           aria-label="Sort projects"
           value={sort}
           onChange={(e) => {
-            setSort(e.target.value);
-            setPage(0);
+            setState({ ...state, sort: e.target.value, page: 0 });
           }}
         >
           <option value="size">Largest first</option>
@@ -167,7 +166,7 @@ export function Explorer({
           <button
             aria-label="Previous page"
             disabled={!current}
-            onClick={() => setPage(current - 1)}
+            onClick={() => setState({ ...state, page: current - 1 })}
           >
             <ArrowLeft />
           </button>
@@ -175,7 +174,7 @@ export function Explorer({
           <button
             aria-label="Next page"
             disabled={current + 1 === pages}
-            onClick={() => setPage(current + 1)}
+            onClick={() => setState({ ...state, page: current + 1 })}
           >
             <ArrowRight />
           </button>

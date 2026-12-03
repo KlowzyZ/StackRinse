@@ -145,7 +145,7 @@ fn recovery_is_unavailable_at_production_entry_points() {
         .unwrap()
         .0
         .split(',')
-        .map(str::trim)
+        .map(|name| name.trim().rsplit("::").next().unwrap())
         .collect();
     assert_eq!(
         names,

@@ -83,26 +83,7 @@ pub fn system_path(path: &Path) -> bool {
             })
         });
         (first.is_some() && first.as_ref() == system.as_ref())
-            || matches!(
-                first.as_deref(),
-                Some(
-                    "windows"
-                        | "program files"
-                        | "program files (x86)"
-                        | "programdata"
-                        | "system volume information"
-                        | "$recycle.bin"
-                        | "recycler"
-                        | "recovery"
-                        | "boot"
-                        | "windows.old"
-                        | "$windows.~bt"
-                        | "$windows.~ws"
-                        | "efi"
-                        | "perflogs"
-                        | "documents and settings"
-                )
-            )
+            || first.is_some_and(|name| system_entry(&name))
     }
 }
 
@@ -147,11 +128,33 @@ pub fn within(path: &Path, ancestor: &Path) -> bool {
     }
 }
 
-pub fn drive_discovery_skip(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| {
-        ["AppData", "Local Settings"]
-            .iter()
-            .any(|excluded| same_basename(name, std::ffi::OsStr::new(excluded)))
+fn system_entry(name: &str) -> bool {
+    matches!(
+        name,
+        "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "system volume information"
+            | "$recycle.bin"
+            | "recycler"
+            | "recovery"
+            | "boot"
+            | "windows.old"
+            | "$windows.~bt"
+            | "$windows.~ws"
+            | "efi"
+            | "perflogs"
+            | "documents and settings"
+    )
+}
+
+pub fn drive_discovery_skip(path: &Path, root: &Path) -> bool {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    relative.components().next().is_some_and(|entry| {
+        system_entry(&entry.as_os_str().to_string_lossy().to_ascii_lowercase())
+    }) || path.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("AppData") || name.eq_ignore_ascii_case("Local Settings")
     })
 }
 

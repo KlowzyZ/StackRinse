@@ -23,7 +23,7 @@ export function DriveOverview({ inventory, report, explore }: {
     <header className="sectionHead"><div><HardDrive /> Drive capacity</div><span className="eyelabel">Reported by Windows</span></header>
     <ul className="locationList">
       {local.map((v) => {
-        const used = v.total !== null && v.free !== null ? Math.max(0, v.total - v.free) : null;
+        const used = v.total !== null && v.free !== null && v.free <= v.total ? v.total - v.free : null;
         const logical = observed.get(v.root.toUpperCase());
         return <li className="driveRow" key={v.root}>
           <div className="driveIdentity"><HardDrive size={18} /><span><strong>{v.label || "Local volume"} <code>{v.root}</code></strong><small>{driveKind[v.kind]}{v.filesystem ? " · " + v.filesystem : ""}</small></span></div>

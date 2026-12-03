@@ -205,7 +205,10 @@ mod tests {
         )
         .unwrap();
         let first = store.read().unwrap();
-        assert_eq!(first.workspaces[0].folders, [folder.clone()]);
+        assert_eq!(
+            first.workspaces[0].folders.as_slice(),
+            std::slice::from_ref(&folder)
+        );
         assert_eq!(first.protected_projects, [folder]);
         assert_eq!(first.excluded_names, ["vendor"]);
         assert!(matches!(first.appearance, Appearance::Light));

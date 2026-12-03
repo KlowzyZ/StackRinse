@@ -152,7 +152,6 @@ fn measure(
             }
         };
         if policy::has_git_marker(&entry_path)
-            || policy::system_path(&entry_path)
             || policy::excluded(&entry_path, options)
             || options
                 .protected_projects
@@ -344,7 +343,15 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
 ) -> Result<Report, ScanError> {
-    scan_impl(roots, options, ScopeKind::Folders, false, cancel, progress)
+    scan_impl(
+        roots,
+        options,
+        ScopeKind::Folders,
+        false,
+        cancel,
+        progress,
+        crate::volumes::drive_root,
+    )
 }
 
 /// Scan validated workbench inputs. The CLI keeps its existing root contract.
@@ -355,7 +362,15 @@ pub fn scan_scoped(
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
 ) -> Result<Report, ScanError> {
-    scan_impl(roots, options, kind, true, cancel, progress)
+    scan_impl(
+        roots,
+        options,
+        kind,
+        true,
+        cancel,
+        progress,
+        crate::volumes::drive_root,
+    )
 }
 
 fn scan_impl(
@@ -365,6 +380,7 @@ fn scan_impl(
     desktop: bool,
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
+    resolve_drive: impl Fn(&crate::volumes::VolumeSelection, bool) -> io::Result<PathBuf>,
 ) -> Result<Report, ScanError> {
     let started = Instant::now();
     let drives = kind.volumes();
@@ -374,12 +390,11 @@ fn scan_impl(
         let mut ids = std::collections::HashSet::new();
         let mut targets = Vec::new();
         for drive in drives {
-            let root = crate::volumes::drive_root(drive, fixed_only).map_err(|error| {
-                ScanError::InvalidRoot {
+            let root =
+                resolve_drive(drive, fixed_only).map_err(|error| ScanError::InvalidRoot {
                     path: drive.root.clone(),
                     reason: error.to_string(),
-                }
-            })?;
+                })?;
             if ids.insert(&drive.id) {
                 targets.push((root, drive.root.clone()));
             }
@@ -460,7 +475,7 @@ fn scan_impl(
             if policy::has_git_marker(path)
                 || policy::system_path(path)
                 || policy::excluded(path, &options)
-                || (drive_scan && policy::drive_discovery_skip(path))
+                || (drive_scan && policy::drive_discovery_skip(path, &root_path))
             {
                 report.skipped += 1;
                 continue;
@@ -718,4 +733,98 @@ fn scan_impl(
     progress(status);
     report.cancelled = stopped(cancel);
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn fixture_project(root: &Path, contents: &[u8]) {
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("node_modules/.package-lock.json"), contents).unwrap();
+    }
+
+    #[test]
+    fn drive_scope_policy_and_progress_stay_inside_disposable_fixture() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().canonicalize().unwrap();
+        for area in [
+            "Windows",
+            "Program Files",
+            "Recovery",
+            "$Recycle.Bin",
+            "System Volume Information",
+            "Users/test/AppData",
+        ] {
+            fixture_project(&target.join(area).join("hidden"), b"never read");
+        }
+        fixture_project(&target.join("Mañana"), b"{}");
+        let selection = crate::volumes::VolumeSelection {
+            id: "synthetic-fixed".into(),
+            root: target.clone(),
+        };
+        let scope = ScopeKind::AllDrives {
+            volumes: vec![selection.clone(), selection],
+        };
+        let cancel = AtomicBool::new(false);
+        let last = Mutex::new(Progress::default());
+        #[cfg(windows)]
+        let volume_path =
+            crate::volumes::guid_path(&target).expect("local fixture has a native volume identity");
+        #[cfg(not(windows))]
+        let volume_path = target.clone();
+        let report = scan_impl(
+            &[],
+            &ScanOptions::default(),
+            scope.clone(),
+            true,
+            &cancel,
+            |status| *last.lock().unwrap() = status,
+            |_, fixed_only| {
+                assert!(fixed_only);
+                Ok(volume_path.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(report.scope.roots.len(), 1);
+        assert_eq!(report.projects.len(), 1, "{:?}", report.warnings);
+        assert_eq!(report.projects[0].name, "Mañana");
+        assert!(report.skipped >= 6);
+        assert!(report.inventory_complete());
+        let last = last.into_inner().unwrap();
+        assert_eq!(last.active_root, target);
+        assert_eq!(last.projects, 1);
+        assert_eq!(last.candidates, 1);
+        assert_eq!(last.logical_bytes, 2);
+        assert_eq!(last.skipped, report.skipped);
+        assert_eq!(last.warnings, 0);
+        assert_eq!(
+            fs::read(target.join("Mañana/node_modules/sample/package.json")).unwrap(),
+            b"{}"
+        );
+
+        let cancelled = scan_impl(
+            &[],
+            &ScanOptions::default(),
+            scope,
+            true,
+            &cancel,
+            |_| cancel.store(true, Ordering::Relaxed),
+            |_, _| Ok(volume_path.clone()),
+        )
+        .unwrap();
+        assert!(cancelled.cancelled);
+        assert!(crate::dry_run(&cancelled).candidates().is_empty());
+    }
+
+    #[test]
+    fn desktop_requires_explicit_drive_mode_and_reports_missing_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let volume = root.ancestors().last().unwrap();
+        assert!(folder_root(volume).is_err());
+        assert!(folder_root(&root.join("missing")).is_err());
+    }
 }

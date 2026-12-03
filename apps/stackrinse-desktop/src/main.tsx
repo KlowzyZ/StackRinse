@@ -26,7 +26,7 @@ import { version } from "../package.json";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
 import { Overview } from "./overview";
-import { Explorer, ProjectDetails, type ChartFilter } from "./projects";
+import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DriveOverview } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
@@ -87,6 +87,7 @@ function App() {
   const [elapsed, setElapsed] = useState(0);
   const [scopeLabel, setScopeLabel] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [explorer, setExplorer] = useState(initialExplorer);
   const [chartFilter, setChartFilter] = useState<ChartFilter | null>(null);
   const [reviewStale, setReviewStale] = useState(false);
   const [error, setError] = useState(""),
@@ -548,12 +549,14 @@ function App() {
                   ) : null}
                 />
             )}
-            {(
+            {(screen === "Projects" || screen === "Project details") && (
               <div hidden={screen !== "Projects"}>
                 <Explorer
                   projects={report?.projects || []}
                   scanned={!!report}
                   open={open}
+                  state={explorer}
+                  setState={setExplorer}
                   chartFilter={chartFilter}
                   clearChart={() => setChartFilter(null)}
                   displayPath={displayPath}

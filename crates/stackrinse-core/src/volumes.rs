@@ -28,6 +28,7 @@ pub struct Volume {
     pub aliases: Vec<PathBuf>,
     pub kind: DriveKind,
     pub selection: Option<VolumeSelection>,
+    pub auto_eligible: bool,
     pub label: Option<String>,
     pub filesystem: Option<String>,
     pub total: Option<u64>,
@@ -126,6 +127,86 @@ mod windows {
             .collect()
     }
 
+    #[derive(PartialEq)]
+    enum Partition {
+        Data,
+        Protected,
+        Unknown,
+    }
+
+    fn partition(guid: &str) -> Partition {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::{
+            Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
+            System::{Ioctl::*, IO::DeviceIoControl},
+        };
+        let device = guid.trim_end_matches('\\');
+        let Ok(file) = fs::OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(device)
+        else {
+            return Partition::Unknown;
+        };
+        let mut info = PARTITION_INFORMATION_EX::default();
+        let mut received = 0;
+        let size = std::mem::size_of_val(&info) as u32;
+        let success = unsafe {
+            DeviceIoControl(
+                file.as_raw_handle(),
+                IOCTL_DISK_GET_PARTITION_INFO_EX,
+                std::ptr::null(),
+                0,
+                (&raw mut info).cast(),
+                size,
+                &mut received,
+                std::ptr::null_mut(),
+            )
+        };
+        if success == 0 || received < size {
+            return Partition::Unknown;
+        }
+        if info.IsServicePartition {
+            return Partition::Protected;
+        }
+        match info.PartitionStyle {
+            PARTITION_STYLE_GPT => {
+                let gpt = unsafe { info.Anonymous.Gpt };
+                let basic =
+                    windows_sys::core::GUID::from_u128(0xebd0a0a2_b9e5_4433_87c0_68b6b72699c7);
+                let kind = gpt.PartitionType;
+                let is_basic = (kind.data1, kind.data2, kind.data3, kind.data4)
+                    == (basic.data1, basic.data2, basic.data3, basic.data4);
+                let protected_flags = GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
+                    | GPT_BASIC_DATA_ATTRIBUTE_SERVICE
+                    | GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY
+                    | GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER;
+                if is_basic && gpt.Attributes & protected_flags == 0 {
+                    Partition::Data
+                } else {
+                    Partition::Protected
+                }
+            }
+            PARTITION_STYLE_MBR => match u32::from(unsafe { info.Anonymous.Mbr.PartitionType }) {
+                PARTITION_IFS
+                | PARTITION_FAT_12
+                | PARTITION_FAT_16
+                | PARTITION_FAT32
+                | PARTITION_FAT32_XINT13
+                | PARTITION_XINT13 => Partition::Data,
+                _ => Partition::Protected,
+            },
+            _ => Partition::Unknown,
+        }
+    }
+
+    fn system_drive(root: &[u16]) -> bool {
+        use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+        let mut system = [0u16; 32768];
+        let len = unsafe { GetSystemWindowsDirectoryW(system.as_mut_ptr(), system.len() as u32) };
+        len >= 3 && root.get(..3) == system.get(..3)
+    }
+
     fn probe(root: &[u16], volume: &mut Volume) -> Option<String> {
         let mut guid = [0u16; 64];
         let mut name = [0u16; 261];
@@ -169,7 +250,18 @@ mod windows {
             .into_iter()
             .filter(|mount| mount != &volume.root)
             .collect();
-        let id = format!("{}:{serial:08x}", label(&guid));
+        let guid = label(&guid);
+        let id = format!("{guid}:{serial:08x}");
+        let partition = partition(&guid);
+        let system = system_drive(root);
+        let label_is_recovery = volume.label.as_ref().is_some_and(|name| {
+            let name = name.to_ascii_lowercase();
+            name.contains("recovery") || name == "system reserved" || name == "winre"
+        });
+        if partition == Partition::Protected || (label_is_recovery && !system) {
+            volume.status = "Protected service or recovery partition";
+            return Some(id);
+        }
         let root = &volume.root;
         if fs::symlink_metadata(root)
             .is_ok_and(|meta| meta.is_dir() && !crate::policy::linked(&meta))
@@ -177,6 +269,8 @@ mod windows {
                 .is_ok_and(|mut entries| entries.next().is_none_or(|entry| entry.is_ok()))
         {
             volume.status = "Accessible";
+            volume.auto_eligible =
+                volume.kind == DriveKind::Fixed && (system || partition == Partition::Data);
             volume.selection = Some(VolumeSelection {
                 id: id.clone(),
                 root: root.clone(),
@@ -210,6 +304,7 @@ mod windows {
                 aliases: vec![],
                 kind,
                 selection: None,
+                auto_eligible: false,
                 label: None,
                 filesystem: None,
                 total: None,
@@ -278,6 +373,7 @@ mod windows {
             aliases: vec![],
             kind,
             selection: None,
+            auto_eligible: false,
             label: None,
             filesystem: None,
             total: None,
@@ -286,7 +382,7 @@ mod windows {
             status: "Unavailable",
         };
         probe(&root, &mut volume);
-        if volume.selection.as_ref() != Some(selection) {
+        if volume.selection.as_ref() != Some(selection) || (fixed_only && !volume.auto_eligible) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "Drive changed or is unavailable",
@@ -303,10 +399,7 @@ mod windows {
     }
 }
 
-pub(crate) fn drive_root(
-    selection: &VolumeSelection,
-    fixed_only: bool,
-) -> std::io::Result<PathBuf> {
+pub fn drive_root(selection: &VolumeSelection, fixed_only: bool) -> std::io::Result<PathBuf> {
     #[cfg(windows)]
     return windows::resolve(selection, fixed_only);
     #[cfg(not(windows))]

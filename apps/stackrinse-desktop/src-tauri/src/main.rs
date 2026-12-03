@@ -5,10 +5,7 @@ mod locations;
 mod settings;
 
 use history::{export, Comparison, Detail, HistoryIndex, HistoryStore, ScanTiming, Snapshot};
-use locations::{
-    edit_workspace, exclude_location, inspect_folders, list_volumes, open_folder, pick_folders,
-    remove_location_exclusion, settings_and_scope, ScanRequest,
-};
+use locations::{settings_and_scope, ScanRequest};
 use settings::{Appearance, RecentScan, Result, Settings, Store};
 use stackrinse_core::{Plan, Report, ScanOptions, ScanScope, ScopeKind};
 use std::{
@@ -396,13 +393,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
-            list_volumes,
-            pick_folders,
-            inspect_folders,
-            edit_workspace,
-            open_folder,
-            exclude_location,
-            remove_location_exclusion,
+            locations::list_volumes,
+            locations::pick_folders,
+            locations::inspect_folders,
+            locations::edit_workspace,
+            locations::open_folder,
+            locations::exclude_location,
+            locations::remove_location_exclusion,
             choose_root,
             remove_root,
             set_preferences,

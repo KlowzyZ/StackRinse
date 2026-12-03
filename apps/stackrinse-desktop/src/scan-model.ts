@@ -31,6 +31,7 @@ export interface Volume {
   aliases: string[];
   kind: "fixed" | "removable" | "network" | "optical" | "ram_disk" | "unknown";
   selection: VolumeSelection | null;
+  autoEligible: boolean;
   label: string | null;
   filesystem: string | null;
   total: number | null;

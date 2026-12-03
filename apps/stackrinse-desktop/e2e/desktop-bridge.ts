@@ -267,6 +267,7 @@ export async function connectDesktop(
     let handle = 0;
     Object.assign(window, {
       __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: (command: string, args = {}) =>
           (
             window as unknown as {

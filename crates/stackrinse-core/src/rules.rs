@@ -193,6 +193,7 @@ fn first_line_matches(path: &Path, signature: &[u8], volume: &fs::Metadata) -> i
             .parent()
             .map(crate::volumes::pin_drive_directory)
             .transpose()?;
+        #[cfg(windows)]
         if fs::symlink_metadata(path).is_ok_and(|meta| policy::linked(&meta)) {
             return Ok(false);
         }

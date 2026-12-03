@@ -214,9 +214,32 @@ pub(crate) fn edit_workspace(app: AppHandle, edit: WorkspaceEdit) -> Result<Sett
 }
 
 #[tauri::command]
-pub(crate) async fn open_folder(path: PathBuf) -> Result<()> {
+pub(crate) async fn open_folder(
+    path: PathBuf,
+    volume: Option<volumes::VolumeSelection>,
+) -> Result<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(volume) = volume {
+            volumes::drive_root(&volume, false).map_err(|error| error.to_string())?;
+            if !stackrinse_core::within(&path, &volume.root) {
+                return Err("The folder is outside the selected drive.".into());
+            }
+        }
         let canonical = folder_root(&path).map_err(|error| error.to_string())?;
+        #[cfg(windows)]
+        let canonical = {
+            // Explorer handles DOS paths without the verbatim prefix. Keep that
+            // prefix for long paths and names that require literal spelling.
+            let display = canonical.to_string_lossy();
+            if display.len() < 260
+                && display.get(5..6) == Some(":")
+                && !display.split('\\').any(|part| part.ends_with(['.', ' ']))
+            {
+                PathBuf::from(display.strip_prefix(r"\\?\").unwrap_or(&display))
+            } else {
+                canonical
+            }
+        };
         reveal(&canonical)
     })
     .await
