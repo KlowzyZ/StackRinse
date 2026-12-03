@@ -432,10 +432,24 @@ fn scan_impl(
         .num_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
         .build()
         .map_err(|e| ScanError::Workers(e.to_string()))?;
+    #[cfg(windows)]
+    let root_volume_ids = unique
+        .iter()
+        .map(|(root, _)| {
+            crate::volumes::guid_path(root).and_then(|path| {
+                path.components()
+                    .next()
+                    .map(|p| p.as_os_str().to_string_lossy().to_ascii_lowercase())
+            })
+        })
+        .collect();
+    #[cfg(not(windows))]
+    let root_volume_ids = Vec::new();
     let mut report = Report {
         scope: ScanScope {
             roots: unique.iter().map(|(root, _)| root.clone()).collect(),
             kind,
+            root_volume_ids,
             traversal_policy_version: TRAVERSAL_POLICY_VERSION,
             exclusions: options.exclusions.clone(),
             protected_projects: options.protected_projects.clone(),
@@ -581,8 +595,11 @@ fn scan_impl(
                     break;
                 };
                 let result = entry.and_then(|entry| {
-                    if entry.file_type()?.is_dir() {
+                    let kind = entry.file_type()?;
+                    if kind.is_dir() {
                         pending.push(entry.path());
+                    } else if kind.is_symlink() {
+                        report.skipped += 1;
                     } else {
                         evidence.record(&entry)?;
                     }
@@ -760,7 +777,16 @@ mod tests {
         ] {
             fixture_project(&target.join(area).join("hidden"), b"never read");
         }
-        fixture_project(&target.join("Mañana"), b"{}");
+        let project_parent = if cfg!(windows) {
+            let mut nested = target.clone();
+            while nested.as_os_str().len() < 300 {
+                nested.push("long-directory-for-drive-scan");
+            }
+            nested
+        } else {
+            target.clone()
+        };
+        fixture_project(&project_parent.join("Mañana"), b"{}");
         let selection = crate::volumes::VolumeSelection {
             id: "synthetic-fixed".into(),
             root: target.clone(),
@@ -801,7 +827,7 @@ mod tests {
         assert_eq!(last.skipped, report.skipped);
         assert_eq!(last.warnings, 0);
         assert_eq!(
-            fs::read(target.join("Mañana/node_modules/.package-lock.json")).unwrap(),
+            fs::read(project_parent.join("Mañana/node_modules/.package-lock.json")).unwrap(),
             b"{}"
         );
 

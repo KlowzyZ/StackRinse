@@ -57,6 +57,7 @@ export function ScanLocations({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [remember, setRemember] = useState(true);
   const [pendingAll, setPendingAll] = useState(false);
   const [validation, setValidation] = useState<{ key: string; rows: FolderStatus[]; error: string } | null>(null);
   const workspaces = settings.workspaces ?? [];
@@ -150,7 +151,7 @@ export function ScanLocations({
     });
   }
   function startSelection() {
-    if (mode === "folders") start({ roots: folders, kind: { mode } });
+    if (mode === "folders") start({ roots: folders, kind: { mode }, ...(remember ? {} : { remember: false }) });
     else if (mode === "workspaces") start({ roots: [], kind: { mode, ids: workspaceIds } });
     else start({ roots: [], kind: { mode, volumes: usableDrives } });
   }
@@ -329,6 +330,10 @@ export function ScanLocations({
               : mode === "workspaces" ? "Overlapping folders are scanned once."
                 : "Folder selection is temporary. Save a workspace to reuse it."}
             </p>
+            {mode === "folders" && <label className="rememberScope">
+              <input type="checkbox" checked={remember} disabled={locked} onChange={(event) => setRemember(event.target.checked)} />
+              Keep in recent locations and history
+            </label>}
             <button className="primary" disabled={!canStart} onClick={startSelection}><ScanLine size={17} /> Start scan</button>
             {mode === "folders" && !!count && <button className="linkBtn" disabled={locked || !!invalid} onClick={() => editWorkspace()}>Save selection as workspace</button>}
           </section>

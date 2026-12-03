@@ -165,6 +165,10 @@ async fn scan(
         });
     }
     let lease = ScanLease(session.scan.clone());
+    let remember = request
+        .as_ref()
+        .and_then(|request| request.remember)
+        .unwrap_or(true);
     let input = settings_and_scope(&app, request, &session);
     // A replacement scan invalidates the previous preview, including on failure.
     *lock(&session.last_scan)? = None;
@@ -207,7 +211,8 @@ async fn scan(
                     .as_millis() as i64,
                 duration_ms: started.elapsed().as_millis() as u64,
             };
-            let record = !report.cancelled && !matches!(current_scope.kind, ScopeKind::Project);
+            let record =
+                remember && !report.cancelled && !matches!(current_scope.kind, ScopeKind::Project);
             let history_notice = if !record {
                 None
             } else {

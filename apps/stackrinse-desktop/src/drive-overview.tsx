@@ -24,7 +24,10 @@ export function DriveOverview({ inventory, report, explore }: {
     <ul className="locationList">
       {local.map((v) => {
         const used = v.total !== null && v.free !== null && v.free <= v.total ? v.total - v.free : null;
-        const logical = observed.get(v.root.toUpperCase());
+        const kind = report?.scope?.kind;
+        const changedVolume = kind && "volumes" in kind &&
+          !kind.volumes.some((selection) => selection.root === v.root && selection.id === v.selection?.id);
+        const logical = changedVolume ? undefined : observed.get(v.root.toUpperCase());
         return <li className="driveRow" key={v.root}>
           <div className="driveIdentity"><HardDrive size={18} /><span><strong>{v.label || "Local volume"} <code>{v.root}</code></strong><small>{driveKind[v.kind]}{v.filesystem ? " · " + v.filesystem : ""}</small></span></div>
           <div className="driveMeter">

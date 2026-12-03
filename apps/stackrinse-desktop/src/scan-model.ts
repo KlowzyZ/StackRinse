@@ -13,6 +13,7 @@ export type ScopeKind =
   | { mode: "workspaces"; ids: number[] }
   | { mode: "drives" | "all_drives"; volumes: VolumeSelection[] };
 export interface ScanRequest {
+  remember?: boolean;
   roots: string[];
   kind: ScopeKind;
 }

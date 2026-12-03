@@ -86,6 +86,8 @@ struct Inventory {
     #[serde(default)]
     kind: stackrinse_core::ScopeKind,
     #[serde(default)]
+    root_volume_ids: Vec<Option<String>>,
+    #[serde(default)]
     protected_projects: Vec<PathBuf>,
     roots: Vec<PathBuf>,
     exclusions: Vec<PathBuf>,
@@ -103,6 +105,7 @@ pub struct Snapshot {
 #[derive(Serialize)]
 pub struct Detail {
     kind: stackrinse_core::ScopeKind,
+    root_volume_ids: Vec<Option<String>>,
     protected_projects: Vec<PathBuf>,
     entry: Entry,
     roots: Vec<PathBuf>,
@@ -168,8 +171,15 @@ impl Snapshot {
         if report.cancelled {
             return Err("Cancelled scans are excluded from history and export.".into());
         }
-        let scope_json = serde_json::to_vec(&(DISCOVERY_RULE_VERSION, &report.scope))
-            .map_err(|error| error.to_string())?;
+        let unverified_time = report
+            .scope
+            .root_volume_ids
+            .iter()
+            .any(Option::is_none)
+            .then_some(timing.completed_at_ms);
+        let scope_json =
+            serde_json::to_vec(&(DISCOVERY_RULE_VERSION, &report.scope, unverified_time))
+                .map_err(|error| error.to_string())?;
         let mut ecosystems = Breakdown::new();
         let mut categories = Breakdown::new();
         let mut candidate_count = 0;
@@ -237,6 +247,7 @@ impl Snapshot {
             },
             inventory: Inventory {
                 kind: report.scope.kind.clone(),
+                root_volume_ids: report.scope.root_volume_ids.clone(),
                 protected_projects: report.scope.protected_projects.clone(),
                 roots: report.scope.roots.clone(),
                 exclusions: report.scope.exclusions.clone(),
@@ -273,6 +284,7 @@ impl Snapshot {
         Detail {
             entry,
             kind: self.inventory.kind,
+            root_volume_ids: self.inventory.root_volume_ids,
             protected_projects: self.inventory.protected_projects,
             roots: self.inventory.roots,
             exclusions: self.inventory.exclusions,
@@ -328,7 +340,7 @@ fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison> {
     }
     if before.summary.scope_key != after.summary.scope_key {
         return Err(
-            "These scans used different scan scopes, exclusions or protection settings.".into(),
+            "These scans used different folders, volumes, scan modes, exclusions or protection settings.".into(),
         );
     }
     let mut comparison = Comparison {

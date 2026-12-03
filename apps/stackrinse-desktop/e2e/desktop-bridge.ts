@@ -45,6 +45,7 @@ export async function connectDesktop(
     if (request.kind.mode === "project") {
       return { ...report, scope, projects: report.projects.filter((project) => roots.includes(project.path)) };
     }
+    if (request.remember === false) return { ...report, scope };
     settings.recentScans = [{ label: "Folders", kind: request.kind, roots }, ...settings.recentScans]
       .filter((scan, i, entries) => entries.findIndex((item) => JSON.stringify(item) === JSON.stringify(scan)) === i);
 

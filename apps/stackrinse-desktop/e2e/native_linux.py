@@ -142,6 +142,13 @@ def smoke(binary, screenshot):
                 screenshot.with_name("native-history.png").write_bytes(
                     base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
 
+                temporary = command("scan", {"request": {
+                    "roots": [str(root)], "kind": {"mode": "folders"}, "remember": False
+                }})
+                assert temporary["totals"]["logical_bytes"] == 524290 + dart_bytes
+                assert len(command("history_list", {})["entries"]) == 3
+                assert all(item["kind"]["mode"] != "folders" for item in temporary["recentScans"])
+
                 # Keep settings and selection identical, then make the replacement scan fail.
                 moved = root.rename(root.with_name("moved"))
                 assert "Cannot scan" in command("scan", request, expect_error=True)

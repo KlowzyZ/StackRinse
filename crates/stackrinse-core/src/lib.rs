@@ -52,6 +52,7 @@ pub struct ScanScope {
     pub kind: ScopeKind,
     pub traversal_policy_version: u32,
     pub roots: Vec<PathBuf>,
+    pub root_volume_ids: Vec<Option<String>>,
     pub exclusions: Vec<PathBuf>,
     pub protected_projects: Vec<PathBuf>,
 }

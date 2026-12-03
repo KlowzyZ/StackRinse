@@ -85,12 +85,18 @@ def measure_cancellation(executable, root):
         ) as child:
             os.close(terminal)
             terminal = None
-            if not select.select([master], [], [], 5)[0]:
-                child.kill()
-                raise RuntimeError("The scan did not provide terminal progress")
-            if b"directories" not in os.read(master, 8192):
-                child.kill()
-                raise RuntimeError("Expected scan progress before sending SIGINT")
+            deadline = time.monotonic() + 5
+            received = b""
+            while b"directories" not in received:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([master], [], [], remaining)[0]:
+                    child.kill()
+                    raise RuntimeError("The scan did not provide terminal progress")
+                try:
+                    received += os.read(master, 8192)
+                except OSError as error:
+                    child.kill()
+                    raise RuntimeError("The scan exited before progress was observed") from error
             start = time.perf_counter()
             child.send_signal(signal.SIGINT)
             try:

@@ -4,7 +4,7 @@ Open **New scan**, choose locations, review the scope, and select **Start scan**
 
 | Mode | Scope |
 | --- | --- |
-| Scan Folders | One or more explicit folders. Add, replace, remove, clear, or open them from the selection. Saving a workspace is optional. |
+| Scan Folders | One or more explicit folders. Add, replace, remove, clear, or open them from the selection. Saving a workspace is optional. Uncheck **Keep in recent locations and history** for a one-time inventory. |
 | Scan Drives | One or more eligible local Windows volumes. Removable volumes require explicit selection. Network, optical, protected, and unavailable volumes cannot be selected. |
 | Scan All Drives | Starts with eligible fixed local volumes in the selection. You can uncheck any drive. StackRinse waits for **Start scan**. |
 | Saved Workspaces | The union of folders in one or more named workspaces. Duplicate and overlapping roots count once. |

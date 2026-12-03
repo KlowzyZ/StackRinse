@@ -42,6 +42,7 @@ pub(crate) enum WorkspaceEdit {
 pub(crate) struct ScanRequest {
     pub roots: Vec<PathBuf>,
     pub kind: ScopeKind,
+    pub remember: Option<bool>,
 }
 
 impl ScanRequest {

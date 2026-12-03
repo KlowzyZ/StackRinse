@@ -178,11 +178,11 @@ export function Overview({
     };
     const sizes = { ...counts };
     let count = 0,
-      partialSize = false;
+      incomplete = 0;
     for (const p of projects)
       for (const c of p.candidates) {
         count++;
-        partialSize ||= !c.size_complete;
+        if (!c.size_complete) incomplete++;
         counts[c.classification]++;
         sizes[c.classification] += c.logical_bytes;
         for (const kind of ["category", "ecosystem"] as const) {
@@ -193,7 +193,7 @@ export function Overview({
     return {
       count,
       counts,
-      partialSize,
+      incomplete,
       sizes,
       entries: {
         category: [...groups.category].sort((a, b) => b[1] - a[1]),
@@ -209,7 +209,7 @@ export function Overview({
     };
   }, [report]);
   const partial =
-    data.partialSize || !!report?.cancelled || !!report?.warnings.length;
+    data.incomplete > 0 || !!report?.cancelled || !!report?.warnings.length;
   if (!report) {
     return (
       <>
@@ -355,6 +355,7 @@ export function Overview({
             }
           />
           <span>{partial ? "Partial inventory" : "Inventory measured"}</span>
+          {!!data.incomplete && <span>{data.incomplete.toLocaleString()} incomplete {data.incomplete === 1 ? "measurement" : "measurements"}</span>}
           <span className="footRight">
             {roots} scan {roots === 1 ? "root" : "roots"}
             {!!report.skipped && ` · ${report.skipped.toLocaleString()} policy skips`}
