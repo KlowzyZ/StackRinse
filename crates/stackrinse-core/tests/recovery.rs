@@ -3,6 +3,10 @@
 
 use fs2::FileExt;
 use rusqlite::{params, Connection};
+use stackrinse_core::recovery::{
+    reconcile as decide, Approved, Epoch, Review, Slot, State, JOURNAL_APPLICATION_ID,
+    JOURNAL_SCHEMA, JOURNAL_VERSION,
+};
 use std::{
     error::Error,
     ffi::CStr,
@@ -47,7 +51,8 @@ fn directory(path: &Path) -> io::Result<File> {
 
 struct Fixture<R = TempDir> {
     root: R,
-    generation: i64,
+    generation: u64,
+    policy_epoch: u64,
     protected: bool,
     cancelled: AtomicBool,
 }
@@ -64,7 +69,8 @@ impl Drop for FixtureLock {
 
 struct Plan {
     scan: Uuid,
-    generation: i64,
+    generation: u64,
+    policy_epoch: u64,
     plan: Uuid,
     operation: Uuid,
     issued: Instant,
@@ -76,11 +82,14 @@ struct Plan {
 }
 
 // Neither type can be deserialized. Approval consumes one exact plan.
-struct Approved(Plan);
-
 impl Plan {
-    fn approve(self) -> Approved {
-        Approved(self)
+    fn approve(self) -> Approved<Self> {
+        let epoch = Epoch {
+            scan: self.generation,
+            policy: self.policy_epoch,
+        };
+        let issued = self.issued;
+        Review::new(self, epoch, issued).approve()
     }
 }
 
@@ -89,6 +98,7 @@ enum Stop {
     Never,
     AfterIntent,
     AfterMove,
+    ExpireAfterIntent,
     KillAt(Boundary),
 }
 
@@ -127,18 +137,13 @@ impl Fixture {
         let f = Self {
             root,
             generation: 0,
+            policy_epoch: 0,
             protected: false,
             cancelled: AtomicBool::new(false),
         };
         let db = Connection::open(f.root.path().join("operations.sqlite3"))?;
         db.execute_batch("PRAGMA synchronous=FULL;")?;
-        db.execute_batch("BEGIN IMMEDIATE;
-            CREATE TABLE item(op TEXT PRIMARY KEY, plan TEXT UNIQUE NOT NULL, scan TEXT NOT NULL,
-                plan_version INTEGER NOT NULL CHECK(plan_version=1), generation INTEGER NOT NULL, rule INTEGER NOT NULL, created_ms TEXT NOT NULL, ttl_ms INTEGER NOT NULL,
-                original TEXT NOT NULL, destination TEXT NOT NULL, source_parent TEXT NOT NULL, vault_parent TEXT NOT NULL,
-                identity TEXT NOT NULL, bytes INTEGER NOT NULL, evidence TEXT NOT NULL, checks TEXT NOT NULL);
-            CREATE TABLE event(seq INTEGER PRIMARY KEY, op TEXT NOT NULL REFERENCES item(op), state TEXT NOT NULL, detail TEXT NOT NULL);
-            PRAGMA user_version=1; COMMIT;")?;
+        db.execute_batch(JOURNAL_SCHEMA)?;
         directory(f.root.path())?.sync_all()?;
         Ok(f)
     }
@@ -198,6 +203,7 @@ impl<R: AsRef<Path>> Fixture<R> {
         Ok(Plan {
             scan: Uuid::new_v4(),
             generation: self.generation,
+            policy_epoch: self.policy_epoch,
             plan: Uuid::new_v4(),
             operation: Uuid::new_v4(),
             issued,
@@ -207,9 +213,10 @@ impl<R: AsRef<Path>> Fixture<R> {
             parents: [id(&dirs[0])?, id(&dirs[1])?],
         })
     }
-    fn execute(&self, Approved(plan): Approved, stop: Stop) -> Result<()> {
+    fn execute(&self, approval: Approved<Plan>, stop: Stop) -> Result<()> {
         let _guard = self.lock()?;
         let mut db = self.db()?;
+        let plan = approval.data();
         let op = plan.operation.to_string();
         check_schema(&db)?;
         let tx = db.transaction()?;
@@ -219,7 +226,7 @@ impl<R: AsRef<Path>> Fixture<R> {
                 op,
                 plan.plan.to_string(),
                 plan.scan.to_string(),
-                plan.generation,
+                i64::try_from(plan.generation)?,
                 RULE,
                 plan.created_ms.to_string(),
                 TTL.as_millis() as i64,
@@ -244,13 +251,28 @@ impl<R: AsRef<Path>> Fixture<R> {
                 "SELECT EXISTS(SELECT 1 FROM event e WHERE op<>? AND seq=(SELECT max(seq) FROM event WHERE op=e.op)
                     AND state NOT IN ('refused','restored','interrupted','failed'))", [&op], |r| r.get(0))?;
             require(!unresolved, "previous operation needs recovery")?;
-            require(
-                plan.generation == self.generation && plan.issued.elapsed() < TTL,
-                "stale plan",
+            let dirs = self.validate(&db, &op, false)?;
+            let plan = approval.consume(
+                Epoch {
+                    scan: self.generation,
+                    policy: self.policy_epoch,
+                },
+                self.cancelled.load(Ordering::Acquire),
+                Instant::now(),
+                TTL,
             )?;
-            self.validate(&db, &op, false)
+            Ok((dirs, plan))
         })();
-        self.move_checked(&db, &op, false, checked, stop)
+        // Retain the original inode, as well as both directory handles, up to
+        // the attempted move. This fixture still has no external writer exclusion.
+        let (checked, retained) = match checked {
+            Ok((dirs, plan)) => (Ok(dirs), Some(plan)),
+            Err(error) => (Err(error), None),
+        };
+        let deadline = retained.as_ref().map(|plan| plan.issued + TTL);
+        let result = self.move_checked(&db, &op, false, checked, stop, deadline);
+        drop(retained);
+        result
     }
     fn validate(&self, db: &Connection, op: &str, restoring: bool) -> Result<[File; 2]> {
         let (dirs, slots) = self.observe(db, op)?;
@@ -295,7 +317,7 @@ impl<R: AsRef<Path>> Fixture<R> {
             event(&db, op, &state, "restore refused in this state")?;
             return Err("restore refused in this state".into());
         }
-        self.move_checked(&db, op, true, self.validate(&db, op, true), stop)
+        self.move_checked(&db, op, true, self.validate(&db, op, true), stop, None)
     }
     fn move_checked(
         &self,
@@ -304,6 +326,7 @@ impl<R: AsRef<Path>> Fixture<R> {
         restore: bool,
         checked: Result<[File; 2]>,
         stop: Stop,
+        deadline: Option<Instant>,
     ) -> Result<()> {
         let dirs = match checked {
             Ok(dirs) => dirs,
@@ -335,6 +358,22 @@ impl<R: AsRef<Path>> Fixture<R> {
         stop.checkpoint(Boundary::AfterIntent);
         if stop == Stop::AfterIntent {
             return Err("simulated interruption".into());
+        }
+        // Intent is already durable. A changed location here enters
+        // reconciliation and can never fall through to a rename.
+        if let Err(error) = self.validate(db, op, restore) {
+            event(db, op, "ambiguous", &error.to_string())?;
+            return Err(error);
+        }
+        if stop == Stop::ExpireAfterIntent || deadline.is_some_and(|until| Instant::now() >= until)
+        {
+            event(
+                db,
+                op,
+                "interrupted",
+                "authorization expired before movement",
+            )?;
+            return Err("authorization expired before movement".into());
         }
         let src = usize::from(restore);
         // SAFETY: both descriptors remain open; SLOT is a static single C component.
@@ -375,16 +414,27 @@ impl<R: AsRef<Path>> Fixture<R> {
             dir.sync_all()?;
         }
         stop.checkpoint(Boundary::AfterSync);
-        let next = match (restore, slots) {
-            (false, [false, true]) => "quarantined",
-            (true, [true, false]) => "restored",
-            (false, [true, false]) => "interrupted",
-            (true, [false, true]) => "restore_interrupted",
-            _ => "ambiguous",
+        let slot = |present| {
+            if present {
+                Slot::Matching
+            } else {
+                Slot::Missing
+            }
         };
-        event(db, op, next, "verified source and vault after intent")?;
+        let intent = if restore {
+            State::RestoreIntent
+        } else {
+            State::MoveIntent
+        };
+        let next = decide(intent, slot(slots[0]), slot(slots[1])).expect("known pending intent");
+        event(
+            db,
+            op,
+            &next.to_string(),
+            "verified source and vault after intent",
+        )?;
         require(
-            matches!(next, "restored" | "quarantined"),
+            matches!(next, State::Quarantined | State::Restored),
             "movement incomplete",
         )
     }
@@ -458,7 +508,9 @@ fn inspect(dir: &File) -> Result<Option<File>> {
 }
 fn check_schema(db: &Connection) -> Result<()> {
     require(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 1,
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == JOURNAL_VERSION
+            && db.query_row("PRAGMA application_id", [], |r| r.get::<_, i64>(0))?
+                == JOURNAL_APPLICATION_ID,
         "unsupported journal",
     )
 }
@@ -493,43 +545,21 @@ fn validate_journal(db: &Connection, root: &Path) -> Result<()> {
     let mut stmt = db.prepare("SELECT op,state,detail FROM event ORDER BY op,seq")?;
     let mut rows = stmt.query([])?;
     let mut previous_op = String::new();
-    let mut previous = String::new();
+    let mut previous = None;
     while let Some(row) = rows.next()? {
         let op: String = row.get(0)?;
-        let next: String = row.get(1)?;
+        let next = row.get::<_, String>(1)?.parse::<State>()?;
         let detail: String = row.get(2)?;
         if op != previous_op {
-            previous.clear();
+            previous = None;
             previous_op = op;
         }
-        let valid = matches!(
-            (previous.as_str(), next.as_str()),
-            ("", "authorized")
-                | (
-                    "authorized",
-                    "refused" | "interrupted" | "move_intent" | "ambiguous"
-                )
-                | (
-                    "move_intent",
-                    "failed" | "quarantined" | "ambiguous" | "interrupted"
-                )
-                | (
-                    "quarantined" | "restore_refused" | "restore_failed" | "restore_interrupted",
-                    "restore_intent" | "restore_refused"
-                )
-                | (
-                    "restore_intent",
-                    "restored" | "restore_failed" | "ambiguous" | "restore_interrupted"
-                )
-        );
         require(
-            valid
-                || (!previous.is_empty()
-                    && previous == next
-                    && detail == "restore refused in this state"),
+            next.can_follow(previous)
+                || (previous == Some(next) && detail == "restore refused in this state"),
             "invalid event sequence",
         )?;
-        previous = next;
+        previous = Some(next);
     }
     Ok(())
 }
@@ -597,6 +627,7 @@ fn authorization_refuses_changed_evidence() -> Result<()> {
         "repository",
         "worktree",
         "protected",
+        "policy cycle",
         "cancelled",
         "generation",
         "expired",
@@ -628,6 +659,12 @@ fn authorization_refuses_changed_evidence() -> Result<()> {
             "repository" => fs::create_dir(src.join(".git"))?,
             "worktree" => fs::write(src.join(".git"), b"gitdir: elsewhere")?,
             "protected" => f.protected = true,
+            "policy cycle" => {
+                f.protected = true;
+                f.policy_epoch += 1;
+                f.protected = false;
+                f.policy_epoch += 1;
+            }
             "cancelled" => f.cancelled.store(true, Ordering::Release),
             "generation" => {
                 f.scan()?;
@@ -848,6 +885,7 @@ fn fresh_process_recovers_after_sigkill() -> Result<()> {
             let f = Fixture {
                 root,
                 generation: 0,
+                policy_epoch: 0,
                 protected: false,
                 cancelled: AtomicBool::new(false),
             };
@@ -996,5 +1034,21 @@ fn pre_intent_reconciliation_checks_actual_slots() -> Result<()> {
         fs::read(f.root.path().join("source/fixture.cache"))?,
         CONTENT
     );
+    Ok(())
+}
+
+#[test]
+fn an_expired_intent_leaves_both_slots_untouched() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let plan = fixture.scan()?;
+    let operation = plan.operation.to_string();
+    let original = plan.original.clone();
+    assert!(fixture
+        .execute(plan.approve(), Stop::ExpireAfterIntent)
+        .is_err());
+    assert_eq!(state(&fixture.db()?, &operation)?, "interrupted");
+    assert_eq!(fs::read(original)?, CONTENT);
+    assert!(!fixture.root.path().join("vault/fixture.cache").exists());
+    assert!(fixture.pending()?.is_empty());
     Ok(())
 }

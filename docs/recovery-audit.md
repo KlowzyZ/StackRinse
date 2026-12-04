@@ -27,3 +27,13 @@ Microsoft API references: [CreateFileW](https://learn.microsoft.com/en-us/window
 The Linux design probe compares opened directory ancestry to a retained vault identity, including explicit nested roots, an alias through an intermediate link, and a renamed vault with a new directory at the old name. Production discovery has no vault registry. A bind mount exposing only a descendant can omit the vault root from visible ancestry. Case and name comparisons, symlink checks and ordinary device numbers do not establish membership across mounts. Require a trusted registry and mount/alias policy for each supported filesystem, or refuse affected scans and operations.
 
 Before considering production cleanup, independently qualify namespace and writer exclusion, persistent identity after process and machine restart, journal authenticity and destination durability on disposable Windows volumes. Require an external reviewer and maintainer sign-off on the exact platform, API and artifact class.
+
+## Stage 3 protocol and Windows fixture expansion
+
+The Linux fixture writer and Windows process-termination probes share one journal format and a typed transition and reconciliation policy. The policy makes a decision from observations of both slots. Only a matching object in exactly one expected slot can confirm a movement. Missing, conflicting, replaced or unreadable objects remain ambiguous. Neither the policy nor a persisted event can initiate a move.
+
+The Linux harness now consumes approval against both scan and policy epochs. Reverting a protection edit cannot revive approval. It checks the expiry again after committing intent and repeating slot validation. This improves the owned fixture protocol. An ordinary project still has no enforceable protection or Git-index lock across operation-time checks and the filesystem call.
+
+Windows probes run exclusively inside newly created temporary fixtures. They exercise pinned ancestor relocation, handle-relative destination requests and collision behavior, live writable mappings after the original handle closes, optional case-sensitive directories, sparse allocation, and actual child-process termination before and after fixture moves and restores. Results can distinguish native refusal from supported behavior. An observed slot after process termination does not establish durability after machine restart or power loss.
+
+Production entry points contain no quarantine, restore, purge, automatic retry, or source mutation command. The experimental single-file class is a known-content synthetic file. Qualifying an NTFS rename primitive does not add real developer artifacts to that class.

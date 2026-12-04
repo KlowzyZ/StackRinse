@@ -1,6 +1,7 @@
 //! NTFS qualification probes only. No public API or project path input.
 #![cfg(windows)]
 
+use stackrinse_core::recovery::{reconcile, Slot, State, JOURNAL_SCHEMA};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -83,6 +84,11 @@ fn filesystem(file: &File) -> io::Result<String> {
 
 // Primitive probe only. The caller owns both private fixture parents and retains their handles.
 fn rename_probe(file: &File, destination: &Path) -> io::Result<()> {
+    rename_with_parent(file, None, destination)
+}
+
+fn rename_with_parent(file: &File, parent: Option<&File>, destination: &Path) -> io::Result<()> {
+    assert!(parent.is_none() || destination.components().count() == 1);
     let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
     let bytes = name.len() * 2;
     let len = size_of::<FILE_RENAME_INFO>() + bytes;
@@ -90,8 +96,10 @@ fn rename_probe(file: &File, destination: &Path) -> io::Result<()> {
     let mut storage = vec![0usize; len.div_ceil(size_of::<usize>())];
     let info = storage.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     // SAFETY: zeroed buffer includes the full header and trailing UTF-16 name.
-    // Zero ReplaceIfExists and null RootDirectory specify exclusive, absolute destination.
+    // Zero ReplaceIfExists requests destination exclusivity. RootDirectory
+    // remains null in the existing absolute-path fixture probe.
     unsafe {
+        (*info).RootDirectory = parent.map_or(null_mut(), AsRawHandle::as_raw_handle);
         (*info).FileNameLength = bytes.try_into().unwrap();
         let dst = info
             .cast::<u8>()
@@ -257,5 +265,338 @@ fn case_variant_destination_on_default_ntfs_preserves_both_files() -> io::Result
     assert!(fs::rename(&original, fixture.path().join("SAMPLE")).is_err());
     assert_eq!(fs::read(original)?, b"cache");
     assert_eq!(fs::read(occupied)?, b"unrelated");
+    Ok(())
+}
+
+#[test]
+fn probes_relative_destination_and_pinned_ancestor() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let ancestor = tmp.path().join("ancestor");
+    let vault = ancestor.join("vault");
+    fs::create_dir_all(&vault)?;
+    let ancestor_handle = open(&ancestor, true, FILE_READ_ATTRIBUTES)?;
+    let vault_handle = open(&vault, true, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)?;
+    let source = tmp.path().join("source");
+    fs::write(&source, b"selected contents")?;
+    let file = open(&source, false, FILE_READ_ATTRIBUTES | DELETE)?;
+    let expected = identity(&file)?;
+    let relocated = tmp.path().join("relocated");
+    assert!(fs::rename(&ancestor, &relocated).is_err());
+    assert!(!relocated.try_exists()?);
+    assert_eq!(
+        identity(&ancestor_handle)?,
+        identity(&open(&ancestor, true, FILE_READ_ATTRIBUTES)?)?
+    );
+
+    fs::write(vault.join("occupied"), b"other contents")?;
+    assert!(rename_with_parent(&file, Some(&vault_handle), Path::new("occupied")).is_err());
+    assert_eq!(fs::read(vault.join("occupied"))?, b"other contents");
+    match rename_with_parent(&file, Some(&vault_handle), Path::new("moved")) {
+        Ok(()) => {
+            assert!(!source.try_exists()?);
+            assert_eq!(identity(&file)?, expected);
+            assert_eq!(fs::read(vault.join("moved"))?, b"selected contents");
+            eprintln!("NTFS relative destination accepted and kept source identity");
+        }
+        Err(error) => {
+            assert!(
+                matches!(error.raw_os_error(), Some(5 | 50 | 87 | 123)),
+                "{error}"
+            );
+            assert!(!vault.join("moved").try_exists()?);
+            assert_eq!(fs::read(&source)?, b"selected contents");
+            eprintln!("NTFS relative destination refused by native API: {error}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn probes_writable_mapping_after_writer_handle_closes() -> io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Memory::{
+            CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_WRITE, PAGE_READWRITE,
+        },
+    };
+
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("mapped-cache");
+    fs::write(&path, b"AAAA")?;
+    let writer = OpenOptions::new().read(true).write(true).open(&path)?;
+    let mapping = unsafe {
+        CreateFileMappingW(
+            writer.as_raw_handle(),
+            null_mut(),
+            PAGE_READWRITE,
+            0,
+            0,
+            null_mut(),
+        )
+    };
+    assert!(!mapping.is_null(), "{}", io::Error::last_os_error());
+    let view = unsafe { MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 4) };
+    native(unsafe { CloseHandle(mapping) })?;
+    if view.Value.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    drop(writer);
+    let probe = (|| {
+        match open(&path, false, FILE_READ_DATA | FILE_READ_ATTRIBUTES | DELETE) {
+            Ok(held) => {
+                let before = identity(&held)?;
+                // Only this four-byte app-created fixture is mapped.
+                unsafe { view.Value.cast::<u8>().write_volatile(b'B') };
+                assert_eq!(fs::read(&path)?, b"BAAA");
+                assert_eq!(identity(&held)?, before);
+                eprintln!("Existing writable view accepted writes under the held NTFS handle");
+            }
+            Err(error) => {
+                assert!(
+                    matches!(error.raw_os_error(), Some(5 | 32 | 1224)),
+                    "{error}"
+                );
+                assert_eq!(fs::read(&path)?, b"AAAA");
+                eprintln!("Writable view blocked exclusive NTFS acquisition: {error}");
+            }
+        }
+        Ok(())
+    })();
+    native(unsafe { UnmapViewOfFile(view) })?;
+    probe
+}
+
+#[test]
+fn sparse_fixture_allocates_less_than_its_logical_length() -> io::Result<()> {
+    use windows_sys::Win32::System::{Ioctl::FSCTL_SET_SPARSE, IO::DeviceIoControl};
+    let tmp = tempfile::tempdir()?;
+    let file = File::create_new(tmp.path().join("sparse-cache"))?;
+    assert_eq!(filesystem(&file)?, "NTFS");
+    let mut returned = 0;
+    native(unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            null_mut(),
+            0,
+            null_mut(),
+            0,
+            &mut returned,
+            null_mut(),
+        )
+    })?;
+    file.set_len(8 * 1024 * 1024)?;
+    let measured = information!(file, FileStandardInfo, FILE_STANDARD_INFO);
+    assert_eq!(measured.EndOfFile, 8 * 1024 * 1024);
+    assert!((0..measured.EndOfFile).contains(&measured.AllocationSize));
+    eprintln!(
+        "Sparse NTFS fixture: {} logical bytes, {} allocated bytes",
+        measured.EndOfFile, measured.AllocationSize
+    );
+    Ok(())
+}
+
+#[test]
+fn probes_case_sensitive_directory_if_supported() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = open(
+        tmp.path(),
+        true,
+        FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+    )?;
+    let mode = FILE_CASE_SENSITIVE_INFO { Flags: 1 };
+    let result = native(unsafe {
+        SetFileInformationByHandle(
+            dir.as_raw_handle(),
+            FileCaseSensitiveInfo,
+            (&raw const mode).cast(),
+            size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+        )
+    });
+    if let Err(error) = result {
+        assert!(
+            matches!(error.raw_os_error(), Some(1 | 5 | 50 | 87 | 1314)),
+            "{error}"
+        );
+        eprintln!("Enabling NTFS directory case sensitivity unavailable on this runner: {error}");
+        return Ok(());
+    }
+    assert_eq!(
+        information!(dir, FileCaseSensitiveInfo, FILE_CASE_SENSITIVE_INFO).Flags & 1,
+        1
+    );
+    fs::write(tmp.path().join("source"), b"selected")?;
+    fs::write(tmp.path().join("target"), b"collision only if folded")?;
+    let file = open(
+        &tmp.path().join("source"),
+        false,
+        FILE_READ_ATTRIBUTES | DELETE,
+    )?;
+    let upper = tmp.path().join("TARGET");
+    match rename_probe(&file, &upper) {
+        Ok(()) => {
+            assert_eq!(fs::read(&upper)?, b"selected");
+            assert_eq!(
+                fs::read(tmp.path().join("target"))?,
+                b"collision only if folded"
+            );
+            eprintln!("Handle rename preserved distinct case-sensitive destination entries");
+        }
+        Err(error) => {
+            assert_eq!(fs::read(tmp.path().join("source"))?, b"selected");
+            assert_eq!(
+                fs::read(tmp.path().join("target"))?,
+                b"collision only if folded"
+            );
+            eprintln!("Handle rename refused case-variant target on case-sensitive NTFS: {error}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn journal_worker() -> Result<(), Box<dyn std::error::Error>> {
+    use rusqlite::{params, Connection};
+    use std::io::Write;
+    let Some(parent) = std::env::var_os("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT") else {
+        return Ok(());
+    };
+    let stop = std::env::var("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP")?;
+    let fixture = tempfile::tempdir_in(parent)?;
+    let root = fixture.path();
+    let source = root.join("original");
+    let vault = root.join("quarantined");
+    fs::create_dir(&source)?;
+    fs::create_dir(&vault)?;
+    let from = source.join("cache");
+    let to = vault.join("cache");
+    fs::write(&from, b"disposable NTFS cache")?;
+    let file = open(&from, false, FILE_READ_ATTRIBUTES | DELETE)?;
+    let (volume, object) = identity(&file)?;
+    let source_id = identity(&open(&source, true, FILE_READ_ATTRIBUTES)?)?;
+    let vault_id = identity(&open(&vault, true, FILE_READ_ATTRIBUTES)?)?;
+    let db = Connection::open(root.join("operations.sqlite3"))?;
+    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+    db.execute_batch(JOURNAL_SCHEMA)?;
+    db.execute("INSERT INTO item VALUES ('operation', 'plan', 'scan', 1, 1, 2, '1', 30000, ?, ?, ?, ?, ?, ?, 'synthetic file', 'NTFS fixture')",
+        params![from.to_str(), to.to_str(), format!("{source_id:?}"), format!("{vault_id:?}"),
+            format!("{volume}:{object:?}"), b"disposable NTFS cache".len() as i64])?;
+    let event = |state: State| {
+        db.execute(
+            "INSERT INTO event(op,state,detail) VALUES ('operation', ?, 'NTFS process fixture')",
+            [state.to_string()],
+        )
+    };
+    event(State::Authorized)?;
+    event(State::MoveIntent)?;
+    if stop != "move_intent" {
+        rename_probe(&file, &to)?;
+    }
+    if stop.starts_with("restore") {
+        event(State::Quarantined)?;
+        event(State::RestoreIntent)?;
+        if stop == "restore_moved" {
+            rename_probe(&file, &from)?;
+        }
+    }
+    println!(
+        "STACKRINSE_NTFS_CHECKPOINT={}",
+        root.file_name().unwrap().to_string_lossy()
+    );
+    io::stdout().flush()?;
+    // Only the parent test terminates this child. A standalone mistyped
+    // invocation exits on EOF and cleans its newly-created temporary directory.
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(())
+}
+
+#[test]
+fn reconciles_ntfs_intents_after_windows_process_termination(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use rusqlite::Connection;
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+        sync::mpsc,
+        time::Duration,
+    };
+    for (stop, state, expected) in [
+        ("move_intent", State::MoveIntent, State::Interrupted),
+        ("move_moved", State::MoveIntent, State::Quarantined),
+        (
+            "restore_intent",
+            State::RestoreIntent,
+            State::RestoreInterrupted,
+        ),
+        ("restore_moved", State::RestoreIntent, State::Restored),
+    ] {
+        let parent = tempfile::tempdir()?;
+        let mut worker = Command::new(std::env::current_exe()?)
+            .args(["--exact", "journal_worker", "--nocapture"])
+            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT", parent.path())
+            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP", stop)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = worker.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        let capture = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if let Some(path) = line.strip_prefix("STACKRINSE_NTFS_CHECKPOINT=") {
+                    let _ = send.send(path.to_owned());
+                    break;
+                }
+            }
+        });
+        let checkpoint = receive.recv_timeout(Duration::from_secs(15));
+        let terminate = worker.kill();
+        let status = worker.wait()?;
+        capture.join().unwrap();
+        let component = checkpoint?;
+        terminate?;
+        assert!(!status.success());
+        assert!(component.starts_with(".tmp") && Path::new(&component).components().count() == 1);
+        let root = parent.path().join(component);
+        let connection = Connection::open(root.join("operations.sqlite3"))?;
+        let integrity: String =
+            connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        assert_eq!(integrity, "ok");
+        let recorded: State = connection
+            .query_row(
+                "SELECT state FROM event ORDER BY seq DESC LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )?
+            .parse()?;
+        assert_eq!(recorded, state);
+        let id: String = connection.query_row("SELECT identity FROM item", [], |row| row.get(0))?;
+        let observe = |slot: &Path| -> io::Result<Slot> {
+            if !slot.try_exists()? {
+                return Ok(Slot::Missing);
+            }
+            let (volume, object) = identity(&open(slot, false, FILE_READ_ATTRIBUTES)?)?;
+            assert_eq!(format!("{volume}:{object:?}"), id);
+            assert_eq!(fs::read(slot)?, b"disposable NTFS cache");
+            Ok(Slot::Matching)
+        };
+        assert_eq!(
+            reconcile(
+                recorded,
+                observe(&root.join("original/cache"))?,
+                observe(&root.join("quarantined/cache"))?
+            ),
+            Some(expected)
+        );
+        assert_eq!(
+            connection.query_row(
+                "SELECT state FROM event ORDER BY seq DESC LIMIT 1",
+                [],
+                |row| row.get::<_, String>(0)
+            )?,
+            state.to_string()
+        );
+        eprintln!("Windows terminated {stop} fixture and independently observed {expected}");
+    }
     Ok(())
 }
