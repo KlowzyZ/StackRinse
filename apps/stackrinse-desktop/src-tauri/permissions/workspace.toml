@@ -17,6 +17,7 @@ commands.allow = [
     "scan",
     "cancel_scan",
     "dry_run",
+    "recovery_journal",
     "history_list",
     "history_detail",
     "history_compare",

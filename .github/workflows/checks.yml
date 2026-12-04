@@ -52,6 +52,14 @@ jobs:
         run: npm run build
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
+      - name: Record NTFS fixture observations
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vhd = Get-Command New-VHD -ErrorAction SilentlyContinue
+          if ($vhd) { Write-Host 'New-VHD is installed. This workflow uses disposable NTFS directory fixtures.' }
+          else { Write-Host 'New-VHD is unavailable on this runner. Virtual disks are unqualified.' }
+          cargo test --locked -p stackrinse-core --test windows_handles -- --nocapture
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
       - name: Install Chromium for interaction tests

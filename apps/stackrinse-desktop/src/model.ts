@@ -50,6 +50,8 @@ export interface Settings {
   recentScans?: RecentScan[];
 }
 export interface Plan {
+  complete_inventory?: boolean;
+  refusals?: { path: string; reason: string }[];
   candidates: Candidate[];
   logical_bytes: number;
 }

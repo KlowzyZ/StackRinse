@@ -2,6 +2,7 @@
 
 mod history;
 mod locations;
+mod recovery;
 mod settings;
 
 use history::{export, Comparison, Detail, HistoryIndex, HistoryStore, ScanTiming, Snapshot};
@@ -270,8 +271,26 @@ fn cancel_scan(session: State<'_, Session>) -> Result<bool> {
     Ok(false)
 }
 
+#[derive(serde::Serialize)]
+struct ReviewSnapshot {
+    #[serde(flatten)]
+    plan: Plan,
+    complete_inventory: bool,
+    refusals: Vec<ReviewRefusal>,
+}
+
+#[derive(serde::Serialize)]
+struct ReviewRefusal {
+    path: PathBuf,
+    reason: &'static str,
+}
+
 #[tauri::command]
-async fn dry_run(app: AppHandle, session: State<'_, Session>, paths: Vec<PathBuf>) -> Result<Plan> {
+async fn dry_run(
+    app: AppHandle,
+    session: State<'_, Session>,
+    paths: Vec<PathBuf>,
+) -> Result<ReviewSnapshot> {
     let current = get_settings(app)?;
     let scan = lock(&session.last_scan)?
         .clone()
@@ -373,9 +392,10 @@ fn selected_plan(
     current: &Settings,
     report: &Report,
     paths: Vec<PathBuf>,
-) -> Result<Plan> {
+) -> Result<ReviewSnapshot> {
     let selected: HashSet<_> = paths.into_iter().collect();
-    if previous.roots != current.roots
+    if previous.review_policy_version != current.review_policy_version
+        || previous.roots != current.roots
         || previous.excluded_names != current.excluded_names
         || previous.excluded_paths != current.excluded_paths
         || (report.scope.kind.volumes().is_some()
@@ -383,13 +403,52 @@ fn selected_plan(
     {
         return Err("Scan again to use the updated locations and exclusions.".into());
     }
-    Ok(stackrinse_core::dry_run_selected(report, |_, candidate| {
-        selected.contains(&candidate.path)
-            && !current.protected_projects.iter().any(|p| {
-                stackrinse_core::within(&candidate.path, p)
-                    || stackrinse_core::within(p, &candidate.path)
-            })
-    }))
+    let currently_protected = |path: &std::path::Path| {
+        current
+            .protected_projects
+            .iter()
+            .any(|p| stackrinse_core::within(path, p) || stackrinse_core::within(p, path))
+    };
+    let plan = stackrinse_core::dry_run_selected(report, |_, candidate| {
+        selected.contains(&candidate.path) && !currently_protected(&candidate.path)
+    });
+    let mut unaccounted = selected;
+    for candidate in plan.candidates() {
+        unaccounted.remove(&candidate.path);
+    }
+    let mut refusals = Vec::new();
+    for project in &report.projects {
+        if unaccounted.is_empty() {
+            break;
+        }
+        for candidate in &project.candidates {
+            if unaccounted.remove(&candidate.path) {
+                let reason = if report.cancelled {
+                    "The scan was cancelled."
+                } else if !candidate.size_complete {
+                    "The candidate measurement is incomplete."
+                } else if currently_protected(&candidate.path) || project.protected {
+                    "The candidate overlaps a protected project."
+                } else {
+                    "Discovery marked this candidate as protected."
+                };
+                refusals.push(ReviewRefusal {
+                    path: candidate.path.clone(),
+                    reason,
+                });
+            }
+        }
+    }
+    refusals.extend(unaccounted.into_iter().map(|path| ReviewRefusal {
+        path,
+        reason: "This path is outside the current candidate inventory.",
+    }));
+    refusals.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(ReviewSnapshot {
+        plan,
+        complete_inventory: report.inventory_complete(),
+        refusals,
+    })
 }
 
 fn main() {
@@ -412,6 +471,7 @@ fn main() {
             scan,
             cancel_scan,
             dry_run,
+            recovery::recovery_journal,
             history_list,
             history_detail,
             history_compare,
@@ -461,9 +521,11 @@ mod tests {
             ],
         )
         .unwrap();
-        assert_eq!(plan.candidates().len(), 1);
-        assert_eq!(plan.candidates()[0].path, artifact);
-        assert_eq!(plan.logical_bytes(), 8);
+        assert_eq!(plan.plan.candidates().len(), 1);
+        assert_eq!(plan.refusals.len(), 1);
+        assert_eq!(plan.refusals[0].path, package.join("sample.py"));
+        assert_eq!(plan.plan.candidates()[0].path, artifact);
+        assert_eq!(plan.plan.logical_bytes(), 8);
         let protected = Settings {
             protected_projects: vec![package],
             ..settings.clone()
@@ -471,6 +533,7 @@ mod tests {
         assert!(
             selected_plan(&settings, &protected, &report, vec![artifact.clone()])
                 .unwrap()
+                .plan
                 .candidates()
                 .is_empty()
         );
@@ -479,5 +542,37 @@ mod tests {
             ..settings.clone()
         };
         assert!(selected_plan(&settings, &changed, &report, vec![artifact]).is_err());
+    }
+
+    #[test]
+    fn every_scan_mode_refuses_cancelled_inventory_and_revoked_policy() {
+        let previous = Settings::default();
+        let revised = Settings {
+            review_policy_version: 2,
+            ..previous.clone()
+        };
+        let requested = std::env::temp_dir().join("history-only-path");
+        for kind in [
+            ScopeKind::Folders,
+            ScopeKind::Project,
+            ScopeKind::Workspaces { ids: vec![1] },
+            ScopeKind::Drives { volumes: vec![] },
+            ScopeKind::AllDrives { volumes: vec![] },
+        ] {
+            let report = Report {
+                scope: ScanScope {
+                    kind,
+                    ..ScanScope::default()
+                },
+                cancelled: true,
+                ..Report::default()
+            };
+            let review =
+                selected_plan(&previous, &previous, &report, vec![requested.clone()]).unwrap();
+            assert!(!review.complete_inventory);
+            assert!(review.plan.candidates().is_empty());
+            assert_eq!(review.refusals.len(), 1);
+            assert!(selected_plan(&previous, &revised, &report, vec![requested.clone()]).is_err());
+        }
     }
 }

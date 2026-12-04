@@ -14,12 +14,13 @@ export async function connectDesktop(
     rejectPreferences?: boolean;
     cancelReady?: () => boolean;
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
-    volumes?: VolumeInventory;
+    volumes?: VolumeInventory | (() => VolumeInventory);
     folders?: string[];
     onScan?: (request: ScanRequest) => void;
     pickFolder?: () => Promise<boolean>;
     scanReport?: () => Report;
     historyError?: () => boolean;
+    recoveryError?: () => boolean;
     exportReport?: (args: Record<string, unknown>) => boolean;
   } = {},
 ) {
@@ -112,7 +113,7 @@ export async function connectDesktop(
         case "get_settings":
           break;
         case "list_volumes":
-          return options.volumes ?? { supported: false, volumes: [] };
+          return (typeof options.volumes === "function" ? options.volumes() : options.volumes) ?? { supported: false, volumes: [] };
         case "pick_folders":
           return !options.pickFolder || (await options.pickFolder()) ? options.folders ?? [fixture.root] : [];
         case "inspect_folders": {
@@ -171,6 +172,9 @@ export async function connectDesktop(
             args.request as ScanRequest,
           );
         }
+        case "recovery_journal":
+          if (options.recoveryError?.()) throw Error("The recovery journal could not be verified.");
+          return { items: [], totalItems: 0, quarantinedBytes: 0, restoredBytes: 0, attention: 0 };
         case "history_list":
           if (options.historyError?.())
             throw Error("Scan history is unavailable");
