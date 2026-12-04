@@ -1,10 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bytes, type Report } from "./model";
+import type { StorageObservation } from "./developer-storage";
 import type { ScopeKind } from "./scan-model";
 
 export interface HistoryEntry {
   id: number;
+  domain?: "projects" | "developer_storage";
+  storage_count?: number;
+  incomplete_storage_count?: number;
   completed_at_ms: number;
   duration_ms: number;
   scope_key: string;
@@ -34,6 +38,7 @@ export interface HistoryDetail {
   kind?: ScopeKind;
   protected_projects?: string[];
   warnings: string[];
+  storage?: StorageObservation[] | null;
   ecosystems: Record<string, number>;
   categories: Record<string, number>;
   largest_projects: {
@@ -113,6 +118,7 @@ export function sameComparableScope(first: HistoryEntry, second: HistoryEntry) {
   return (
     first.complete &&
     second.complete &&
+    (first.domain ?? "projects") === (second.domain ?? "projects") &&
     first.discovery_rule_version === second.discovery_rule_version &&
     first.scope_key === second.scope_key
   );

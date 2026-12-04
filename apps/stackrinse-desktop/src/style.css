@@ -1746,3 +1746,39 @@ select,
 .recoveryItem ol { list-style: decimal; }
 .recoveryItem li, .reviewRefusals li { margin: 8px 0; }
 .reviewRefusals li p { color: var(--muted); font-size: 12px; }
+
+.storageSummary { margin-bottom: 16px; }
+.storageSummary .sectionHead { flex-wrap: wrap; gap: 7px; }
+.developerStorage { display: grid; gap: 16px; }
+.developerStorage input[type="checkbox"] { accent-color: var(--primary-fill); }
+.storageMeasurement {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: center; gap: 16px 24px; padding: 20px;
+}
+.storageMeasurement > div:first-child { display: grid; gap: 5px; }
+.storageMeasurement strong { font: 600 clamp(24px, 4vw, 36px)/1.2 var(--mono); }
+.storageMeasurement small, .storageMeasurement p { color: var(--muted); }
+.storageMeasurement p { margin: 0 0 10px; font-size: 13px; }
+.developerFilters {
+  display: grid; grid-template-columns: minmax(115px, 1.25fr) repeat(2, minmax(0, 1fr));
+  gap: 8px; padding: 12px 16px;
+}
+.developerFilters input, .developerFilters select {
+  width: 100%; min-width: 0; padding: 7px 8px; border-radius: 6px;
+  background: var(--inset); color: var(--text); border: 1px solid var(--strong-line);
+  font: inherit; font-size: 12px;
+}
+.developerFilters input::placeholder { color: var(--muted); }
+.locationList .developerLocation { display: block; padding: 13px 16px; min-height: 0; }
+.developerLocationHead { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.developerLocation label { cursor: pointer; }
+.developerLocationHead label span { display: grid; gap: 4px; }
+.developerLocationHead small { color: var(--muted); }
+.developerLocationHead > strong { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.developerPath { color: var(--muted); margin: 8px 0; overflow-wrap: anywhere; font-size: 12px; }
+.developerLocation details { color: var(--muted); font-size: 12px; }
+.developerLocation summary { cursor: pointer; width: fit-content; }
+.developerLocation details p { margin: 5px 0 0; }
+.projectStorageLink { display: flex; justify-content: flex-end; margin: 0 0 12px; }
+@media (max-width: 850px) { .developerFilters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .developerFilters input { grid-column: 1 / -1; } }
+@media (max-width: 550px) { .storageMeasurement { grid-template-columns: minmax(0, 1fr); } }

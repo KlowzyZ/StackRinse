@@ -548,3 +548,81 @@ fn new_ecosystems_reach_history_breakdowns_comparisons_and_both_exports() {
         assert!(text.contains("Dart") && text.contains("PHP") && text.contains("café-dart"));
     }
 }
+
+#[test]
+fn developer_storage_comparisons_and_exports_keep_inventory_domains_separate() {
+    use crate::history::export::{save, Format, Source};
+    use stackrinse_core::storage::{
+        DeveloperLocation, Observation, StorageClass, StorageKey, StorageReport,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = HistoryStore(dir.path().into());
+    let snapshot = |time, logical_bytes, root_identity: &str| {
+        Snapshot::capture_storage(
+            &StorageReport {
+                storage_rule_version: 1,
+                storage_traversal_version: 1,
+                observations: vec![Observation {
+                    location: DeveloperLocation {
+                        key: StorageKey {
+                            id: "npm-content".into(),
+                            path: dir.path().join("content"),
+                        },
+                        tool: "npm".into(),
+                        label: "Content cache".into(),
+                        class: StorageClass::SharedCache,
+                        evidence: "Synthetic fixture".into(),
+                        provenance: "Test".into(),
+                    },
+                    logical_bytes,
+                    duplicate_bytes: 2,
+                    directories: 1,
+                    files: 3,
+                    skipped: 0,
+                    incomplete: 0,
+                    covered_by: None,
+                    root_identity: Some(root_identity.into()),
+                }],
+                cancelled: false,
+                complete: true,
+                unique_logical_bytes: logical_bytes - 2,
+                exclusions: vec![],
+                protected_locations: vec![],
+            },
+            timing(time),
+        )
+        .unwrap()
+    };
+    store.record(empty_snapshot(1)).unwrap();
+    store.record(snapshot(2, 10, "same")).unwrap();
+    store.record(snapshot(3, 14, "same")).unwrap();
+    store.record(snapshot(4, 16, "replaced")).unwrap();
+    assert_eq!(store.compare(2, 3).unwrap().logical_bytes_delta, 4);
+    assert!(store
+        .compare(1, 3)
+        .err()
+        .unwrap()
+        .contains("storage domain"));
+    assert!(store
+        .compare(3, 4)
+        .err()
+        .unwrap()
+        .contains("different folders"));
+    let saved = store.get(3).unwrap();
+    assert_eq!(saved.summary.candidate_count, 0);
+    assert_eq!(saved.summary.storage_count, 1);
+    assert_eq!(saved.summary.totals.reviewable_bytes, 0);
+    let json = dir.path().join("storage.json");
+    save(&json, Format::Json, Source::History { id: 3 }, &saved).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(json).unwrap()).unwrap();
+    assert_eq!(json["kind"], "developer_storage_inventory");
+    assert_eq!(json["summary"]["totals"]["logical_bytes"], 12);
+    assert_eq!(json["inventory"]["storage"][0]["duplicate_bytes"], 2);
+    let csv = dir.path().join("storage.csv");
+    save(&csv, Format::Csv, Source::DeveloperStorage, &saved).unwrap();
+    let csv = fs::read_to_string(csv).unwrap();
+    assert!(csv.contains("\"developer_storage_scan\""));
+    assert!(csv.contains("\"storage_location\""));
+    assert!(csv.contains("\"Shared cache\""));
+}

@@ -152,6 +152,7 @@ export function Overview({
   busy,
   savedScan,
   driveOverview,
+  storageOverview,
 }: {
   report: Report | null;
   roots: number;
@@ -160,6 +161,7 @@ export function Overview({
   open: (p: Project) => void;
   explore: (filter?: ChartFilter) => void;
   driveOverview: ReactNode;
+  storageOverview: ReactNode;
   lastScan: string;
   busy: boolean;
   savedScan: ReactNode;
@@ -262,6 +264,7 @@ export function Overview({
           </div>
         </section>
         {driveOverview}
+      {storageOverview}
         {savedScan}
       </>
     );
@@ -370,6 +373,7 @@ export function Overview({
         )}
       </section>
       {driveOverview}
+      {storageOverview}
       {!!report.warnings.length && (
         <details className="panel issues">
           <summary>
