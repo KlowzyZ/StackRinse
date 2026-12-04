@@ -1,6 +1,6 @@
 # Test runner only. Every disk operation is bound to a newly-created VHD.
 $ErrorActionPreference = 'Stop'
-if (-not $env:CI -or -not $env:RUNNER_TEMP) {
+if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) {
     throw 'Run this fixture in a disposable CI runner.'
 }
 foreach ($command in 'New-VHD', 'Mount-VHD', 'Get-VHD', 'Dismount-VHD') {
@@ -11,9 +11,10 @@ foreach ($command in 'New-VHD', 'Mount-VHD', 'Get-VHD', 'Dismount-VHD') {
 }
 $fixture = Join-Path $env:RUNNER_TEMP ("stackrinse-ntfs-" + [Guid]::NewGuid().ToString('N'))
 $image = Join-Path $fixture 'owned.vhdx'
-$mount = Join-Path $fixture 'mount'
+$scope = Join-Path $fixture 'scan-scope'
+$mount = Join-Path $scope 'mount'
 New-Item -ItemType Directory -Path $fixture | Out-Null
-New-Item -ItemType Directory -Path $mount | Out-Null
+New-Item -ItemType Directory -Path $scope, $mount | Out-Null
 if (Test-Path -LiteralPath $image) { throw 'The VHD fixture path already exists.' }
 try {
     try {
