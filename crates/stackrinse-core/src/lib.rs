@@ -3,6 +3,7 @@ mod policy;
 pub mod recovery;
 mod rules;
 mod scanner;
+pub mod storage;
 pub mod volumes;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 use std::path::PathBuf;

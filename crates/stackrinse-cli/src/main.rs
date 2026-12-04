@@ -1,6 +1,7 @@
 //! Terminal entry points for the shared, read-only storage engine.
 use clap::{ArgAction, Args, Parser, Subcommand};
 use serde::Serialize;
+use stackrinse_core::storage::{developer_locations, measure_developer_storage};
 use stackrinse_core::{dry_run, scan, Classification, Cost, Report, ScanOptions};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
@@ -44,6 +45,15 @@ enum Command {
     },
     /// Show candidate paths, classification, evidence, and rebuild consequences.
     Inspect(Scope),
+    /// List recognized developer caches and toolchains. Measure only selected IDs.
+    Storage {
+        /// Measure a location from the catalog. May be repeated.
+        #[arg(long, value_name = "ID")]
+        measure: Vec<String>,
+        /// Directory subtree to leave outside measurement.
+        #[arg(long, value_name = "DIRECTORY")]
+        exclude: Vec<PathBuf>,
+    },
     /// Preview a cleanup plan. This build only supports dry runs.
     Clean {
         #[command(flatten)]
@@ -233,16 +243,117 @@ fn resolve_directories(paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         .collect()
 }
 
-fn run(cli: Cli) -> io::Result<u8> {
-    let scope = match &cli.command {
-        Command::Scan { scope, .. } | Command::Clean { scope, .. } | Command::Inspect(scope) => {
-            scope
-        }
-    };
+fn cancellation_flag() -> io::Result<Arc<AtomicBool>> {
     let cancel = Arc::new(AtomicBool::new(false));
     let interrupt = Arc::clone(&cancel);
     ctrlc::set_handler(move || interrupt.store(true, std::sync::atomic::Ordering::Relaxed))
         .map_err(io::Error::other)?;
+    Ok(cancel)
+}
+
+fn storage_inventory(cli: &Cli, ids: &[String], exclude: &[PathBuf]) -> io::Result<u8> {
+    let locations = developer_locations();
+    let mut out = BufWriter::new(io::stdout().lock());
+    if ids.is_empty() {
+        if cli.json {
+            json(&mut out, &locations)?;
+        } else if !cli.quiet {
+            for location in locations {
+                writeln!(
+                    out,
+                    "{} · {} · {} · {}",
+                    location.key.id,
+                    location.label,
+                    location.class.label(),
+                    terminal_text(&location.key.path.to_string_lossy())
+                )?;
+            }
+            writeln!(
+                out,
+                "Select locations with storage --measure ID. Catalog only."
+            )?;
+        }
+        out.flush()?;
+        return Ok(0);
+    }
+    let selected = ids
+        .iter()
+        .map(|id| {
+            locations
+                .iter()
+                .find(|location| &location.key.id == id)
+                .map(|location| location.key.clone())
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Storage ID unavailable. List the catalog first.",
+                    )
+                })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let options = ScanOptions {
+        exclusions: resolve_directories(exclude)?,
+        ..ScanOptions::default()
+    };
+    let cancel = cancellation_flag()?;
+    let report = measure_developer_storage(&selected, &options, &cancel, |status| {
+        if cli.verbose && io::stderr().is_terminal() {
+            eprint!(
+                "\rMeasuring · {} directories · {} logical",
+                status.directories,
+                size(status.logical_bytes)
+            );
+        }
+    })
+    .map_err(io::Error::other)?;
+    if cli.verbose && io::stderr().is_terminal() {
+        eprintln!();
+    }
+    if cli.json {
+        json(&mut out, &report)?;
+    } else if !cli.quiet {
+        writeln!(
+            out,
+            "Developer storage: {} observed logical after link deduplication",
+            size(report.unique_logical_bytes)
+        )?;
+        for row in &report.observations {
+            let suffix = if row.covered_by.is_some() {
+                " · covered by another selection"
+            } else if row.incomplete > 0 {
+                " · incomplete"
+            } else {
+                ""
+            };
+            writeln!(
+                out,
+                "{} · {} path logical · {} · {}{}",
+                row.location.key.id,
+                size(row.logical_bytes),
+                row.location.class.label(),
+                terminal_text(&row.location.key.path.to_string_lossy()),
+                suffix
+            )?;
+        }
+    }
+    out.flush()?;
+    Ok(if report.cancelled {
+        130
+    } else if !report.complete {
+        3
+    } else {
+        0
+    })
+}
+
+fn run(cli: Cli) -> io::Result<u8> {
+    let scope = match &cli.command {
+        Command::Storage { measure, exclude } => return storage_inventory(&cli, measure, exclude),
+        Command::Scan { scope, .. } | Command::Clean { scope, .. } | Command::Inspect(scope) => {
+            scope
+        }
+    };
+    let cancel = cancellation_flag()?;
     let options = ScanOptions {
         exclusions: resolve_directories(&scope.exclude)?,
         protected_projects: resolve_directories(&scope.protect)?,

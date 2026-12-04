@@ -303,7 +303,10 @@ fn measure(
     )
 }
 
-fn normalize_options(options: &ScanOptions, drive_scan: bool) -> Result<ScanOptions, ScanError> {
+pub(crate) fn normalize_options(
+    options: &ScanOptions,
+    drive_scan: bool,
+) -> Result<ScanOptions, ScanError> {
     fn path(p: &Path, basename: bool, drive_scan: bool) -> Result<PathBuf, ScanError> {
         if p.is_absolute() && !p.components().any(|c| c == Component::ParentDir) {
             // Match canonical scan paths (including verbatim Windows prefixes).
