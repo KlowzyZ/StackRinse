@@ -33,6 +33,7 @@ pub(crate) struct StorageOutcome {
     report: Arc<StorageReport>,
     completed_at_ms: i64,
     history_notice: Option<String>,
+    insights: stackrinse_core::insights::SharedInsights,
 }
 
 #[tauri::command]
@@ -104,6 +105,7 @@ pub(crate) async fn scan_developer_storage(
     }
     drop(lease);
     Ok(StorageOutcome {
+        insights: stackrinse_core::insights::shared(&report),
         report,
         completed_at_ms: timing.completed_at_ms,
         history_notice,

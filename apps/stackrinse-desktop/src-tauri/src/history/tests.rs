@@ -348,6 +348,8 @@ fn oversized_project_details_keep_totals_and_explain_unavailable_changes() {
         ecosystems: vec!["Rust".into()],
         candidate_count: 1,
         logical_bytes: 1,
+        manifest_modified_unix_s: None,
+        lockfiles: vec![],
     }]);
     snapshot.summary.totals.logical_bytes = 1;
     store.record(snapshot).unwrap();
@@ -625,4 +627,36 @@ fn developer_storage_comparisons_and_exports_keep_inventory_domains_separate() {
     assert!(csv.contains("\"developer_storage_scan\""));
     assert!(csv.contains("\"storage_location\""));
     assert!(csv.contains("\"Shared cache\""));
+}
+
+#[test]
+fn compatible_project_changes_report_decreases_and_concentration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let largest = project(&root, "largest", 90);
+    let other = project(&root, "other", 8);
+    project(&root, "small-a", 4);
+    project(&root, "small-b", 2);
+    fs::write(other.join("Cargo.lock"), "synthetic evidence").unwrap();
+    let before = captured(&root, &ScanOptions::default(), 1);
+    fs::write(largest.join("target/compiled"), [0; 5]).unwrap();
+    let after = captured(&root, &ScanOptions::default(), 2);
+    let comparison = compare(&before, &after).unwrap();
+    let decline = comparison.decline.unwrap();
+    assert_eq!(decline.count, 1);
+    assert_eq!(decline.projects[0].path, largest);
+    assert_eq!(decline.projects[0].before, Some(92));
+    assert_eq!(decline.projects[0].after, Some(7));
+    let share = comparison.largest_three_share.unwrap();
+    assert_eq!(share.before_basis_points, 9642);
+    assert_eq!(share.after_basis_points, 8518);
+    let projects = after.inventory.projects.as_ref().unwrap();
+    assert_eq!(
+        projects
+            .iter()
+            .find(|project| project.path == other)
+            .unwrap()
+            .lockfiles,
+        ["Cargo.lock"]
+    );
 }

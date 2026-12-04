@@ -42,6 +42,9 @@ enum Command {
         /// Minimum candidate size per project (bytes or KB/MB/GB/TB/KiB/MiB/GiB/TiB).
         #[arg(long, value_parser = parse_size, default_value = "0")]
         min_size: u64,
+        /// Include a versioned, derived insights section in JSON output.
+        #[arg(long, requires = "json")]
+        insights: bool,
     },
     /// Show candidate paths, classification, evidence, and rebuild consequences.
     Inspect(Scope),
@@ -50,6 +53,9 @@ enum Command {
         /// Measure a location from the catalog. May be repeated.
         #[arg(long, value_name = "ID")]
         measure: Vec<String>,
+        /// Include derived insights for an explicit location measurement.
+        #[arg(long, requires_all = ["json", "measure"])]
+        insights: bool,
         /// Directory subtree to leave outside measurement.
         #[arg(long, value_name = "DIRECTORY")]
         exclude: Vec<PathBuf>,
@@ -253,7 +259,12 @@ fn cancellation_flag() -> io::Result<Arc<AtomicBool>> {
     Ok(cancel)
 }
 
-fn storage_inventory(cli: &Cli, ids: &[String], exclude: &[PathBuf]) -> io::Result<u8> {
+fn storage_inventory(
+    cli: &Cli,
+    ids: &[String],
+    exclude: &[PathBuf],
+    insights: bool,
+) -> io::Result<u8> {
     let locations = developer_locations();
     let mut out = BufWriter::new(io::stdout().lock());
     if ids.is_empty() {
@@ -311,7 +322,15 @@ fn storage_inventory(cli: &Cli, ids: &[String], exclude: &[PathBuf]) -> io::Resu
     if cli.verbose && io::stderr().is_terminal() {
         eprintln!();
     }
-    if cli.json {
+    if cli.json && insights {
+        json(
+            &mut out,
+            &WithInsights {
+                report: &report,
+                insights: stackrinse_core::insights::shared(&report),
+            },
+        )?;
+    } else if cli.json {
         json(&mut out, &report)?;
     } else if !cli.quiet {
         writeln!(
@@ -346,6 +365,13 @@ fn storage_inventory(cli: &Cli, ids: &[String], exclude: &[PathBuf]) -> io::Resu
     } else {
         0
     })
+}
+
+#[derive(Serialize)]
+struct WithInsights<'a, R, I> {
+    #[serde(flatten)]
+    report: &'a R,
+    insights: I,
 }
 
 fn run(cli: Cli) -> io::Result<u8> {
@@ -385,7 +411,11 @@ fn run(cli: Cli) -> io::Result<u8> {
             output.flush()?;
             return Ok(0);
         }
-        Command::Storage { measure, exclude } => return storage_inventory(&cli, measure, exclude),
+        Command::Storage {
+            measure,
+            exclude,
+            insights,
+        } => return storage_inventory(&cli, measure, exclude, *insights),
         Command::Scan { scope, .. } | Command::Clean { scope, .. } | Command::Inspect(scope) => {
             scope
         }
@@ -475,6 +505,14 @@ fn run(cli: Cli) -> io::Result<u8> {
                 )?;
             }
         }
+    } else if matches!(cli.command, Command::Scan { insights: true, .. }) {
+        json(
+            &mut out,
+            &WithInsights {
+                report: &report,
+                insights: stackrinse_core::insights::projects(&report),
+            },
+        )?;
     } else if cli.json {
         json(&mut out, &report)?;
     } else {
