@@ -72,13 +72,13 @@ export function scanFixture(prepare?: (root: string) => void) {
           { encoding: "utf8" },
         ),
       );
-    const report: Report = cli(["scan"]);
+    const report: Report = cli(["scan", "--insights"]);
     const plan: Plan = cli(["clean", "--dry-run"]).plan;
     return {
       root,
       report,
       plan,
-      rescan: (): Report => cli(["scan"]),
+      rescan: (): Report => cli(["scan", "--insights"]),
       dispose: () => rmSync(root, { recursive: true, force: true }),
     };
   } catch (error) {

@@ -328,6 +328,7 @@ function ScanComparison({ after, before }: { after: HistoryEntry; before: Histor
           <summary>Project changes</summary>
           <div className="changesGrid">
             <ChangedProjects title="Growing projects" data={result.growth} />
+            {result.decline && <ChangedProjects title="Decreasing project storage" data={result.decline} />}
             <ChangedProjects title="Newly observed" data={result.discovered} />
             <ChangedProjects
               title="No longer observed"
@@ -345,6 +346,13 @@ function ScanComparison({ after, before }: { after: HistoryEntry; before: Histor
           project detail limit.
         </p>
       )}
+      {result.largest_three_share && <p className="historyHint">
+        Share held by the three largest projects moved from {(result.largest_three_share.before_basis_points / 100).toLocaleString()}% to {(result.largest_three_share.after_basis_points / 100).toLocaleString()}%.
+      </p>}
+      {result.storage_changes && result.storage_changes.length > 0 && <details className="historyDisclosure" open>
+        <summary>Changes by developer storage location</summary>
+        <BreakdownTable label="By measured location" values={result.storage_changes.map((row) => ({ name: row.label, before: row.before, after: row.after }))} />
+      </details>}
       <details className="historyDisclosure">
         <summary>{after.domain === "developer_storage" ? "Tool and storage class changes" : "Ecosystem and artifact changes"}</summary>
         <BreakdownTable
@@ -565,6 +573,8 @@ function DetailPanel({
                     <span title={project.path}>
                       <strong>{basename(project.path)}</strong>
                       <small>{project.path}</small>
+                      {project.manifest_modified_unix_s !== undefined && <small>Manifest modified {formatScanDate(project.manifest_modified_unix_s * 1000)}</small>}
+                      {!!project.lockfiles?.length && <small>Observed lockfiles / checksums · {project.lockfiles.join(", ")}</small>}
                     </span>
                     <b className="number">{bytes(project.logical_bytes)}</b>
                   </li>
@@ -757,6 +767,7 @@ export function History({
   busy,
   reload,
   openOverview,
+  initialId = null,
 }: {
   index: HistoryIndex | null;
   error: string;
@@ -764,12 +775,13 @@ export function History({
   busy: boolean;
   reload: () => Promise<void>;
   openOverview: () => void;
+  initialId?: number | null;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [domain, setDomain] = useState("all");
   const [page, setPage] = useState(0);
-  const [requestedId, setRequestedId] = useState<number | null>(null);
+  const [requestedId, setRequestedId] = useState<number | null>(initialId);
   const [confirmation, setConfirmation] = useState<Removal | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");

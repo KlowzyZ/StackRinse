@@ -169,6 +169,12 @@ export async function connectDesktop(
                   ...fixture.report,
                   totals: { ...fixture.report.totals, reviewable_bytes: 0 },
                   cancelled: true,
+                  insights: fixture.report.insights && {
+                    ...fixture.report.insights,
+                    complete: false,
+                    cancelled: true,
+                    investigate: [],
+                  },
                 });
             });
           }
@@ -214,7 +220,7 @@ export async function connectDesktop(
                 after: right[name] ?? 0,
               }),
             );
-          const changes = (kind: "growth" | "discovered" | "missing") => {
+          const changes = (kind: "growth" | "decline" | "discovered" | "missing") => {
             const left = new Map(
               before.largest_projects.map((p) => [p.path, p.logical_bytes]),
             );
@@ -227,8 +233,8 @@ export async function connectDesktop(
               const prior = left.get(path) ?? null,
                 later = right.get(path) ?? null;
               const matches =
-                kind === "growth"
-                  ? prior !== null && later !== null && later > prior
+                kind === "growth" || kind === "decline"
+                  ? prior !== null && later !== null && (kind === "growth" ? later > prior : later < prior)
                   : kind === "discovered"
                     ? prior === null
                     : later === null;
@@ -243,6 +249,7 @@ export async function connectDesktop(
             ecosystems: buckets(before.ecosystems, after.ecosystems),
             categories: buckets(before.categories, after.categories),
             growth: changes("growth"),
+            decline: changes("decline"),
             discovered: changes("discovered"),
             no_longer_observed: changes("missing"),
           };

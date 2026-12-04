@@ -66,3 +66,9 @@ The desktop reads a fixed, separate recovery journal in the per-user local appli
 Manual dry-run selections are evaluated from the current in-memory scan only. Each response contains an immutable inventory preview and reasons for paths left out. A persisted review policy version advances under the settings lock when roots, protection or exclusions change. Reverting preferences through another app instance does not revive an earlier preview. This is application-level revocation. The filesystem and Git state can still change independently.
 
 A future serial executor should commit one intent for one authorized item, make a platform-enforced exclusive move, and commit a verified result. Cancellation stops before starting another item. A completed item keeps its independent recovery record. A pending or uncertain item requires reconciliation before more movement. The current fixture protocol exercises one synthetic file and both movement directions. Grouping effects into a production operation requires a later journal version and independent review.
+
+## Storage Insights
+
+The core reduces a current inventory to bounded rankings, concentration and uncertainty observations. It uses native path ordering to resolve ties and emits at most six items per ranking. The application derives insights during a scan and renders the compact result. Rankings neither consult the operation journal nor create dry-run plans.
+
+History applies its existing scope checks before deriving decreases, increases, top-three concentration or shared-store changes. Observed lockfile names and manifest times are additive JSON payload fields. Older snapshots omit them. Derived ranks are never required to deserialize history and are not stored by the desktop.
