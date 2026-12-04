@@ -145,12 +145,19 @@ fn recovery_is_unavailable_at_production_entry_points() {
         .unwrap()
         .0
         .split(',')
-        .map(str::trim)
+        .map(|name| name.trim().rsplit("::").next().unwrap())
         .collect();
     assert_eq!(
         names,
         [
             "get_settings",
+            "list_volumes",
+            "pick_folders",
+            "inspect_folders",
+            "edit_workspace",
+            "open_folder",
+            "exclude_location",
+            "remove_location_exclusion",
             "choose_root",
             "remove_root",
             "set_preferences",

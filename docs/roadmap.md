@@ -19,3 +19,7 @@ Design recoverable cleanup with its own operation log and verified recovery inst
 ## Release candidate
 
 Measure traversal performance and memory on documented fixtures. Exercise packaged applications on Windows, macOS and Linux, including keyboard navigation, high-DPI and slow or inaccessible volumes. Validate dependency licenses, packaging, installation and upgrade behavior. Stable publication requires a maintainer decision.
+
+## After Scan Experience 2.0
+
+Qualify the portable build on Windows HDD and NVMe workloads, standard-user NTFS restrictions, disconnected removable storage, folder-mounted volumes, and provider-specific cloud placeholders. Use those results to refine preview accuracy and performance. Continue independent cleanup safety work and evaluate platform-native volume discovery for Linux and macOS.

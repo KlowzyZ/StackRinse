@@ -20,3 +20,14 @@ Set `CHROMIUM_PATH` to use an existing Chromium executable. The folder suffix an
 The Linux Actions job also drives the embedded application through WebKitWebDriver under Xvfb. It reads a disposable Cargo project through native IPC, checks the two-byte inventory and selected dry-run result, and uploads the measured overview as a short-lived workflow artifact.
 
 [Dry-run review](dry-run-review.png) shows a selected Python cache from the disposable workspace. Removing an entry from this view edits the selection.
+
+## v0.2.0-alpha.1 scan experience
+
+Cloud Chromium rendered the actual React app for these captures. Folder paths come from disposable CLI fixtures. Drive metadata and drive-progress events are synthetic inputs from the browser test bridge.
+
+| Before, browser at 9bad6e7 | After, browser |
+| --- | --- |
+| [First launch](scan-experience/before-first-launch.png) | [Select all eligible drives](scan-experience/after-all-drives-dark.png) |
+| [Scan roots in Settings](scan-experience/before-settings.png) | [Temporary folder selection](scan-experience/after-folders-light.png) |
+| | [Saved workspaces](scan-experience/after-workspaces-light.png) |
+| | [Live scan progress](scan-experience/after-progress-dark.png) |

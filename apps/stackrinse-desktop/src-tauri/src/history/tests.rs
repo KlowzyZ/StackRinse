@@ -56,6 +56,36 @@ fn initializes_schema_transactionally_and_preserves_future_versions() {
 }
 
 #[test]
+fn upgrades_version_one_in_place_without_rewriting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = HistoryStore(dir.path().into());
+    store.set_retention(12).unwrap();
+    store.record(empty_snapshot(42)).unwrap();
+    let db = store.connect().unwrap();
+    let payload = |db: &Connection| {
+        db.query_row(
+            "SELECT summary, inventory FROM scans WHERE id = 1",
+            [],
+            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+        )
+        .unwrap()
+    };
+    let original = payload(&db);
+    db.pragma_update(None, "user_version", 1).unwrap();
+    drop(db);
+    let migrated = store.connect().unwrap();
+    assert_eq!(payload(&migrated), original);
+    assert_eq!(
+        migrated
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    assert_eq!(store.list().unwrap().retention, 12);
+    assert_eq!(store.detail(1).unwrap().entry.summary.completed_at_ms, 42);
+}
+
+#[test]
 fn unreadable_database_and_malformed_records_are_preserved_and_reported() {
     let dir = tempfile::tempdir().unwrap();
     let store = HistoryStore(dir.path().into());

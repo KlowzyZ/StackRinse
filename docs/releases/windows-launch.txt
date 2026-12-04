@@ -1,6 +1,6 @@
-StackRinse v0.1.0-alpha.1 | Windows x64
+StackRinse v0.2.0-alpha.1 | Windows x64
 
-1. Compare the ZIP's SHA-256 with SHA256SUMS.txt from the GitHub release.
+1. Compare the ZIP's SHA-256 with SHA256SUMS.txt from the release delivery.
    In PowerShell use Get-FileHash -Algorithm SHA256 <path-to-zip>.
 2. Extract the ZIP to a folder you can write to.
 3. Ensure Microsoft Edge WebView2 Evergreen Runtime is installed.
@@ -17,7 +17,8 @@ The archive contains the application. Settings and scan history stay in
 the current user's Windows app data directories, including after a move
 or re-extraction of the executable.
 
-This alpha supports read-only discovery and dry-run review of scan roots.
+Use New scan to choose Windows drives, folders or saved workspaces.
+Inventory and dry-run review are read-only.
 Actual cleanup, quarantine, restoration and permanent deletion are
 unavailable. Observed logical bytes are file sizes, with no guaranteed
 disk-space recovery.

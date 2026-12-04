@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import type { scanFixture } from "./workspace";
 import type { HistoryDetail } from "../src/history-api";
 import type { Report } from "../src/model";
+import type { ScanRequest, RecentScan, VolumeInventory, Workspace } from "../src/scan-model";
 
 // Test-only adapter for the Tauri IPC transport. The page receives the actual
 // CLI report. The production bundle never imports this module.
@@ -12,6 +13,10 @@ export async function connectDesktop(
     waitForCancel?: boolean;
     rejectPreferences?: boolean;
     cancelReady?: () => boolean;
+    settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
+    volumes?: VolumeInventory;
+    folders?: string[];
+    onScan?: (request: ScanRequest) => void;
     pickFolder?: () => Promise<boolean>;
     scanReport?: () => Report;
     historyError?: () => boolean;
@@ -20,6 +25,9 @@ export async function connectDesktop(
 ) {
   let settings = {
     roots: [] as string[],
+    workspaces: options.settings?.workspaces ?? [] as Workspace[],
+    recentScans: options.settings?.recentScans ?? [] as RecentScan[],
+    excludedPaths: [] as string[],
     appearance: "dark",
     excludedNames: [] as string[],
     protectedProjects: [] as string[],
@@ -28,7 +36,19 @@ export async function connectDesktop(
   let history: HistoryDetail[] = [];
   let retention = 50;
   let nextId = 1;
-  function record(report: Report, duration: number) {
+  function record(report: Report, duration: number, request: ScanRequest) {
+    const roots = request.kind.mode === "workspaces"
+      ? settings.workspaces.filter((w) => request.kind.mode === "workspaces" && request.kind.ids.includes(w.id)).flatMap((w) => w.folders)
+      : request.roots;
+    const scope = { kind: request.kind, roots, exclusions: settings.excludedNames,
+      protected_projects: settings.protectedProjects, traversal_policy_version: 2 };
+    if (request.kind.mode === "project") {
+      return { ...report, scope, projects: report.projects.filter((project) => roots.includes(project.path)) };
+    }
+    if (request.remember === false) return { ...report, scope };
+    settings.recentScans = [{ label: "Folders", kind: request.kind, roots }, ...settings.recentScans]
+      .filter((scan, i, entries) => entries.findIndex((item) => JSON.stringify(item) === JSON.stringify(scan)) === i);
+
     const candidates = report.projects.flatMap((project) => project.candidates);
     const incomplete = candidates.filter(
       (candidate) => !candidate.size_complete,
@@ -53,12 +73,12 @@ export async function connectDesktop(
         discovery_rule_version: report.discovery_rule_version,
         scope_key: JSON.stringify([
           report.discovery_rule_version,
-          settings.roots,
+          scope,
           settings.excludedNames,
           settings.protectedProjects,
         ]),
-        root_hint: settings.roots[0] ?? "",
-        root_count: settings.roots.length,
+        root_hint: roots[0] ?? "",
+        root_count: roots.length,
         project_count: report.projects.length,
         candidate_count: candidates.length,
         warning_count: report.warnings.length,
@@ -67,7 +87,7 @@ export async function connectDesktop(
         complete: !incomplete && !report.warnings.length,
         totals: report.totals,
       },
-      roots: [...settings.roots],
+      roots: [...roots],
       exclusions: [...settings.excludedNames],
       warnings: report.warnings,
       categories,
@@ -81,7 +101,7 @@ export async function connectDesktop(
         .sort((a, b) => b.logical_bytes - a.logical_bytes),
     });
     history = history.slice(0, retention);
-    return { ...report, completedAtMs };
+    return { ...report, scope, recentScans: settings.recentScans, completedAtMs };
   }
   let finishScan: (() => void) | undefined;
   await page.exposeFunction(
@@ -91,12 +111,30 @@ export async function connectDesktop(
       switch (command) {
         case "get_settings":
           break;
-        case "choose_root":
-          if (!options.pickFolder || (await options.pickFolder()))
-            settings.roots = [fixture.root];
+        case "list_volumes":
+          return options.volumes ?? { supported: false, volumes: [] };
+        case "pick_folders":
+          return !options.pickFolder || (await options.pickFolder()) ? options.folders ?? [fixture.root] : [];
+        case "inspect_folders": {
+          const paths = args.paths as string[];
+          return paths.map((path) => {
+            const parent = paths.find((root) => path.startsWith(root + "/"));
+            return { path, canonical: path, problem: parent ? "Covered by " + parent : null };
+          });
+        }
+        case "edit_workspace": {
+          const edit = args.edit as Workspace & { action: string };
+          if (edit.action === "remove") settings.workspaces = settings.workspaces.filter((w) => w.id !== edit.id);
+          else {
+            const workspace = { id: edit.id ?? Math.max(1, ...settings.workspaces.map((w) => w.id)) + 1, name: edit.name, folders: edit.folders };
+            settings.workspaces = [...settings.workspaces.filter((w) => w.id !== workspace.id), workspace];
+          }
           break;
-        case "remove_root":
-          settings.roots = settings.roots.filter((root) => root !== args.root);
+        }
+        case "open_folder":
+          return;
+        case "exclude_location":
+          settings.excludedPaths.push(String(args.path));
           break;
         case "set_preferences":
           if (options.rejectPreferences)
@@ -115,6 +153,7 @@ export async function connectDesktop(
             settings.protectedProjects.push(String(args.path));
           break;
         case "scan": {
+          options.onScan?.(args.request as ScanRequest);
           if (options.waitForCancel) {
             return new Promise((resolve) => {
               finishScan = () =>
@@ -129,6 +168,7 @@ export async function connectDesktop(
           return record(
             options.scanReport?.() ?? fixture.report,
             Math.round(performance.now() - started),
+            args.request as ScanRequest,
           );
         }
         case "history_list":
@@ -228,22 +268,45 @@ export async function connectDesktop(
   );
   await page.addInitScript(() => {
     let handle = 0;
+    const callbacks = new Map<number, (payload: unknown) => void>();
+    const listeners = new Map<string, number>();
     Object.assign(window, {
+      emitStackRinseEvent(event: string, payload: unknown) {
+        const handler = listeners.get(event);
+        if (handler !== undefined) callbacks.get(handler)?.({ event, payload });
+      },
       __TAURI_INTERNALS__: {
-        invoke: (command: string, args = {}) =>
-          (
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+        invoke: (command: string, args: Record<string, unknown> = {}) => {
+          if (command === "plugin:event|listen") listeners.set(String(args.event), Number(args.handler));
+          return (
             window as unknown as {
               stackrinseTestInvoke: (
                 cmd: string,
                 args: object,
               ) => Promise<unknown>;
             }
-          ).stackrinseTestInvoke(command, args),
-        transformCallback: () => ++handle,
-        unregisterCallback() {},
+          ).stackrinseTestInvoke(command, args);
+        },
+        transformCallback(callback: (payload: unknown) => void) {
+          callbacks.set(++handle, callback);
+          return handle;
+        },
+        unregisterCallback(id: number) { callbacks.delete(id); },
       },
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
     });
   });
   return commands;
+}
+
+export async function startFolderScan(page: Page) {
+  if (await page.getByRole("button", { name: "New scan", exact: true }).isVisible()) {
+    await page.getByRole("button", { name: "New scan", exact: true }).click();
+  }
+  const start = page.getByRole("button", { name: "Start scan", exact: true });
+  if (!(await page.getByRole("button", { name: "Clear selection" }).isVisible())) {
+    await page.getByRole("button", { name: "Add folders", exact: true }).click();
+  }
+  await start.click();
 }

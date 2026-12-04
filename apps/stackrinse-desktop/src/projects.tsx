@@ -1,9 +1,13 @@
 import { CandidateList } from "./candidate-list";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Copy,
+  Ellipsis,
+  FolderOpen,
+  RefreshCw,
   Folder,
   FolderSearch,
   Layers3,
@@ -22,20 +26,31 @@ import {
 } from "./model";
 import { Empty, ProjectRow, RiskLabel } from "./shared";
 
+export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: string };
+
+export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
+type ExplorerState = typeof initialExplorer;
+
 export function Explorer({
   projects,
   scanned,
   open,
+  state,
+  setState,
+  chartFilter,
+  clearChart,
+  displayPath,
 }: {
   projects: Project[];
   scanned: boolean;
+  state: ExplorerState;
+  setState: (state: ExplorerState) => void;
+  chartFilter: ChartFilter | null;
+  clearChart: () => void;
+  displayPath: (path: string) => string;
   open: (p: Project, button?: HTMLButtonElement) => void;
 }) {
-  const [query, setQuery] = useState(""),
-    [tech, setTech] = useState(""),
-    [risk, setRisk] = useState(""),
-    [sort, setSort] = useState("size"),
-    [page, setPage] = useState(0);
+  const { query, tech, risk, sort, page } = state;
   const search = useDeferredValue(query.toLocaleLowerCase());
   const ecosystems = useMemo(
     () => [...new Set(projects.flatMap((p) => p.ecosystems))].sort(),
@@ -46,9 +61,14 @@ export function Explorer({
       projects
         .filter(
           (p) =>
-            (!search || p.path.toLocaleLowerCase().includes(search)) &&
+            (!search || displayPath(p.path).toLocaleLowerCase().includes(search)) &&
             (!tech || p.ecosystems.includes(tech)) &&
-            (!risk || p.candidates.some((c) => c.classification === risk)),
+            (!risk || p.candidates.some((c) => c.classification === risk)) &&
+            (!chartFilter || (chartFilter.field === "drive"
+              ? displayPath(p.path).toLowerCase().startsWith(chartFilter.value.toLowerCase())
+              : p.candidates.some((c) =>
+                (chartFilter.field === "category" ? c.category : c.ecosystem) === chartFilter.value
+              ))),
         )
         .sort((a, b) =>
           sort === "size"
@@ -57,7 +77,7 @@ export function Explorer({
               ? (b.last_activity || 0) - (a.last_activity || 0)
               : a.name.localeCompare(b.name),
         ),
-    [projects, search, tech, risk, sort],
+    [projects, search, tech, risk, sort, chartFilter, displayPath],
   );
   const per = 40,
     pages = Math.max(1, Math.ceil(filtered.length / per)),
@@ -72,8 +92,7 @@ export function Explorer({
             placeholder="Search projects or paths…"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
-              setPage(0);
+              setState({ ...state, query: e.target.value, page: 0 });
             }}
           />
         </label>
@@ -81,8 +100,7 @@ export function Explorer({
           aria-label="Technology filter"
           value={tech}
           onChange={(e) => {
-            setTech(e.target.value);
-            setPage(0);
+            setState({ ...state, tech: e.target.value, page: 0 });
           }}
         >
           <option value="">All technologies</option>
@@ -94,8 +112,7 @@ export function Explorer({
           aria-label="Safety filter"
           value={risk}
           onChange={(e) => {
-            setRisk(e.target.value);
-            setPage(0);
+            setState({ ...state, risk: e.target.value, page: 0 });
           }}
         >
           <option value="">All classifications</option>
@@ -109,8 +126,7 @@ export function Explorer({
           aria-label="Sort projects"
           value={sort}
           onChange={(e) => {
-            setSort(e.target.value);
-            setPage(0);
+            setState({ ...state, sort: e.target.value, page: 0 });
           }}
         >
           <option value="size">Largest first</option>
@@ -118,6 +134,7 @@ export function Explorer({
           <option value="name">Name A–Z</option>
         </select>
       </div>
+      {chartFilter && <div className="prefRow"><span>From storage overview · {chartFilter.value}</span><button className="linkBtn" onClick={clearChart}>Clear chart filter</button></div>}
       <header className="sectionHead">
         <div>
           <Folder />
@@ -126,7 +143,7 @@ export function Explorer({
         <span className="eyelabel">Candidate size</span>
       </header>
       {filtered.slice(current * per, (current + 1) * per).map((p) => (
-        <ProjectRow p={p} key={p.path} open={open} />
+        <ProjectRow p={p} key={p.path} open={open} displayPath={displayPath} />
       ))}
       {!filtered.length && (
         <Empty
@@ -149,7 +166,7 @@ export function Explorer({
           <button
             aria-label="Previous page"
             disabled={!current}
-            onClick={() => setPage(current - 1)}
+            onClick={() => setState({ ...state, page: current - 1 })}
           >
             <ArrowLeft />
           </button>
@@ -157,7 +174,7 @@ export function Explorer({
           <button
             aria-label="Next page"
             disabled={current + 1 === pages}
-            onClick={() => setPage(current + 1)}
+            onClick={() => setState({ ...state, page: current + 1 })}
           >
             <ArrowRight />
           </button>
@@ -177,6 +194,12 @@ export function ProjectDetails({
   preference,
   protect,
   locked,
+  reviewLocked,
+  displayPath,
+  openFolder,
+  copyPath,
+  exclude,
+  rescan,
   selected,
   toggle,
   review,
@@ -185,6 +208,12 @@ export function ProjectDetails({
   preference: boolean;
   protect: () => void;
   locked: boolean;
+  reviewLocked: boolean;
+  displayPath: (path: string) => string;
+  openFolder: (path: string) => void;
+  copyPath: (path: string) => void;
+  exclude: (path: string) => void;
+  rescan: () => void;
   selected: Set<string>;
   toggle: (s: string) => void;
   review: () => void;
@@ -197,6 +226,17 @@ export function ProjectDetails({
       : null);
   return (
     <>
+      <div className="projectTools" aria-label="Project actions">
+        <button onClick={() => openFolder(p.path)}><FolderOpen size={15} /> Open project folder</button>
+        <button onClick={rescan} disabled={locked}><RefreshCw size={15} /> Rescan project</button>
+        <details className="locationMenu">
+          <summary aria-label="More project actions"><Ellipsis size={17} /></summary>
+          <div>
+            <button onClick={() => copyPath(p.path)}><Copy size={14} /> Copy path</button>
+            <button onClick={() => exclude(p.path)} disabled={locked || reviewLocked}>Exclude this folder</button>
+          </div>
+        </details>
+      </div>
       <section className="panel projectMeta">
         <div>
           <span className="eyelabel">Logical candidate size</span>
@@ -239,7 +279,7 @@ export function ProjectDetails({
           <button
             className="linkBtn"
             onClick={review}
-            disabled={locked || !selected.size}
+            disabled={locked || reviewLocked || !selected.size}
           >
             Review selection <ArrowRight size={14} />
           </button>
@@ -253,7 +293,7 @@ export function ProjectDetails({
                 </span>
                 <div className="rowIdentity">
                   <strong>{basename(c.path)}</strong>
-                  <small>{c.path}</small>
+                  <small>{displayPath(c.path)}</small>
                 </div>
                 <span className="number">
                   {bytes(c.logical_bytes)}
@@ -282,7 +322,7 @@ export function ProjectDetails({
                 <button
                   aria-pressed={selected.has(c.path)}
                   disabled={
-                    locked ||
+                    locked || reviewLocked ||
                     protectedNow ||
                     !c.size_complete ||
                     c.classification === "protected"
@@ -296,6 +336,14 @@ export function ProjectDetails({
                   )}{" "}
                   {selected.has(c.path) ? "Selected" : "Select for review"}
                 </button>
+                <details className="locationMenu candidateMenu">
+                  <summary aria-label={"Actions for " + basename(c.path)}><Ellipsis size={17} /></summary>
+                  <div>
+                    <button onClick={() => openFolder(c.path)}><FolderOpen size={14} /> Open artifact folder</button>
+                    <button onClick={() => copyPath(c.path)}><Copy size={14} /> Copy path</button>
+                    <button onClick={() => exclude(c.path)} disabled={locked || reviewLocked}>Exclude this folder</button>
+                  </div>
+                </details>
               </div>
             </div>
           )}

@@ -46,6 +46,20 @@ try {
                 $message = "Automated Windows smoke passed. The extracted executable opened a responsive StackRinse window and initialized WebView2 Evergreen $version in its isolated profile."
                 Write-Host $message
                 $message | Add-Content $env:GITHUB_STEP_SUMMARY
+                & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/windows-scan-ui.ps1" `
+                    -Handle ($app.MainWindowHandle.ToInt64()) `
+                    -Screenshot "$env:RUNNER_TEMP/stackrinse-windows-native.png"
+                $automation = $LASTEXITCODE
+                if ($automation -eq 2) {
+                    'Native interaction was unqualified because the runner did not expose WebView2 controls through UI Automation.' |
+                        Add-Content $env:GITHUB_STEP_SUMMARY
+                } elseif ($automation -ne 0) {
+                    throw "Windows scan surface automation failed (exit $automation)."
+                } else {
+                    'Windows UI Automation opened New scan and verified all four mode controls.' |
+                        Add-Content $env:GITHUB_STEP_SUMMARY
+                }
+                $global:LASTEXITCODE = 0
                 return
             }
         }

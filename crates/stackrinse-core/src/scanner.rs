@@ -1,5 +1,6 @@
 use crate::{
     policy, rules, Candidate, Classification, Progress, Project, Report, ScanOptions, ScanScope,
+    ScopeKind, TRAVERSAL_POLICY_VERSION,
 };
 use rayon::prelude::*;
 use std::{
@@ -10,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 use thiserror::Error;
-use walkdir::WalkDir;
 
 #[derive(Debug, Error)]
 pub enum ScanError {
@@ -49,6 +49,29 @@ fn normalize_root(path: &Path) -> Result<PathBuf, ScanError> {
         return Err(err("protected or unrepresentable location"));
     }
     Ok(canonical)
+}
+
+/// Validate an explicit folder without following links or accepting a whole drive.
+pub fn folder_root(path: &Path) -> Result<PathBuf, ScanError> {
+    if !path.is_absolute() || path.parent().is_none() {
+        return Err(ScanError::InvalidRoot {
+            path: path.into(),
+            reason: "Choose a folder below the filesystem root; use Drives for an entire drive"
+                .into(),
+        });
+    }
+    let root = normalize_root(path)?;
+    if root.parent().is_none() {
+        return Err(ScanError::InvalidRoot {
+            path: path.into(),
+            reason: "Choose a folder below the filesystem root".into(),
+        });
+    }
+    fs::read_dir(&root).map_err(|error| ScanError::InvalidRoot {
+        path: path.into(),
+        reason: error.to_string(),
+    })?;
+    Ok(root)
 }
 
 fn warning(warnings: &mut Vec<String>, message: String) {
@@ -102,48 +125,50 @@ fn measure(
     let bytecode = matches!(rule.evidence, rules::Evidence::PythonBytecode);
     let mut all_bytecode = true;
     let base_meta = fs::symlink_metadata(project);
-    let mut walk = WalkDir::new(path)
-        .follow_root_links(false)
-        .max_open(12)
-        .into_iter();
+    // Open children only after checking their metadata. In particular an
+    // iterator must never open a reparse-point directory before we see it.
+    let mut dirs: Vec<(usize, fs::ReadDir, Option<fs::File>)> = Vec::new();
+    let mut next = Some((path.to_path_buf(), 0usize));
     while !stopped(cancel) {
-        let Some(entry) = walk.next() else {
-            break;
-        };
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                size_complete = false;
-                read_error.get_or_insert_with(|| format!("{}: {e}", path.display()));
-                blocked = Some(format!("Incomplete inventory: {e}"));
-                continue;
+        let (entry_path, depth) = match next.take() {
+            Some(entry) => entry,
+            None => {
+                let Some((depth, entries, _guard)) = dirs.last_mut() else {
+                    break;
+                };
+                match std::iter::Iterator::next(entries) {
+                    Some(Ok(entry)) => (entry.path(), *depth),
+                    Some(Err(error)) => {
+                        read_error.get_or_insert_with(|| format!("{}: {error}", path.display()));
+                        size_complete = false;
+                        blocked = Some("Some artifact entries could not be read.".into());
+                        continue;
+                    }
+                    None => {
+                        dirs.pop();
+                        continue;
+                    }
+                }
             }
         };
-        let entry_path = entry.path();
-        if policy::has_git_marker(entry_path)
-            || policy::excluded(entry_path, options)
+        if policy::has_git_marker(&entry_path)
+            || policy::excluded(&entry_path, options)
             || options
                 .protected_projects
                 .iter()
-                .any(|p| entry_path.starts_with(p))
+                .any(|p| policy::within(&entry_path, p))
             || entry_path.to_str().is_none()
         {
             size_complete = false;
             blocked = Some("Contains repository metadata, a protected path, an exclusion, or an unrepresentable name.".into());
-            if entry.file_type().is_dir() {
-                walk.skip_current_dir();
-            }
             continue;
         }
-        let meta = match fs::symlink_metadata(entry_path) {
+        let meta = match fs::symlink_metadata(&entry_path) {
             Ok(m) => m,
             Err(e) => {
                 size_complete = false;
                 read_error.get_or_insert_with(|| format!("{}: {e}", entry_path.display()));
-                blocked = Some(format!("Metadata unavailable: {e}"));
-                if entry.file_type().is_dir() {
-                    walk.skip_current_dir();
-                }
+                blocked = Some("Some artifact metadata could not be read.".into());
                 continue;
             }
         };
@@ -155,19 +180,34 @@ fn measure(
         {
             size_complete = false;
             blocked = Some("Contains a filesystem link, mount boundary, or special file.".into());
-            if entry.file_type().is_dir() {
-                walk.skip_current_dir();
-            }
             continue;
         }
         if meta.is_file() {
             files += 1;
             bytes = bytes.saturating_add(meta.len());
-            if bytecode && (entry.depth() != 1 || !rules::bytecode_source(entry_path, project)) {
+            if bytecode && (depth != 1 || !rules::bytecode_source(&entry_path, project)) {
                 all_bytecode = false;
             }
-        } else if bytecode && entry.depth() > 0 {
-            all_bytecode = false;
+        } else {
+            if bytecode && depth > 0 {
+                all_bytecode = false;
+            }
+            let entries = if depth >= 128 {
+                Err(io::Error::other(
+                    "Artifact directory depth exceeds the inspection limit",
+                ))
+            } else {
+                crate::volumes::pin_drive_directory(&entry_path)
+                    .and_then(|guard| Ok((fs::read_dir(&entry_path)?, guard)))
+            };
+            match entries {
+                Ok((entries, guard)) => dirs.push((depth + 1, entries, guard)),
+                Err(error) => {
+                    size_complete = false;
+                    read_error.get_or_insert_with(|| format!("{}: {error}", entry_path.display()));
+                    blocked = Some("Some artifact entries could not be read.".into());
+                }
+            }
         }
     }
     if blocked.is_none() && !stopped(cancel) {
@@ -252,10 +292,24 @@ fn measure(
     )
 }
 
-fn normalize_options(options: &ScanOptions) -> Result<ScanOptions, ScanError> {
-    fn path(p: &Path, basename: bool) -> Result<PathBuf, ScanError> {
+fn normalize_options(options: &ScanOptions, drive_scan: bool) -> Result<ScanOptions, ScanError> {
+    fn path(p: &Path, basename: bool, drive_scan: bool) -> Result<PathBuf, ScanError> {
         if p.is_absolute() && !p.components().any(|c| c == Component::ParentDir) {
             // Match canonical scan paths (including verbatim Windows prefixes).
+            if drive_scan {
+                if let Some(guid) = crate::volumes::guid_path(p) {
+                    return Ok(guid);
+                }
+                if p.symlink_metadata()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                {
+                    return Ok(p.to_owned());
+                }
+                return Err(ScanError::Preferences(format!(
+                    "Could not resolve protected or excluded location {}",
+                    p.display()
+                )));
+            }
             return Ok(p.canonicalize().unwrap_or_else(|_| p.to_owned()));
         }
         if basename
@@ -273,12 +327,12 @@ fn normalize_options(options: &ScanOptions) -> Result<ScanOptions, ScanError> {
         exclusions: options
             .exclusions
             .iter()
-            .map(|p| path(p, true))
+            .map(|p| path(p, true, drive_scan))
             .collect::<Result<_, _>>()?,
         protected_projects: options
             .protected_projects
             .iter()
-            .map(|p| path(p, false))
+            .map(|p| path(p, false, drive_scan))
             .collect::<Result<_, _>>()?,
     })
 }
@@ -289,39 +343,125 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
 ) -> Result<Report, ScanError> {
-    if roots.is_empty() {
+    scan_impl(
+        roots,
+        options,
+        ScopeKind::Folders,
+        false,
+        cancel,
+        progress,
+        crate::volumes::drive_root,
+    )
+}
+
+/// Scan validated workbench inputs. The CLI keeps its existing root contract.
+pub fn scan_scoped(
+    roots: &[PathBuf],
+    options: &ScanOptions,
+    kind: ScopeKind,
+    cancel: &AtomicBool,
+    progress: impl Fn(Progress) + Sync,
+) -> Result<Report, ScanError> {
+    scan_impl(
+        roots,
+        options,
+        kind,
+        true,
+        cancel,
+        progress,
+        crate::volumes::drive_root,
+    )
+}
+
+fn scan_impl(
+    roots: &[PathBuf],
+    options: &ScanOptions,
+    kind: ScopeKind,
+    desktop: bool,
+    cancel: &AtomicBool,
+    progress: impl Fn(Progress) + Sync,
+    resolve_drive: impl Fn(&crate::volumes::VolumeSelection, bool) -> io::Result<PathBuf>,
+) -> Result<Report, ScanError> {
+    let started = Instant::now();
+    let drives = kind.volumes();
+    let fixed_only = matches!(kind, ScopeKind::AllDrives { .. });
+    let mut options = normalize_options(options, drives.is_some())?;
+    let mut targets = if let Some(drives) = drives {
+        let mut ids = std::collections::HashSet::new();
+        let mut targets = Vec::new();
+        for drive in drives {
+            let root =
+                resolve_drive(drive, fixed_only).map_err(|error| ScanError::InvalidRoot {
+                    path: drive.root.clone(),
+                    reason: error.to_string(),
+                })?;
+            if ids.insert(&drive.id) {
+                targets.push((root, drive.root.clone()));
+            }
+        }
+        targets
+    } else {
+        roots
+            .iter()
+            .map(|root| {
+                let path = if desktop {
+                    folder_root(root)?
+                } else {
+                    normalize_root(root)?
+                };
+                Ok((path, root.clone()))
+            })
+            .collect::<Result<Vec<_>, ScanError>>()?
+    };
+    if targets.is_empty() {
         return Err(ScanError::NoRoots);
     }
-    let mut options = normalize_options(options)?;
     options.exclusions.sort();
     options.exclusions.dedup();
     options.protected_projects.sort();
     options.protected_projects.dedup();
-    let mut roots = roots
-        .iter()
-        .map(|r| normalize_root(r))
-        .collect::<Result<Vec<_>, _>>()?;
-    roots.sort();
-    let mut unique: Vec<PathBuf> = Vec::new();
-    for root in roots {
-        if !unique.iter().any(|r| root.starts_with(r)) {
-            unique.push(root);
+    targets.sort_by_key(|(root, _)| root.components().count());
+    let mut unique: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (root, display) in targets {
+        if !unique.iter().any(|(other, _)| policy::within(&root, other)) {
+            unique.push((root, display));
         }
     }
+    unique.sort_unstable_by(|(root, _), (other, _)| root.cmp(other));
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
         .build()
         .map_err(|e| ScanError::Workers(e.to_string()))?;
+    #[cfg(windows)]
+    let root_volume_ids = unique
+        .iter()
+        .map(|(root, _)| {
+            crate::volumes::guid_path(root).and_then(|path| {
+                path.components()
+                    .next()
+                    .map(|p| p.as_os_str().to_string_lossy().to_ascii_lowercase())
+            })
+        })
+        .collect();
+    #[cfg(not(windows))]
+    let root_volume_ids = Vec::new();
     let mut report = Report {
         scope: ScanScope {
-            roots: unique.clone(),
+            roots: unique.iter().map(|(root, _)| root.clone()).collect(),
+            kind,
+            root_volume_ids,
+            traversal_policy_version: TRAVERSAL_POLICY_VERSION,
             exclusions: options.exclusions.clone(),
             protected_projects: options.protected_projects.clone(),
         },
         ..Report::default()
     };
     let mut last = None::<Instant>;
-    for root in unique {
+    let drive_scan = report.scope.kind.volumes().is_some();
+    let mut status = Progress::default();
+    for (root, display) in unique {
+        status.active_root = display;
+        let root_path = root.clone();
         if stopped(cancel) {
             break;
         }
@@ -349,7 +489,9 @@ pub fn scan(
             if policy::has_git_marker(path)
                 || policy::system_path(path)
                 || policy::excluded(path, &options)
+                || (drive_scan && policy::drive_discovery_skip(path, &root_path))
             {
+                report.skipped += 1;
                 continue;
             }
             if path.to_str().is_none() {
@@ -367,18 +509,37 @@ pub fn scan(
                     if meta.is_dir()
                         && !policy::linked(&meta)
                         && !policy::other_volume(&volume, &meta) => {}
-                Ok(_) => continue,
+                Ok(_) => {
+                    report.skipped += 1;
+                    continue;
+                }
                 Err(e) => {
                     warning(&mut report.warnings, format!("{}: {e}", path.display()));
                     continue;
                 }
             }
+            let _guard = match crate::volumes::pin_drive_directory(path) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    warning(&mut report.warnings, format!("{}: {error}", path.display()));
+                    continue;
+                }
+            };
             report.directories += 1;
             if last.is_none_or(|time| time.elapsed() >= Duration::from_millis(120)) {
-                progress(Progress {
-                    directories: report.directories,
-                    projects: report.projects.len() as u64,
-                });
+                status.active_directory = if drive_scan {
+                    status
+                        .active_root
+                        .join(path.strip_prefix(&root_path).unwrap_or(path))
+                } else {
+                    path.to_owned()
+                };
+                status.directories = report.directories;
+                status.projects = report.projects.len() as u64;
+                status.skipped = report.skipped;
+                status.warnings = report.warnings.len() as u64;
+                status.elapsed_ms = started.elapsed().as_millis() as u64;
+                progress(status.clone());
                 last = Some(Instant::now());
                 if stopped(cancel) {
                     break;
@@ -409,6 +570,9 @@ pub fn scan(
                             if let Some(message) = read_error {
                                 warning(&mut report.warnings, message);
                             }
+                            status.candidates += 1;
+                            status.logical_bytes =
+                                status.logical_bytes.saturating_add(candidate.logical_bytes);
                             owner.logical_bytes =
                                 owner.logical_bytes.saturating_add(candidate.logical_bytes);
                             owner.candidates.push(candidate);
@@ -431,8 +595,11 @@ pub fn scan(
                     break;
                 };
                 let result = entry.and_then(|entry| {
-                    if entry.file_type()?.is_dir() {
+                    let kind = entry.file_type()?;
+                    if kind.is_dir() {
                         pending.push(entry.path());
+                    } else if kind.is_symlink() {
+                        report.skipped += 1;
                     } else {
                         evidence.record(&entry)?;
                     }
@@ -454,7 +621,7 @@ pub fn scan(
             let preference = options
                 .protected_projects
                 .iter()
-                .any(|p| path.starts_with(p));
+                .any(|p| policy::within(path, p));
             let protection = boundary
                 .or(preference.then_some("This project is protected by a user preference."));
             let applicable: Vec<_> = rules::RULES
@@ -549,6 +716,8 @@ pub fn scan(
             let logical_bytes = candidates
                 .iter()
                 .fold(0u64, |sum, c| sum.saturating_add(c.logical_bytes));
+            status.candidates += candidates.len() as u64;
+            status.logical_bytes = status.logical_bytes.saturating_add(logical_bytes);
             owners.push(report.projects.len());
             report.projects.push(Project {
                 path: path.into(),
@@ -573,10 +742,115 @@ pub fn scan(
         project.candidates.sort_by(|a, b| a.path.cmp(&b.path));
     }
     report.projects.sort_by(|a, b| a.path.cmp(&b.path));
-    progress(Progress {
-        directories: report.directories,
-        projects: report.projects.len() as u64,
-    });
+    status.directories = report.directories;
+    status.projects = report.projects.len() as u64;
+    status.skipped = report.skipped;
+    status.warnings = report.warnings.len() as u64;
+    status.elapsed_ms = started.elapsed().as_millis() as u64;
+    progress(status);
     report.cancelled = stopped(cancel);
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn fixture_project(root: &Path, contents: &[u8]) {
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        fs::write(root.join("node_modules/.package-lock.json"), contents).unwrap();
+    }
+
+    #[test]
+    fn drive_scope_policy_and_progress_stay_inside_disposable_fixture() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().canonicalize().unwrap();
+        for area in [
+            "Windows",
+            "Program Files",
+            "Recovery",
+            "$Recycle.Bin",
+            "System Volume Information",
+            "Users/test/AppData",
+        ] {
+            fixture_project(&target.join(area).join("hidden"), b"never read");
+        }
+        let project_parent = if cfg!(windows) {
+            let mut nested = target.clone();
+            while nested.as_os_str().len() < 300 {
+                nested.push("long-directory-for-drive-scan");
+            }
+            nested
+        } else {
+            target.clone()
+        };
+        fixture_project(&project_parent.join("Mañana"), b"{}");
+        let selection = crate::volumes::VolumeSelection {
+            id: "synthetic-fixed".into(),
+            root: target.clone(),
+        };
+        let scope = ScopeKind::AllDrives {
+            volumes: vec![selection.clone(), selection],
+        };
+        let cancel = AtomicBool::new(false);
+        let last = Mutex::new(Progress::default());
+        #[cfg(windows)]
+        let volume_path =
+            crate::volumes::guid_path(&target).expect("local fixture has a native volume identity");
+        #[cfg(not(windows))]
+        let volume_path = target.clone();
+        let report = scan_impl(
+            &[],
+            &ScanOptions::default(),
+            scope.clone(),
+            true,
+            &cancel,
+            |status| *last.lock().unwrap() = status,
+            |_, fixed_only| {
+                assert!(fixed_only);
+                Ok(volume_path.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(report.scope.roots.len(), 1);
+        assert_eq!(report.projects.len(), 1, "{:?}", report.warnings);
+        assert_eq!(report.projects[0].name, "Mañana");
+        assert!(report.skipped >= 6);
+        assert!(report.inventory_complete());
+        let last = last.into_inner().unwrap();
+        assert_eq!(last.active_root, target);
+        assert_eq!(last.projects, 1);
+        assert_eq!(last.candidates, 1);
+        assert_eq!(last.logical_bytes, 2);
+        assert_eq!(last.skipped, report.skipped);
+        assert_eq!(last.warnings, 0);
+        assert_eq!(
+            fs::read(project_parent.join("Mañana/node_modules/.package-lock.json")).unwrap(),
+            b"{}"
+        );
+
+        let cancelled = scan_impl(
+            &[],
+            &ScanOptions::default(),
+            scope,
+            true,
+            &cancel,
+            |_| cancel.store(true, Ordering::Relaxed),
+            |_, _| Ok(volume_path.clone()),
+        )
+        .unwrap();
+        assert!(cancelled.cancelled);
+        assert!(crate::dry_run(&cancelled).candidates().is_empty());
+    }
+
+    #[test]
+    fn desktop_requires_explicit_drive_mode_and_reports_missing_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let volume = root.ancestors().last().unwrap();
+        assert!(folder_root(volume).is_err());
+        assert!(folder_root(&root.join("missing")).is_err());
+    }
 }

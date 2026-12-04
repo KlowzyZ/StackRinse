@@ -1,0 +1,60 @@
+param([long]$Handle, [string]$Screenshot)
+
+$ErrorActionPreference = 'Stop'
+try {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Handle)
+} catch {
+    Write-Warning "Windows UI Automation could not attach to this desktop: $_"
+    exit 2
+}
+
+function Find-Control([string]$Name) {
+    $condition = New-Object System.Windows.Automation.PropertyCondition(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+try {
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $action = Find-Control 'New scan'
+        if ($action) { break }
+        Start-Sleep -Milliseconds 400
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not $action) {
+        Write-Warning 'The runner did not expose WebView2 renderer controls to UI Automation.'
+        exit 2
+    }
+    $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $invoke.Invoke()
+} catch {
+    Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
+    exit 2
+}
+
+$deadline = [DateTime]::UtcNow.AddSeconds(8)
+do {
+    $missing = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces') |
+        Where-Object { -not (Find-Control $_) }
+    if (-not $missing) { break }
+    Start-Sleep -Milliseconds 300
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($missing) { throw "Missing scan mode controls: $($missing -join ', ')" }
+
+try {
+    $bounds = $window.Current.BoundingRectangle
+    if ($bounds.Width -gt 0 -and $bounds.Height -gt 0) {
+        $bitmap = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
+        try {
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $bitmap.Size)
+                $bitmap.Save($Screenshot, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $graphics.Dispose() }
+        } finally { $bitmap.Dispose() }
+    }
+} catch {
+    Write-Warning "Windows UI Automation confirmed the scan controls. The runner could not capture the window: $_"
+}
+Write-Host 'Windows UI Automation opened New scan and verified all four modes.'

@@ -86,6 +86,12 @@ def smoke(binary, screenshot):
                 wait_for(lambda: js('return !!document.querySelector("button.primary:enabled")'),
                          "Desktop scan control did not appear")
                 js('document.querySelector("button.primary").click()')
+                js('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Saved Workspaces").click()')
+                js('document.querySelector(".workspaceChoice input").click()')
+                wait_for(lambda: js('return !!document.querySelector(".scopePanel .primary:enabled")'),
+                         "Migrated workspace did not validate")
+                js('document.querySelector(".scopePanel .primary").click()')
+                request = {"request": {"roots": [], "kind": {"mode": "workspaces", "ids": [1]}}}
                 wait_for(lambda: js('return document.body.innerText.includes("Inventory measured")'),
                          "Native scan did not complete")
                 assert js('return document.querySelector(".bigNumber").textContent.trim()') == "2 B"
@@ -114,13 +120,13 @@ def smoke(binary, screenshot):
                 for name in ["package_config.json", "package_graph.json"]:
                     dart_bytes += (dart_tool / name).write_bytes((markers / name).read_bytes())
                 (output / "compiled").write_bytes(b"A" * 1048576)
-                report = command("scan", {})
+                report = command("scan", request)
                 assert report["totals"]["logical_bytes"] == 1048578 + dart_bytes
                 dart = next(p for p in report["projects"] if p["name"] == "pub-client")
                 candidate = dart["candidates"][0]
                 assert candidate["ecosystem"] == "Dart" and candidate["classification"] == "review_required"
                 (output / "compiled").write_bytes(b"A" * 524288)
-                assert command("scan", {})["totals"]["logical_bytes"] == 524290 + dart_bytes
+                assert command("scan", request)["totals"]["logical_bytes"] == 524290 + dart_bytes
                 entries = command("history_list", {})["entries"]
                 assert len(entries) == 3 and all(entry["complete"] for entry in entries)
                 assert all(entry["discovery_rule_version"] == report["discovery_rule_version"] for entry in entries)
@@ -136,9 +142,16 @@ def smoke(binary, screenshot):
                 screenshot.with_name("native-history.png").write_bytes(
                     base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
 
+                temporary = command("scan", {"request": {
+                    "roots": [str(root)], "kind": {"mode": "folders"}, "remember": False
+                }})
+                assert temporary["totals"]["logical_bytes"] == 524290 + dart_bytes
+                assert len(command("history_list", {})["entries"]) == 3
+                assert all(item["kind"]["mode"] != "folders" for item in temporary["recentScans"])
+
                 # Keep settings and selection identical, then make the replacement scan fail.
                 moved = root.rename(root.with_name("moved"))
-                assert "Cannot scan" in command("scan", {}, expect_error=True)
+                assert "Cannot scan" in command("scan", request, expect_error=True)
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
                 moved.rename(root)
                 assert len(command("history_list", {})["entries"]) == 3

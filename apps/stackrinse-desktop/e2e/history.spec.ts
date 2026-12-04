@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { connectDesktop } from "./desktop-bridge";
+import { connectDesktop, startFolderScan } from "./desktop-bridge";
 import { scanFixture } from "./workspace";
 
 const pageButton = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
 async function scan(page: Page) {
-  await pageButton(page, "Scan folders").click();
-  await expect(pageButton(page, "Scan folders")).toBeEnabled();
+  await startFolderScan(page);
+  await expect(pageButton(page, "New scan")).toBeEnabled();
 }
 
 async function screenshot(page: Page, name: string) {

@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod history;
+mod locations;
 mod settings;
 
 use history::{export, Comparison, Detail, HistoryIndex, HistoryStore, ScanTiming, Snapshot};
-use settings::{Appearance, Result, Settings, Store};
-use stackrinse_core::{Plan, Report, ScanOptions};
+use locations::{settings_and_scope, ScanRequest};
+use settings::{Appearance, RecentScan, Result, Settings, Store};
+use stackrinse_core::{Plan, Report, ScanOptions, ScanScope, ScopeKind};
 use std::{
     collections::HashSet,
     path::PathBuf,
@@ -13,7 +15,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard,
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -131,15 +133,14 @@ fn set_project_protection(
     })
 }
 
-#[derive(serde::Serialize, Clone)]
-struct ScanProgress {
-    visited: u64,
-}
-
 #[derive(serde::Serialize)]
 struct ScanOutcome {
     #[serde(flatten)]
     report: Arc<Report>,
+    scope: ScanScope,
+    skipped: u64,
+    #[serde(rename = "recentScans")]
+    recent_scans: Vec<RecentScan>,
     #[serde(rename = "historyNotice")]
     history_notice: Option<String>,
     #[serde(rename = "completedAtMs")]
@@ -147,80 +148,97 @@ struct ScanOutcome {
 }
 
 #[tauri::command]
-async fn scan(app: AppHandle, session: State<'_, Session>) -> Result<ScanOutcome> {
+async fn scan(
+    app: AppHandle,
+    session: State<'_, Session>,
+    request: Option<ScanRequest>,
+) -> Result<ScanOutcome> {
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut slot = lock(&session.scan)?;
         if slot.is_some() {
             return Err("A scan is already running.".into());
         }
-        // A replacement scan invalidates the previous preview, including on failure.
-        *lock(&session.last_scan)? = None;
         *slot = Some(ActiveScan {
             cancelled: cancelled.clone(),
             accepting_cancel: true,
         });
     }
     let lease = ScanLease(session.scan.clone());
-    let settings = get_settings(app.clone())?;
-    if settings.roots.is_empty() {
-        return Err("Choose a scan folder first.".into());
-    }
+    let remember = request
+        .as_ref()
+        .and_then(|request| request.remember)
+        .unwrap_or(true);
+    let input = settings_and_scope(&app, request, &session);
+    // A replacement scan invalidates the previous preview, including on failure.
+    *lock(&session.last_scan)? = None;
+    let (settings, current_scope) = input?;
     let scan_settings = settings.clone();
     let scan_slot = session.scan.clone();
-    let (result, timing, history_notice) = tauri::async_runtime::spawn_blocking(move || {
-        let started = Instant::now();
-        let options = ScanOptions {
-            exclusions: settings
-                .excluded_names
-                .into_iter()
-                .map(PathBuf::from)
-                .collect(),
-            protected_projects: settings.protected_projects,
-        };
-        let last_event = Mutex::new(None::<Instant>);
-        let mut report = stackrinse_core::scan(&settings.roots, &options, &cancelled, |progress| {
-            let Ok(mut last) = last_event.lock() else {
-                return;
+    let (result, timing, history_notice, recent_scans) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let started = Instant::now();
+            let options = ScanOptions {
+                exclusions: settings
+                    .excluded_names
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .chain(settings.excluded_paths)
+                    .collect(),
+                protected_projects: settings.protected_projects,
             };
-            let now = Instant::now();
-            if last.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(120)) {
-                *last = Some(now);
-                let _ = app.emit(
-                    "scan-progress",
-                    ScanProgress {
-                        visited: progress.directories,
-                    },
-                );
+            let mut report = stackrinse_core::scan_scoped(
+                &current_scope.roots,
+                &options,
+                current_scope.kind.clone(),
+                &cancelled,
+                |progress| {
+                    let _ = app.emit("scan-progress", progress);
+                },
+            )
+            .map_err(|e| e.to_string())?;
+            {
+                let mut slot = lock(&scan_slot)?;
+                if let Some(active) = slot.as_mut() {
+                    active.accepting_cancel = false;
+                }
+                report.cancelled |= cancelled.load(Ordering::Relaxed);
             }
+            let timing = ScanTiming {
+                completed_at_ms: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as i64,
+                duration_ms: started.elapsed().as_millis() as u64,
+            };
+            let record =
+                remember && !report.cancelled && !matches!(current_scope.kind, ScopeKind::Project);
+            let history_notice = if !record {
+                None
+            } else {
+                Snapshot::capture(&report, timing)
+                    .and_then(|snapshot| history_store(&app)?.record(snapshot))
+                    .err()
+                    .map(|error| format!("This scan could not be saved to history. {error}"))
+            };
+            let mut recent_scans = settings.recent_scans;
+            if record {
+                if let Ok(updated) = store(&app).and_then(|store| {
+                    store.update(|settings| {
+                        settings.recent_scans.retain(|scan| {
+                            scan.roots != current_scope.roots || scan.kind != current_scope.kind
+                        });
+                        settings.recent_scans.insert(0, current_scope);
+                        settings.recent_scans.truncate(8);
+                    })
+                }) {
+                    recent_scans = updated.recent_scans;
+                }
+            }
+            Ok::<_, String>((report, timing, history_notice, recent_scans))
         })
-        .map_err(|e| e.to_string())?;
-        {
-            let mut slot = lock(&scan_slot)?;
-            if let Some(active) = slot.as_mut() {
-                active.accepting_cancel = false;
-            }
-            report.cancelled |= cancelled.load(Ordering::Relaxed);
-        }
-        let timing = ScanTiming {
-            completed_at_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64,
-            duration_ms: started.elapsed().as_millis() as u64,
-        };
-        let history_notice = if report.cancelled {
-            None
-        } else {
-            Snapshot::capture(&report, timing)
-                .and_then(|snapshot| history_store(&app)?.record(snapshot))
-                .err()
-                .map(|error| format!("This scan could not be saved to history. {error}"))
-        };
-        Ok::<_, String>((report, timing, history_notice))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+        .await
+        .map_err(|e| e.to_string())??;
     let result = Arc::new(result);
     if !result.cancelled {
         *lock(&session.last_scan)? = Some(FreshScan {
@@ -231,6 +249,9 @@ async fn scan(app: AppHandle, session: State<'_, Session>) -> Result<ScanOutcome
     }
     drop(lease);
     Ok(ScanOutcome {
+        scope: result.scope.clone(),
+        skipped: result.skipped,
+        recent_scans,
         report: result,
         history_notice,
         completed_at_ms: timing.completed_at_ms,
@@ -354,15 +375,20 @@ fn selected_plan(
     paths: Vec<PathBuf>,
 ) -> Result<Plan> {
     let selected: HashSet<_> = paths.into_iter().collect();
-    if previous.roots != current.roots || previous.excluded_names != current.excluded_names {
+    if previous.roots != current.roots
+        || previous.excluded_names != current.excluded_names
+        || previous.excluded_paths != current.excluded_paths
+        || (report.scope.kind.volumes().is_some()
+            && previous.protected_projects != current.protected_projects)
+    {
         return Err("Scan again to use the updated locations and exclusions.".into());
     }
     Ok(stackrinse_core::dry_run_selected(report, |_, candidate| {
         selected.contains(&candidate.path)
-            && !current
-                .protected_projects
-                .iter()
-                .any(|p| candidate.path.starts_with(p) || p.starts_with(&candidate.path))
+            && !current.protected_projects.iter().any(|p| {
+                stackrinse_core::within(&candidate.path, p)
+                    || stackrinse_core::within(p, &candidate.path)
+            })
     }))
 }
 
@@ -372,6 +398,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
+            locations::list_volumes,
+            locations::pick_folders,
+            locations::inspect_folders,
+            locations::edit_workspace,
+            locations::open_folder,
+            locations::exclude_location,
+            locations::remove_location_exclusion,
             choose_root,
             remove_root,
             set_preferences,

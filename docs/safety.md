@@ -32,3 +32,9 @@ Record intent before a mutation, then record each item's outcome. A failure or i
 A future recoverable operation needs a distinct authorization model. On Windows, bind every selected object to its volume and file identity and recheck reparse points, ancestor identities and Git protection through operation-time handles. Treat a changed identity, incomplete inspection, newly applied protection or unavailable recovery mechanism as a refusal for that item. Exercise those outcomes on disposable volumes before introducing any operation API. Today's serialized preview contains paths and observations only.
 
 The [recoverable operation experiment](recoverable-operations.md) specifies the disposable-fixture boundary and open qualification questions.
+
+## Whole-drive scope
+
+The host rechecks volume GUID and filesystem serial, then uses the GUID path. Known service partitions, protected system directories, links, mounted volumes and cloud recall attributes are excluded before descending. Windows drive-directory handles check the resolved path and keep the current directory open during inspection. StackRinse does not request elevation or change ACLs. Access errors restrict completeness. Intentional discovery skips are counted separately from incomplete candidate measurements.
+
+A scan observes a changing filesystem. Windows marker opens use no-recall and no-follow flags. Cleanup, quarantine, restoration and permanent deletion remain unavailable. [Full scan scope](scan-scope.md)

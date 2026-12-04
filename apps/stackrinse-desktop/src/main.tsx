@@ -26,7 +26,10 @@ import { version } from "../package.json";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
 import { Overview } from "./overview";
-import { Explorer, ProjectDetails } from "./projects";
+import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
+import { ScanLocations, emptySelection } from "./scan-locations";
+import { DriveOverview } from "./drive-overview";
+import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
 import { Preferences } from "./preferences";
 import { History as ScanHistory, SavedOverview } from "./history";
 import { useHistoryIndex } from "./history-api";
@@ -48,13 +51,14 @@ const navigation = [
   { name: "History", icon: History },
   { name: "Settings", icon: Settings2 },
 ] as const;
-type Screen = (typeof navigation)[number]["name"] | "Project details";
+type Screen = (typeof navigation)[number]["name"] | "Project details" | "New scan";
 const titles: Record<Screen, string> = {
   Overview: "Storage overview",
   Projects: "Project explorer",
   "Cleanup review": "Cleanup review",
   History: "Scan history",
-  Settings: "Workspace settings",
+  Settings: "Settings",
+  "New scan": "New scan",
   "Project details": "Project details",
 };
 const subtitles: Partial<Record<Screen, string>> = {
@@ -62,7 +66,8 @@ const subtitles: Partial<Record<Screen, string>> = {
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
   "Cleanup review": "Inspect the exact paths included in your dry run.",
   History: "Browse local snapshots and compare observed artifact sizes.",
-  Settings: "Choose what StackRinse scans and how it appears.",
+  Settings: "Manage appearance, exclusions, and project protection.",
+  "New scan": "Choose the drives or folders to inspect for development artifacts.",
 };
 const native = "__TAURI_INTERNALS__" in window;
 
@@ -73,11 +78,18 @@ function App() {
   const [settings, setSettings] = useState<Settings>(initialSettings),
     [report, setReport] = useState<Report | null>(null),
     [lastScan, setLastScan] = useState(""),
-    [scanPhase, setScanPhase] = useState<"idle" | "choosing" | "scanning">(
-      "idle",
-    ),
+    [scanPhase, setScanPhase] = useState<"idle" | "scanning">("idle"),
     [cancelling, setCancelling] = useState(false),
-    [visited, setVisited] = useState(0);
+    [progress, setProgress] = useState<Progress | null>(null);
+  const [selection, setSelection] = useState(emptySelection);
+  const [volumes, setVolumes] = useState<VolumeInventory | null>(null);
+  const [driveError, setDriveError] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+  const [scopeLabel, setScopeLabel] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+  const [explorer, setExplorer] = useState(initialExplorer);
+  const [chartFilter, setChartFilter] = useState<ChartFilter | null>(null);
+  const [reviewStale, setReviewStale] = useState(false);
   const [error, setError] = useState(""),
     [historyNotice, setHistoryNotice] = useState(""),
     [saving, setSaving] = useState(false),
@@ -93,6 +105,25 @@ function App() {
   const scanning = scanPhase === "scanning";
   const [loadingSettings, setLoadingSettings] = useState(native);
   const busy = loadingSettings || scanPhase !== "idle" || saving;
+  const volumeRefresh = useRef(0);
+  async function loadDrives() {
+    if (!native) return;
+    const refresh = ++volumeRefresh.current;
+    setDriveError("");
+    try {
+      const inventory = await invoke<VolumeInventory>("list_volumes");
+      if (refresh === volumeRefresh.current) setVolumes(inventory);
+    } catch (e) {
+      if (refresh === volumeRefresh.current) setDriveError(String(e));
+    }
+  }
+  useEffect(() => { void loadDrives(); }, []);
+  useEffect(() => {
+    if (!scanning) return;
+    const started = performance.now();
+    const interval = setInterval(() => setElapsed(performance.now() - started), 1000);
+    return () => clearInterval(interval);
+  }, [scanning]);
   useEffect(() => {
     if (!native) return;
     let live = true;
@@ -106,8 +137,8 @@ function App() {
       .finally(() => {
         if (live) setLoadingSettings(false);
       });
-    const registration = listen<{ visited: number }>("scan-progress", (e) => {
-      if (live) setVisited(e.payload.visited);
+    const registration = listen<Progress>("scan-progress", (e) => {
+      if (live && scanLock.current) setProgress(e.payload);
     }).catch((e) => {
       if (live) setError(String(e));
       return () => {};
@@ -184,13 +215,15 @@ function App() {
       const next = await invoke<Settings>(command, args);
       setSettings(next);
       const scopeChanged = (
-        ["roots", "excludedNames", "protectedProjects"] as const
-      ).some(
-        (key) =>
-          next[key].length !== settings[key].length ||
-          next[key].some((value, index) => value !== settings[key][index]),
-      );
-      if (scopeChanged) clearInventory();
+        ["excludedNames", "excludedPaths", "protectedProjects"] as const
+      ).some((key) => JSON.stringify(next[key] ?? []) !== JSON.stringify(settings[key] ?? []));
+      if (scopeChanged) {
+        setPlan(null);
+        setSelected(new Set());
+        setReviewStale(true);
+        if (command === "set_preferences") clearInventory();
+        else if (report) setActionNotice("Preferences saved. Scan again to update the inventory and review eligibility.");
+      }
       return true;
     } catch (e) {
       setError(String(e));
@@ -200,25 +233,27 @@ function App() {
       setSaving(false);
     }
   }
-  async function scan() {
+  async function scan(request: ScanRequest) {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
     scanLock.current = true;
     setError("");
-    setVisited(0);
+    setProgress(null);
+    setElapsed(0);
+    setScopeLabel(modeName[request.kind.mode]);
     setCancelling(false);
+    setActionNotice("");
     try {
-      if (!settings.roots.length) {
-        setScanPhase("choosing");
-        const s = await invoke<Settings>("choose_root");
-        setSettings(s);
-        if (!s.roots.length) return;
-      }
       setPlan(null);
       setSelected(new Set());
       setHistoryNotice("");
       setScanPhase("scanning");
-      const result = await invoke<Report>("scan");
+      const result = await invoke<Report>("scan", { request });
       setReport(result);
+      setReviewStale(false);
+      if (result.recentScans) {
+        const recentScans = result.recentScans;
+        setSettings((current) => ({ ...current, recentScans }));
+      }
       setHistoryNotice(result.historyNotice || "");
       setLastScan(
         new Date(result.completedAtMs ?? Date.now()).toLocaleTimeString(undefined, {
@@ -226,9 +261,15 @@ function App() {
           minute: "2-digit",
         }),
       );
-      setDetail(null);
-      navigate("Overview");
-      if (!result.cancelled) void history.reload();
+      if (request.kind.mode === "project" && result.projects.length === 1) {
+        setDetail(result.projects[0]!);
+        navigate("Project details");
+      } else {
+        setDetail(null);
+        navigate("Overview");
+      }
+      if (!result.cancelled && request.kind.mode !== "project") void history.reload();
+      void loadDrives();
     } catch (e) {
       clearInventory();
       setError(String(e));
@@ -258,7 +299,7 @@ function App() {
     setPlan(null);
   }
   async function preview(paths: Set<string>) {
-    if (!native || settingLock.current || scanLock.current) return;
+    if (!native || settingLock.current || scanLock.current || reviewStale) return;
     if (!paths.size) {
       setPlan(null);
       return;
@@ -315,11 +356,37 @@ function App() {
     s === "Cleanup review" ? void review() : navigate(s);
   const active = screen === "Project details" ? "Projects" : screen;
   const scanAction = (
-    <button className="primary" disabled={busy} onClick={() => void scan()}>
-      {settings.roots.length ? <ScanLine size={17} /> : <FolderOpen size={17} />}
-      {scanPhase === "choosing" ? "Choosing folder…" : "Scan folders"}
+    <button className="primary" disabled={busy} onClick={() => {
+      setActionNotice("");
+      if (requireDesktop()) navigate("New scan");
+    }}>
+      <ScanLine size={17} /> New scan
     </button>
   );
+  const displayPath = (path: string) => locationPath(path, report?.scope);
+  async function folderAction(path: string, action: "open" | "copy") {
+    if (!requireDesktop()) return;
+    try {
+      if (action === "open") await invoke("open_folder", {
+        path: displayPath(path),
+        volume: report?.scope?.kind && "volumes" in report.scope.kind
+          ? report.scope.kind.volumes.find((volume) => displayPath(path).startsWith(volume.root))
+          : undefined,
+      });
+      else {
+        await navigator.clipboard.writeText(displayPath(path));
+        setActionNotice("Path copied.");
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  const explore = (filter: ChartFilter | null = null) => {
+    setChartFilter(filter);
+    navigate("Projects");
+  };
+  const driveOverview = volumes?.supported
+    ? <DriveOverview inventory={volumes} report={report} explore={explore} /> : null;
   return (
     <div className="shell">
       <a className="skipLink" href="#main-content" onClick={(event) => {
@@ -391,7 +458,7 @@ function App() {
                   {screen === "Project details" ? detail?.name : titles[screen]}
                 </h1>
                 {(screen !== "Overview" || report) && (
-                  <p>{screen === "Project details" ? detail?.path : subtitles[screen]}</p>
+                  <p>{screen === "Project details" ? detail ? displayPath(detail.path) : "" : subtitles[screen]}</p>
                 )}
               </div>
               {scanning ? (
@@ -399,7 +466,7 @@ function App() {
                   <Square size={14} />
                   {cancelling ? "Cancelling…" : "Cancel scan"}
                 </button>
-              ) : (screen === "Projects" || (screen === "Overview" && report)) && scanAction}
+              ) : (screen !== "New scan" && (screen !== "Overview" || report)) && scanAction}
             </div>
             {error && (
               <div className="alert" role="alert">
@@ -410,15 +477,48 @@ function App() {
                 </button>
               </div>
             )}
-            {scanning && (
-              <div className="scanStatus" role="status">
-                <Activity size={16} />
-                <div>
-                  <strong>Scanning workspace</strong>
-                  <p>Reading project manifests and measuring artifacts</p>
-                </div>
-                <span>{visited.toLocaleString()} directories visited</span>
+            {actionNotice && (
+              <div className="alert" role="status">
+                <span>{actionNotice}</span>
+                <button aria-label="Dismiss notice" onClick={() => setActionNotice("")}><X size={14} /></button>
               </div>
+            )}
+            {scanning && (
+              <section className="scanStatus liveScan" aria-label="Live scan progress">
+                <div role="status">
+                  <strong><Activity size={16} /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
+                  <p>{cancelling ? "Waiting for the current filesystem operation to return." : progress?.activeRoot || "Checking selected locations…"}</p>
+                </div>
+                <div className="scanPulse" role="progressbar" aria-label="Scan in progress"><span /></div>
+                <p className="mono" title={progress?.activeDirectory}>{progress?.activeDirectory}</p>
+                <dl>
+                  {[
+                    ["Elapsed", Math.floor(Math.max(elapsed, progress?.elapsedMs ?? 0) / 1000) + " s"],
+                    ["Directories", progress?.directories ?? 0],
+                    ["Projects", progress?.projects ?? 0],
+                    ["Candidates", progress?.candidates ?? 0],
+                    ["Observed logical size", bytes(progress?.logicalBytes ?? 0)],
+                    ["Skipped", progress?.skipped ?? 0],
+                    ["Warnings shown", progress?.warnings ?? 0],
+                  ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString()}</dd></div>)}
+                </dl>
+              </section>
+            )}
+            {screen === "New scan" && !scanning && (
+              <ScanLocations
+                settings={settings}
+                selection={selection}
+                setSelection={setSelection}
+                inventory={volumes}
+                driveError={driveError}
+                refreshDrives={() => void loadDrives()}
+                native={native}
+                busy={busy}
+                start={(request) => void scan(request)}
+                update={update}
+                openFolder={(path) => void folderAction(path, "open")}
+                error={setError}
+              />
             )}
             {historyNotice && !scanning && screen === "Overview" && (
               <div className="alert" role="status">
@@ -438,9 +538,10 @@ function App() {
                   report={report}
                   scanning={scanning}
                   scanAction={scanAction}
-                  roots={settings.roots.length}
+                  roots={report?.scope?.roots.length ?? 0}
                   open={open}
-                  explore={() => navigate("Projects")}
+                  explore={explore}
+                  driveOverview={driveOverview}
                   lastScan={lastScan}
                   busy={busy}
                   savedScan={history.index && !history.error ? (
@@ -454,6 +555,11 @@ function App() {
                   projects={report?.projects || []}
                   scanned={!!report}
                   open={open}
+                  state={explorer}
+                  setState={setExplorer}
+                  chartFilter={chartFilter}
+                  clearChart={() => setChartFilter(null)}
+                  displayPath={displayPath}
                 />
               </div>
             )}
@@ -470,6 +576,12 @@ function App() {
                   })
                 }
                 locked={busy || !!report?.cancelled}
+                reviewLocked={reviewStale}
+                displayPath={displayPath}
+                openFolder={(path) => void folderAction(path, "open")}
+                copyPath={(path) => void folderAction(path, "copy")}
+                exclude={(path) => void update("exclude_location", { path })}
+                rescan={() => void scan({ roots: [detail.path], kind: { mode: "project" } })}
                 selected={selected}
                 toggle={toggle}
                 review={() => void review()}
@@ -519,7 +631,7 @@ function App() {
                           <div className="candidateTitle">
                             <div className="rowIdentity">
                               <strong>{basename(c.path)}</strong>
-                              <small>{c.path}</small>
+                              <small>{displayPath(c.path)}</small>
                             </div>
                             <b className="number">{bytes(c.logical_bytes)}</b>
                           </div>
@@ -577,8 +689,8 @@ function App() {
               <Preferences
                 settings={settings}
                 busy={busy}
-                choose={() => void update("choose_root")}
-                remove={(root) => void update("remove_root", { root })}
+                removeExclusion={(path) => void update("remove_location_exclusion", { path })}
+                openHistory={() => navigate("History")}
                 unprotect={(path) =>
                   void update("set_project_protection", {
                     path,

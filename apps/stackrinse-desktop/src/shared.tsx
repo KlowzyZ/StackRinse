@@ -44,8 +44,10 @@ export function RiskLabel({ risk }: { risk: Risk }) {
 export function ProjectRow({
   p,
   open,
+  displayPath = (path) => path,
 }: {
   p: Project;
+  displayPath?: (path: string) => string;
   open: (p: Project, button?: HTMLButtonElement) => void;
 }) {
   return (
@@ -58,7 +60,7 @@ export function ProjectRow({
       </span>
       <span className="rowIdentity">
         <strong>{p.name || basename(p.path)}</strong>
-        <small title={p.path}>{p.path}</small>
+        <small title={displayPath(p.path)}>{displayPath(p.path)}</small>
       </span>
       <span className="eco">{p.ecosystems.join(" · ")}</span>
       <span className="number">{bytes(p.logical_bytes)}</span>

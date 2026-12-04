@@ -2,13 +2,42 @@
 mod policy;
 mod rules;
 mod scanner;
+pub mod volumes;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 use std::path::PathBuf;
 
-pub use scanner::{scan, ScanError};
+pub use policy::within;
+pub use scanner::{folder_root, scan, scan_scoped, ScanError};
 
 /// Increment when discovery, artifact attribution, or measurement semantics change.
 pub const DISCOVERY_RULE_VERSION: u32 = 2;
+pub const TRAVERSAL_POLICY_VERSION: u32 = 2;
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ScopeKind {
+    #[default]
+    Folders,
+    Workspaces {
+        ids: Vec<u64>,
+    },
+    Drives {
+        volumes: Vec<volumes::VolumeSelection>,
+    },
+    AllDrives {
+        volumes: Vec<volumes::VolumeSelection>,
+    },
+    Project,
+}
+
+impl ScopeKind {
+    pub fn volumes(&self) -> Option<&[volumes::VolumeSelection]> {
+        match self {
+            Self::Drives { volumes } | Self::AllDrives { volumes } => Some(volumes),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default, Debug, Clone)]
 pub struct ScanOptions {
@@ -20,15 +49,26 @@ pub struct ScanOptions {
 /// Effective inputs after the scanner has resolved paths and collapsed nested roots.
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct ScanScope {
+    pub kind: ScopeKind,
+    pub traversal_policy_version: u32,
     pub roots: Vec<PathBuf>,
+    pub root_volume_ids: Vec<Option<String>>,
     pub exclusions: Vec<PathBuf>,
     pub protected_projects: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub directories: u64,
     pub projects: u64,
+    pub candidates: u64,
+    pub logical_bytes: u64,
+    pub skipped: u64,
+    pub warnings: u64,
+    pub active_root: PathBuf,
+    pub active_directory: PathBuf,
+    pub elapsed_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -86,6 +126,7 @@ pub struct Report {
     pub warnings: Vec<String>,
     pub cancelled: bool,
     pub directories: u64,
+    pub skipped: u64,
 }
 
 #[derive(Default, Clone, Debug, serde::Deserialize, Serialize)]

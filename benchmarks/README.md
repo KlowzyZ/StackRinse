@@ -33,3 +33,15 @@ python3 benchmarks/discovery.py target/release/stackrinse \
 ```
 
 Sprint 5 used Dart 3.14.1, Composer 2.10.3, Gradle 9.3.1 with JDK 21, Ruff 0.17.6, mypy 2.4.1 and Bun 1.4.5. Tool versions can change which files they produce. The generator creates a new directory, uses local or empty dependency graphs, and saves tool state outside the scanned fixtures.
+
+## Scan Experience 2.0
+
+On Linux, append `--linux-resources` to report per-process maximum RSS and run three SIGINT probes per binary. Each probe waits for real TTY progress and verifies exit 130, a cancelled report, and zero reviewable bytes.
+
+Cloud Linux x86-64 on overlayfs, Rust 1.100.1. The shared synthetic comparison used the baseline at `9bad6e7`, 1,000 Node.js projects, 60 source directories and 40 generated files per project, with nine warm alternating runs. Both inventories contained 62,001 visited directories, 1,000 candidates, and 41,016,000 observed logical bytes. The optimized CLI measured approximately 625 ms baseline and 616 ms candidate, with a kernel-reported maximum RSS of 19,272 KiB for both. The median time from SIGINT to exit was about 1.1 ms for each. The cancellation measurements describe early progress on this fixture and do not bound blocking filesystem calls. This is a Linux CLI comparison, with no HDD, NVMe, or Windows whole-drive performance qualification.
+
+```sh
+python3 benchmarks/discovery.py target/release/stackrinse \
+  --baseline /path/to/baseline/stackrinse --projects 1000 --files 40 \
+  --source-dirs 60 --runs 9 --linux-resources
+```

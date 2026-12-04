@@ -1,3 +1,5 @@
+import type { RecentScan, ScanScope, Workspace } from "./scan-model";
+
 export type Risk = "rebuildable" | "review_required" | "protected";
 export interface Candidate {
   path: string;
@@ -32,6 +34,9 @@ export interface Report {
   warnings: string[];
   cancelled: boolean;
   directories: number;
+  scope?: ScanScope;
+  skipped?: number;
+  recentScans?: RecentScan[];
   completedAtMs?: number;
   historyNotice?: string | null;
 }
@@ -40,6 +45,9 @@ export interface Settings {
   appearance: "dark" | "light" | "system";
   excludedNames: string[];
   protectedProjects: string[];
+  excludedPaths?: string[];
+  workspaces?: Workspace[];
+  recentScans?: RecentScan[];
 }
 export interface Plan {
   candidates: Candidate[];
