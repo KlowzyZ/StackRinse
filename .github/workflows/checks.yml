@@ -99,4 +99,5 @@ jobs:
           path: |
             ${{ runner.temp }}/native-overview.png
             ${{ runner.temp }}/native-history.png
+            ${{ runner.temp }}/native-developer-storage.png
           retention-days: 7

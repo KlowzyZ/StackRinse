@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod developer_storage;
 mod history;
 mod locations;
 mod recovery;
@@ -39,6 +40,7 @@ struct FreshScan {
 struct Session {
     scan: Slot,
     last_scan: Mutex<Option<FreshScan>>,
+    storage_scan: Mutex<Option<developer_storage::FreshStorage>>,
 }
 
 fn lock<T>(value: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -148,12 +150,7 @@ struct ScanOutcome {
     completed_at_ms: i64,
 }
 
-#[tauri::command]
-async fn scan(
-    app: AppHandle,
-    session: State<'_, Session>,
-    request: Option<ScanRequest>,
-) -> Result<ScanOutcome> {
+fn reserve_scan(session: &Session) -> Result<(Arc<AtomicBool>, ScanLease)> {
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut slot = lock(&session.scan)?;
@@ -166,6 +163,16 @@ async fn scan(
         });
     }
     let lease = ScanLease(session.scan.clone());
+    Ok((cancelled, lease))
+}
+
+#[tauri::command]
+async fn scan(
+    app: AppHandle,
+    session: State<'_, Session>,
+    request: Option<ScanRequest>,
+) -> Result<ScanOutcome> {
+    let (cancelled, lease) = reserve_scan(&session)?;
     let remember = request
         .as_ref()
         .and_then(|request| request.remember)
@@ -360,11 +367,24 @@ async fn export_inventory(
     } else {
         None
     };
+    let storage = if let export::Source::DeveloperStorage = source {
+        Some(
+            lock(&session.storage_scan)?
+                .clone()
+                .ok_or("Measure developer storage before exporting.")?,
+        )
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = match source {
             export::Source::Fresh => {
                 let scan = fresh.ok_or("Run a fresh scan to export its inventory.")?;
                 Snapshot::capture(&scan.report, scan.timing)?
+            }
+            export::Source::DeveloperStorage => {
+                let scan = storage.ok_or("Measure developer storage before exporting.")?;
+                Snapshot::capture_storage(&scan.report, scan.timing)?
             }
             export::Source::History { id } => history_store(&app)?.get(id)?,
         };
@@ -472,6 +492,8 @@ fn main() {
             cancel_scan,
             dry_run,
             recovery::recovery_journal,
+            developer_storage::storage_catalog,
+            developer_storage::scan_developer_storage,
             history_list,
             history_detail,
             history_compare,

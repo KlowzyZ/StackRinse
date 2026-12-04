@@ -7,7 +7,10 @@ use rusqlite::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use stackrinse_core::{InventoryTotals, Report, DISCOVERY_RULE_VERSION};
+use stackrinse_core::{
+    storage::{Observation, StorageReport},
+    InventoryTotals, Report, DISCOVERY_RULE_VERSION,
+};
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
@@ -32,8 +35,22 @@ pub struct ScanTiming {
     pub duration_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Domain {
+    #[default]
+    Projects,
+    DeveloperStorage,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Summary {
+    #[serde(default)]
+    domain: Domain,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    storage_count: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    incomplete_storage_count: usize,
     completed_at_ms: i64,
     duration_ms: u64,
     scope_key: String,
@@ -52,6 +69,10 @@ pub struct Summary {
     directories: u64,
     complete: bool,
     totals: InventoryTotals,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 fn legacy_rule_version() -> u32 {
@@ -83,6 +104,8 @@ type Breakdown = BTreeMap<String, u64>;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Inventory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    storage: Option<Vec<Observation>>,
     #[serde(default)]
     kind: stackrinse_core::ScopeKind,
     #[serde(default)]
@@ -104,6 +127,7 @@ pub struct Snapshot {
 
 #[derive(Serialize)]
 pub struct Detail {
+    storage: Option<Vec<Observation>>,
     kind: stackrinse_core::ScopeKind,
     root_volume_ids: Vec<Option<String>>,
     protected_projects: Vec<PathBuf>,
@@ -221,6 +245,9 @@ impl Snapshot {
 
         Ok(Self {
             summary: Summary {
+                domain: Domain::Projects,
+                storage_count: 0,
+                incomplete_storage_count: 0,
                 completed_at_ms: timing.completed_at_ms,
                 duration_ms: timing.duration_ms,
                 scope_key: format!("{:x}", Sha256::digest(scope_json)),
@@ -246,6 +273,7 @@ impl Snapshot {
                 totals: report.totals(),
             },
             inventory: Inventory {
+                storage: None,
                 kind: report.scope.kind.clone(),
                 root_volume_ids: report.scope.root_volume_ids.clone(),
                 protected_projects: report.scope.protected_projects.clone(),
@@ -259,6 +287,84 @@ impl Snapshot {
                 ecosystems,
                 categories,
                 projects,
+            },
+        })
+    }
+
+    pub fn capture_storage(report: &StorageReport, timing: ScanTiming) -> Result<Self> {
+        if report.cancelled {
+            return Err("Cancelled measurements are excluded from history and export.".into());
+        }
+        let mut locations = Vec::new();
+        let mut roots = Vec::new();
+        let mut tools = Breakdown::new();
+        let mut categories = Breakdown::new();
+        let mut skipped = 0u64;
+        let mut directories = 0u64;
+        let mut warnings = Vec::new();
+        let mut incomplete = 0;
+        for row in &report.observations {
+            let location = &row.location;
+            locations.push((&location.key, &row.root_identity));
+            roots.push(location.key.path.clone());
+            let attributed = row.logical_bytes.saturating_sub(row.duplicate_bytes);
+            add_bytes(&mut tools, &location.tool, attributed);
+            add_bytes(&mut categories, location.class.label(), attributed);
+            skipped = skipped.saturating_add(row.skipped);
+            directories = directories.saturating_add(row.directories);
+            if row.incomplete > 0 {
+                incomplete += 1;
+                warnings.push(format!(
+                    "{} {} had {} unreadable entries.",
+                    location.tool, location.label, row.incomplete
+                ));
+            }
+        }
+        let scope = serde_json::to_vec(&(
+            Domain::DeveloperStorage,
+            report.storage_rule_version,
+            report.storage_traversal_version,
+            locations,
+            &report.exclusions,
+            &report.protected_locations,
+        ))
+        .map_err(|error| error.to_string())?;
+        Ok(Self {
+            summary: Summary {
+                domain: Domain::DeveloperStorage,
+                storage_count: roots.len(),
+                incomplete_storage_count: incomplete,
+                completed_at_ms: timing.completed_at_ms,
+                duration_ms: timing.duration_ms,
+                scope_key: format!("{:x}", Sha256::digest(scope)),
+                discovery_rule_version: report.storage_rule_version,
+                traversal_policy_version: report.storage_traversal_version,
+                skipped,
+                root_hint: "Developer storage".into(),
+                root_count: roots.len(),
+                project_count: 0,
+                candidate_count: 0,
+                warning_count: warnings.len(),
+                incomplete_candidate_count: 0,
+                directories,
+                complete: report.complete,
+                totals: InventoryTotals {
+                    logical_bytes: report.unique_logical_bytes,
+                    reviewable_bytes: 0,
+                    protected_bytes: 0,
+                },
+            },
+            inventory: Inventory {
+                storage: Some(report.observations.clone()),
+                kind: stackrinse_core::ScopeKind::Folders,
+                root_volume_ids: vec![],
+                protected_projects: report.protected_locations.clone(),
+                roots,
+                exclusions: report.exclusions.clone(),
+                warnings,
+                ecosystems: tools,
+                categories,
+                projects: None,
             },
         })
     }
@@ -283,6 +389,7 @@ impl Snapshot {
         largest_projects.truncate(DISPLAY_LIMIT);
         Detail {
             entry,
+            storage: self.inventory.storage,
             kind: self.inventory.kind,
             root_volume_ids: self.inventory.root_volume_ids,
             protected_projects: self.inventory.protected_projects,
@@ -329,6 +436,9 @@ impl ProjectChanges {
 }
 
 fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison> {
+    if before.summary.domain != after.summary.domain {
+        return Err("Compare inventories from the same storage domain.".into());
+    }
     if !before.summary.complete || !after.summary.complete {
         return Err("Choose two complete inventories to compare.".into());
     }

@@ -53,7 +53,11 @@ def smoke(binary, screenshot):
         settings = config / "dev.klowzy.stackrinse" / "settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"roots": [str(root)]}))
-        env = dict(os.environ, XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(Path(tmp) / "data"),
+        cache = Path(tmp) / "npm"
+        content = cache / "_cacache/content-v2/sha512"
+        content.mkdir(parents=True)
+        (content / "fixture").write_bytes(b"A" * 1048576)
+        env = dict(os.environ, npm_config_cache=str(cache), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(Path(tmp) / "data"),
                    TAURI_WEBVIEW_AUTOMATION="true")
         driver = subprocess.Popen(["WebKitWebDriver", "--host=127.0.0.1", "--port=4444"], env=env)
         try:
@@ -179,6 +183,26 @@ def smoke(binary, screenshot):
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
                 command("history_remove", {"id": history["entries"][0]["id"]})
                 assert len(command("history_list", {})["entries"]) == 2
+                js("""document.querySelector('nav button[title="Developer Storage"]').click()""")
+                wait_for(lambda: js('return document.body.innerText.includes("npm · Content cache")'),
+                         "Native developer storage locations did not render")
+                js("""Array.from(document.querySelectorAll(".developerLocation label"))
+                   .find(label => label.textContent.includes("npm ·")).querySelector("input").click();
+                   document.querySelector(".developerStorage .rememberScope input").click();
+                   document.querySelector(".developerStorage .scopePanel .primary").click();""")
+                wait_for(lambda: js('return document.querySelector(".storageMeasurement strong")?.textContent === "1 MiB"'),
+                         "Native developer storage measurement did not render")
+                screenshot.with_name("native-developer-storage.png").write_bytes(
+                    base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
+                history = command("history_list", {})["entries"]
+                storage = next(entry for entry in history if entry["domain"] == "developer_storage")
+                assert storage["storage_count"] == 1 and storage["candidate_count"] == 0
+                project_entry = next(entry for entry in history if entry["domain"] == "projects")
+                command("history_compare", {"beforeId": project_entry["id"], "afterId": storage["id"]},
+                        expect_error=True)
+                detail = command("history_detail", {"id": storage["id"]})
+                assert detail["storage"][0]["logical_bytes"] == 1048576
+                assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
                 command("history_clear", {})
                 assert not command("history_list", {})["entries"]
                 assert marker.read_bytes() == b"{}"

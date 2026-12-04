@@ -17,11 +17,12 @@ export function observeFreeSpaceChanges(previous: VolumeInventory | null, curren
   return changes;
 }
 
-export function DriveOverview({ inventory, changes, report, explore }: {
+export function DriveOverview({ inventory, changes, report, explore, openStorage }: {
   inventory: VolumeInventory;
   changes: Map<string, number>;
   report: Report | null;
   explore: (filter: ChartFilter) => void;
+  openStorage: (root: string) => void;
 }) {
   const observed = useMemo(() => {
     const totals = new Map<string, number>();
@@ -57,6 +58,9 @@ export function DriveOverview({ inventory, changes, report, explore }: {
           {logical !== undefined && <button className="linkBtn driveArtifactLink" onClick={() => explore({ field: "drive", value: v.root })}>
             {bytes(logical)} observed logical artifacts <ArrowRight size={14} />
           </button>}
+          <button className="linkBtn driveArtifactLink" onClick={() => openStorage(v.root)}>
+            Browse developer storage on {v.root} <ArrowRight size={14} />
+          </button>
         </li>;
       })}
     </ul>

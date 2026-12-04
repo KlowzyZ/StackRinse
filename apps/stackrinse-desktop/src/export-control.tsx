@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Download } from "lucide-react";
 import { useRef, useState } from "react";
 
-type Source = { kind: "fresh" } | { kind: "history"; id: number };
+type Source = { kind: "fresh" | "developerStorage" } | { kind: "history"; id: number };
 
 export function ExportControl({
   source,

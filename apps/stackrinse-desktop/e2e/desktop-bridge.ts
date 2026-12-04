@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { scanFixture } from "./workspace";
 import type { HistoryDetail } from "../src/history-api";
+import type { StorageLocation, StorageReport } from "../src/developer-storage";
 import type { Report } from "../src/model";
 import type { ScanRequest, RecentScan, VolumeInventory, Workspace } from "../src/scan-model";
 
@@ -16,6 +17,7 @@ export async function connectDesktop(
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
     volumes?: VolumeInventory | (() => VolumeInventory);
     folders?: string[];
+    storage?: { catalog: StorageLocation[]; report: StorageReport };
     onScan?: (request: ScanRequest) => void;
     pickFolder?: () => Promise<boolean>;
     scanReport?: () => Report;
@@ -114,6 +116,11 @@ export async function connectDesktop(
           break;
         case "list_volumes":
           return (typeof options.volumes === "function" ? options.volumes() : options.volumes) ?? { supported: false, volumes: [] };
+        case "storage_catalog":
+          return options.storage?.catalog ?? [];
+        case "scan_developer_storage":
+          if (!options.storage) throw Error("No developer storage fixture configured");
+          return { ...options.storage.report, completedAtMs: Date.now() };
         case "pick_folders":
           return !options.pickFolder || (await options.pickFolder()) ? options.folders ?? [fixture.root] : [];
         case "inspect_folders": {
