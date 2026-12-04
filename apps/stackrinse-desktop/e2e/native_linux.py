@@ -1,9 +1,13 @@
 """Linux WebKitGTK smoke test for embedded inventory, history and dry-run review."""
 import argparse
 import base64
+from contextlib import contextmanager
+import errno
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -40,8 +44,26 @@ def driver_ready():
         return False
 
 
+@contextmanager
+def disposable_workspace():
+    fixture = Path(tempfile.mkdtemp(prefix="stackrinse-native-"))
+    try:
+        yield fixture
+    finally:
+        # WebKit may finish writing its own profile as the last child exits.
+        # Retry only a concurrent directory entry in this disposable fixture.
+        for attempt in range(5):
+            try:
+                shutil.rmtree(fixture)
+                break
+            except OSError as error:
+                if error.errno != errno.ENOTEMPTY or attempt == 4:
+                    raise
+                time.sleep(0.15)
+
+
 def smoke(binary, screenshot):
-    with tempfile.TemporaryDirectory(prefix="stackrinse-native-") as tmp:
+    with disposable_workspace() as tmp:
         root = Path(tmp) / "workspace"
         project = root / "sample-crate"
         output = project / "target"
@@ -59,7 +81,8 @@ def smoke(binary, screenshot):
         (content / "fixture").write_bytes(b"A" * 1048576)
         env = dict(os.environ, npm_config_cache=str(cache), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(Path(tmp) / "data"),
                    TAURI_WEBVIEW_AUTOMATION="true")
-        driver = subprocess.Popen(["WebKitWebDriver", "--host=127.0.0.1", "--port=4444"], env=env)
+        driver = subprocess.Popen(["WebKitWebDriver", "--host=127.0.0.1", "--port=4444"],
+                                  env=env, start_new_session=True)
         try:
             wait_for(driver_ready, "WebKitWebDriver did not become ready")
             capabilities = {"webkitgtk:browserOptions": {"binary": str(binary.resolve())}}
@@ -209,14 +232,38 @@ def smoke(binary, screenshot):
                         expect_error=True)
                 detail = command("history_detail", {"id": storage["id"]})
                 assert detail["storage"][0]["logical_bytes"] == 1048576
+                container_fixture = os.environ.get("STACKRINSE_CONTAINER_REPORT")
+                if container_fixture:
+                    expect = json.loads(Path(container_fixture).read_text())
+                    js("""Array.from(document.querySelectorAll("button"))
+                          .find(button => button.textContent.includes("Measure local Docker")).click()""")
+                    wait_for(lambda: js('return !!document.querySelector(".containerMetrics strong")'),
+                             "Native container inventory did not return")
+                    result = command("measure_containers", {})
+                    assert result["image_count"] == expect["image_count"]
+                    assert result["running_count"] == expect["running_count"]
+                    assert result["volume_count"] == expect["volume_count"]
+                    js('document.querySelector(".containerStorage").scrollIntoView()')
+                    screenshot.with_name("native-container-storage.png").write_bytes(
+                        base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
+                js("""document.querySelector('nav button[title="Storage Insights"]').click()""")
+                wait_for(lambda: js('return !!document.querySelector(".insights .scanModes button")'),
+                         "Native storage domain controls did not mount")
+                js("""Array.from(document.querySelectorAll(".insights button"))
+                    .find(button => button.textContent.includes("Shared developer storage")).click()""")
+                wait_for(lambda: js('return document.querySelector("[aria-labelledby=insight-tools]")?.textContent.includes("npm")'),
+                         "Native shared storage insights did not show the measured cache")
                 command("history_clear", {})
                 assert not command("history_list", {})["entries"]
                 assert marker.read_bytes() == b"{}"
             finally:
                 webdriver("DELETE", endpoint)
         finally:
-            driver.terminate()
+            try:
+                os.killpg(driver.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             driver.wait(timeout=10)
 
 

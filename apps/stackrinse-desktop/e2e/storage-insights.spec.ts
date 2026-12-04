@@ -29,8 +29,9 @@ test("ranks real inventory evidence, links to the artifact, and shows compatible
     const capture = process.env.STACKRINSE_INSIGHTS_CAPTURE;
     if (capture) {
       mkdirSync(capture, { recursive: true });
+      await page.locator("#main-content").evaluate((node) => { node.scrollTop = 0; });
       await page.screenshot({ path: join(capture, "browser-dark-insights.png"), animations: "disabled" });
-      await item.scrollIntoViewIfNeeded();
+      await item.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
       await page.screenshot({ path: join(capture, "browser-insights-evidence.png"), animations: "disabled" });
       await page.getByRole("button", { name: "Settings" }).click();
       await page.getByRole("button", { name: "light" }).click();

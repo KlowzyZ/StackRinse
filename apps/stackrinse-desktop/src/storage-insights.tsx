@@ -198,7 +198,7 @@ export function StorageInsights({
         <header className="sectionHead"><div><ChartNoAxesCombined /><h2 id="investigation-title">Where to investigate first</h2></div>
           <label className="insightToggle"><input type="checkbox" checked={priorities} onChange={(event) => setPriorities(event.target.checked)} /> Show priorities</label>
         </header>
-        {priorities && <><p className="insightContext">Largest complete candidates with recorded artifact evidence. {project.expensive_or_unknown} measured candidates have high or unknown rebuild effort.</p>
+        {priorities && <><p className="insightContext">Largest complete candidates with recorded artifact evidence. High or unknown rebuild effort was recorded for {project.expensive_or_unknown} {project.expensive_or_unknown === 1 ? "candidate" : "candidates"}.</p>
           {!projectStale && project.complete && project.investigate.length ? <ol className="insightInvestigate">
             {project.investigate.map((row) => <li key={row.path}>
               <div className="insightItemTitle"><button className="linkBtn" onClick={() => openProject(row.project, row.path)}>{basename(row.project)} · {basename(row.path)} <ArrowRight size={14} /></button><b className="mono">{bytes(row.logical_bytes)}</b></div>

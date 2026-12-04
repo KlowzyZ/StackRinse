@@ -60,6 +60,8 @@ enum Command {
         #[arg(long, value_name = "DIRECTORY")]
         exclude: Vec<PathBuf>,
     },
+    /// Measure the supported local Docker Engine via its read-only storage API.
+    Containers,
     /// Preview a cleanup plan. This build only supports dry runs.
     Clean {
         #[command(flatten)]
@@ -374,6 +376,41 @@ struct WithInsights<'a, R, I> {
 
 fn run(cli: Cli) -> io::Result<u8> {
     let scope = match &cli.command {
+        Command::Containers => {
+            let cancel = cancellation_flag()?;
+            let report = match stackrinse_core::containers::measure(&cancel) {
+                Ok(report) => report,
+                Err(stackrinse_core::containers::ContainerError::Cancelled) => return Ok(130),
+                Err(error) => return Err(io::Error::other(error)),
+            };
+            let mut output = BufWriter::new(io::stdout().lock());
+            if cli.json {
+                json(&mut output, &report)?;
+            } else if !cli.quiet {
+                writeln!(output, "Docker · {}", terminal_text(&report.endpoint))?;
+                writeln!(
+                    output,
+                    "Images: {} · Layer storage: {}",
+                    report.image_count,
+                    report
+                        .image_layers_bytes
+                        .map_or_else(|| "unreported".into(), size)
+                )?;
+                writeln!(
+                    output,
+                    "Containers: {} active, {} stopped, {} other",
+                    report.running_count, report.stopped_count, report.other_count
+                )?;
+                writeln!(
+                    output,
+                    "Persistent volumes: {} · Build cache records: {}",
+                    report.volume_count, report.build_cache_count
+                )?;
+                writeln!(output, "Use --json for the largest records. The daemon's metrics describe separate categories.")?;
+            }
+            output.flush()?;
+            return Ok(0);
+        }
         Command::Storage {
             measure,
             exclude,

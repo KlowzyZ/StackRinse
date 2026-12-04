@@ -64,6 +64,16 @@ def without_rule_provenance(report):
     return report
 
 
+def without_guidance(report):
+    return dict(report, projects=[
+        dict({key: value for key, value in project.items() if key != "lockfiles"}, candidates=[
+            {key: value for key, value in item.items() if key != "rebuild"}
+            for item in project["candidates"]
+        ])
+        for project in report["projects"]
+    ])
+
+
 def measure_process(command):
     """Measure the exact child with wait4, avoiding cumulative process RSS."""
     start = time.perf_counter()
@@ -120,6 +130,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="compiled stackrinse executable")
     parser.add_argument("--baseline", type=Path, help="optional baseline executable")
+    parser.add_argument("--ignore-guidance", action="store_true",
+                        help="allow differing rebuild prose and additive lockfile observations")
     parser.add_argument("--source-dirs", type=int, choices=range(0, 101), default=0,
                         metavar="0-100", help="non-project source directories per project")
     parser.add_argument("--projects", type=positive, default=240)
@@ -183,6 +195,8 @@ def main():
             baseline, current = reports["baseline"], reports["current"]
             if baseline.get("discovery_rule_version", 1) != current.get("discovery_rule_version", 1):
                 baseline, current = without_rule_provenance(baseline), without_rule_provenance(current)
+            if args.ignore_guidance:
+                baseline, current = without_guidance(baseline), without_guidance(current)
             if baseline != current:
                 raise RuntimeError("baseline and current inventories differ")
 

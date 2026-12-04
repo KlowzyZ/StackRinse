@@ -270,6 +270,26 @@ async fn scan(
 }
 
 #[tauri::command]
+async fn measure_containers(
+    session: State<'_, Session>,
+) -> Result<stackrinse_core::containers::ContainerReport> {
+    let (cancel, lease) = reserve_scan(&session)?;
+    let flag = cancel.clone();
+    let result =
+        tauri::async_runtime::spawn_blocking(move || stackrinse_core::containers::measure(&flag))
+            .await
+            .map_err(|error| error.to_string())?;
+    if let Some(active) = lock(&session.scan)?.as_mut() {
+        active.accepting_cancel = false;
+    }
+    drop(lease);
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Docker storage discovery was cancelled.".into());
+    }
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn cancel_scan(session: State<'_, Session>) -> Result<bool> {
     if let Some(active) = lock(&session.scan)?
         .as_ref()
@@ -493,6 +513,7 @@ fn main() {
             set_project_protection,
             scan,
             cancel_scan,
+            measure_containers,
             dry_run,
             recovery::recovery_journal,
             developer_storage::storage_catalog,

@@ -78,6 +78,11 @@ jobs:
           assert len(results) == 1 and results[0]["ecosystem"] == "SwiftPM", results
           assert results[0]["logical_bytes"] > 0, results
           PYTHON
+      - name: Qualify local Docker storage against an isolated Linux runner daemon
+        if: runner.os == 'Linux'
+        env:
+          STACKRINSE_CONTAINER_REPORT: ${{ runner.temp }}/container-storage.json
+        run: bash .github/qualification/container-storage.sh --ci-fixture
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
       - name: Install Chromium for interaction tests
@@ -87,10 +92,14 @@ jobs:
       - name: Test desktop interaction flows
         if: runner.os == 'Linux'
         working-directory: apps/stackrinse-desktop
+        env:
+          STACKRINSE_CONTAINER_REPORT: ${{ runner.temp }}/container-storage.json
         run: npm run test:e2e
 
       - name: Exercise the embedded Linux webview, scan history, and native dry run
         if: runner.os == 'Linux'
+        env:
+          STACKRINSE_CONTAINER_REPORT: ${{ runner.temp }}/container-storage.json
         run: xvfb-run -a dbus-run-session -- python3 apps/stackrinse-desktop/e2e/native_linux.py target/debug/stackrinse-desktop "$RUNNER_TEMP/native-overview.png"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
@@ -100,5 +109,6 @@ jobs:
             ${{ runner.temp }}/native-overview.png
             ${{ runner.temp }}/native-history.png
             ${{ runner.temp }}/native-developer-storage.png
+            ${{ runner.temp }}/native-container-storage.png
             ${{ runner.temp }}/native-storage-insights.png
           retention-days: 7

@@ -1,6 +1,6 @@
 import { CandidateList } from "./candidate-list";
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -32,6 +32,7 @@ import { Overview } from "./overview";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
+import { ContainerStorage, type ContainerReport } from "./container-storage";
 import { StorageInsights } from "./storage-insights";
 import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
@@ -101,6 +102,7 @@ function App() {
   const [driveError, setDriveError] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [scopeLabel, setScopeLabel] = useState("");
+  const [containerReport, setContainerReport] = useState<ContainerReport | null>(null);
   const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
   const [storageLocations, setStorageLocations] = useState<StorageLocation[] | null>(null);
   const [storageCatalogError, setStorageCatalogError] = useState("");
@@ -287,6 +289,26 @@ function App() {
     navigate("Developer Storage");
     if (!storageLocations) void loadStorageCatalog();
   }
+  async function scanContainers() {
+    if (scanLock.current || settingLock.current || !requireDesktop()) return;
+    scanLock.current = true;
+    setContainerReport(null);
+    setError("");
+    setProgress(null);
+    setElapsed(0);
+    setCancelling(false);
+    setScopeLabel("Container storage");
+    setScanPhase("scanning");
+    try {
+      setContainerReport(await invoke<ContainerReport>("measure_containers"));
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      scanLock.current = false;
+      setScanPhase("idle");
+      setCancelling(false);
+    }
+  }
   async function scanStorage(selected: StorageKey[], remember: boolean) {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
     scanLock.current = true;
@@ -444,7 +466,7 @@ function App() {
       <ScanLine size={17} /> New scan
     </button>
   );
-  const displayPath = (path: string) => locationPath(path, report?.scope);
+  const displayPath = useCallback((path: string) => locationPath(path, report?.scope), [report?.scope]);
   async function folderAction(path: string, action: "open" | "copy") {
     if (!requireDesktop()) return;
     try {
@@ -568,13 +590,14 @@ function App() {
               <section className="scanStatus liveScan" aria-label="Live scan progress">
                 <div role="status">
                   <strong><Activity size={16} /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
-                  <p>{cancelling ? "Waiting for the current filesystem operation to return." : progress?.activeRoot || "Checking selected locations…"}</p>
+                  <p>{cancelling ? (scopeLabel === "Container storage" ? "Waiting for the Docker request to stop." : "Waiting for the current filesystem operation to return.") : progress?.activeRoot || (scopeLabel === "Container storage" ? "Requesting storage usage from the local Docker Engine…" : "Checking selected locations…")}</p>
                 </div>
                 <div className="scanPulse" role="progressbar" aria-label="Scan in progress"><span /></div>
                 <p className="mono" title={progress?.activeDirectory}>{progress?.activeDirectory}</p>
                 <dl>
                   {[
                     ["Elapsed", Math.floor(Math.max(elapsed, progress?.elapsedMs ?? 0) / 1000) + " s"],
+                    ...(scopeLabel === "Container storage" ? [] : [
                     ["Directories", progress?.directories ?? 0],
                     ...(scopeLabel === "Developer storage"
                       ? [["Locations measured", progress?.candidates ?? 0]]
@@ -582,6 +605,7 @@ function App() {
                     ["Observed logical size", bytes(progress?.logicalBytes ?? 0)],
                     ["Skipped", progress?.skipped ?? 0],
                     [scopeLabel === "Developer storage" ? "Unreadable entries" : "Warnings shown", progress?.warnings ?? 0],
+                    ]),
                   ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString()}</dd></div>)}
                 </dl>
               </section>
@@ -642,7 +666,16 @@ function App() {
               start={(selected, remember) => void scanStorage(selected, remember)}
               filterDrive={storageDrive}
               focusTool={storageTool}
+              openContainers={() => {
+                const target = document.getElementById("container-storage-title");
+                target?.focus({ preventScroll: true });
+                target?.scrollIntoView({ block: "start" });
+              }}
             /></div>}
+            {screen === "Developer Storage" && <ContainerStorage
+              report={containerReport} busy={busy} supported={native && /Linux/i.test(navigator.userAgent)}
+              start={() => void scanContainers()}
+            />}
             {screen === "Storage Insights" && <StorageInsights
               project={report?.insights}
               shared={storageReport?.insights}

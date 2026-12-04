@@ -1,3 +1,4 @@
+import type { ContainerReport } from "../src/container-storage";
 import type { Page } from "@playwright/test";
 import type { scanFixture } from "./workspace";
 import type { HistoryDetail } from "../src/history-api";
@@ -17,6 +18,7 @@ export async function connectDesktop(
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
     volumes?: VolumeInventory | (() => VolumeInventory);
     folders?: string[];
+    containerReport?: () => ContainerReport;
     storage?: { catalog: StorageLocation[]; report: StorageReport };
     onScan?: (request: ScanRequest) => void;
     pickFolder?: () => Promise<boolean>;
@@ -116,6 +118,9 @@ export async function connectDesktop(
           break;
         case "list_volumes":
           return (typeof options.volumes === "function" ? options.volumes() : options.volumes) ?? { supported: false, volumes: [] };
+        case "measure_containers":
+          if (!options.containerReport) throw Error("No supported local Docker socket.");
+          return options.containerReport();
         case "storage_catalog":
           return options.storage?.catalog ?? [];
         case "scan_developer_storage":
