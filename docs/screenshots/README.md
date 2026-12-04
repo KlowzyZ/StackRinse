@@ -47,3 +47,12 @@ The Linux workflow also exercises the packaged React frontend inside the native 
 | --- | --- |
 | Before Stage 4, Linux WebKitGTK | [Project overview](developer-storage/native-linux-before-overview.png) |
 | Stage 4, Linux WebKitGTK | [Project overview](developer-storage/native-linux-after-overview.png) · [Developer Storage](developer-storage/native-linux-developer-storage.png) |
+
+## Storage Insights
+
+| Surface | Capture |
+| --- | --- |
+| Before Stage 5, Chromium | [Overview](storage-insights/chromium-before-overview.png) |
+| Stage 5, Chromium | [Dark](storage-insights/browser-dark-insights.png) · [Light](storage-insights/browser-light-insights.png) · [Artifact evidence](storage-insights/browser-insights-evidence.png) |
+
+Chromium ran the real renderer through the test desktop bridge. The fixture produced real project measurements with the CLI, then measured a changed fixture to exercise comparable trends. The Linux embedded WebKitGTK workflow captures its own real Tauri measurements as a CI artifact.

@@ -100,4 +100,5 @@ jobs:
             ${{ runner.temp }}/native-overview.png
             ${{ runner.temp }}/native-history.png
             ${{ runner.temp }}/native-developer-storage.png
+            ${{ runner.temp }}/native-storage-insights.png
           retention-days: 7

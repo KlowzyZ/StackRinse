@@ -50,3 +50,7 @@ The Windows fixture writer can be terminated at a durable intent boundary. The p
 The catalog uses known configuration variables and bounded checks of tool-owned paths. Measurement walks only selected roots and records file lengths, counts and top-level locations. Authentication configuration, package contents and unmanaged runtime data stay outside evidence collection. Known sensitive entries, links and protected locations are skipped. Root changes, inaccessible entries or unsupported identity checks can yield partial reports.
 
 Logical paths can share the same allocation within and across scopes. Developer Storage reports repeated hard links separately, leaves project observations separate, and provides no review candidates. Future shared-store operations require their own ownership, liveness and dependency contracts. Container-managed data requires a separately reviewed daemon interface. [Detailed storage policy](developer-storage.md)
+
+## Investigation priorities
+
+The Insights model reads the current observation data and emits an explanation. It suppresses investigation rankings on partial, cancelled, or stale scans. Protected data may still appear in observed storage totals. Known lockfile names are gathered with metadata only and never consumed for package configuration. Suggested commands remain explanatory text. [Storage Insights](storage-insights.md)

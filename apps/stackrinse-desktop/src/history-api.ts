@@ -46,6 +46,8 @@ export interface HistoryDetail {
     ecosystems: string[];
     logical_bytes: number;
     candidate_count: number;
+    manifest_modified_unix_s?: number;
+    lockfiles?: string[];
   }[];
   project_details_available: boolean;
 }
@@ -60,6 +62,9 @@ export interface Comparison {
   ecosystems: { name: string; before: number; after: number }[];
   categories: Comparison["ecosystems"];
   growth: ProjectChanges | null;
+  decline?: ProjectChanges | null;
+  largest_three_share?: { before_basis_points: number; after_basis_points: number } | null;
+  storage_changes?: { id: string; label: string; before: number; after: number }[] | null;
   discovered: ProjectChanges | null;
   no_longer_observed: ProjectChanges | null;
 }
@@ -120,6 +125,7 @@ export function sameComparableScope(first: HistoryEntry, second: HistoryEntry) {
     second.complete &&
     (first.domain ?? "projects") === (second.domain ?? "projects") &&
     first.discovery_rule_version === second.discovery_rule_version &&
+    (first.traversal_policy_version ?? 0) === (second.traversal_policy_version ?? 0) &&
     first.scope_key === second.scope_key
   );
 }

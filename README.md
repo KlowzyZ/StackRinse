@@ -18,6 +18,8 @@ StackRinse is an open-source developer storage workbench by KLOWZY. Choose a wor
 
 The current main branch also includes **Developer Storage**. Open it to find recognized package caches, shared dependencies, Android SDK components and Rust toolchains. Select the locations you want to measure and optionally save the result to History. Project scans and Developer Storage use separate logical totals. [Developer Storage guide](docs/developer-storage.md)
 
+**Storage Insights** ranks observed consumers, highlights evidence and rebuild implications, and shows changes across compatible scans. Project artifacts and shared developer storage have separate totals. [Storage Insights guide](docs/storage-insights.md)
+
 ## Download and run on Windows
 
 1. Download the [Windows x64 portable ZIP](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip) and [SHA256SUMS.txt](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) from the [alpha release](https://github.com/KlowzyZ/StackRinse/releases/tag/v0.1.0-alpha.1).
@@ -40,6 +42,7 @@ cargo run -p stackrinse-cli -- inspect ./projects --json
 cargo run -p stackrinse-cli -- clean ./projects --dry-run
 cargo run -p stackrinse-cli -- storage
 cargo run -p stackrinse-cli -- storage --measure npm-content --json
+cargo run -p stackrinse-cli -- scan ./projects --insights --json
 ```
 
 Use multiple roots to survey separate workspaces. Use `--exclude` to skip a directory and `--protect` to omit a project from planning. Use `--help` on a subcommand for its options. To put the binary on your Cargo path, run `cargo install --locked --path crates/stackrinse-cli`.

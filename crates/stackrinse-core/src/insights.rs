@@ -1,6 +1,6 @@
 //! Deterministic explanations over observations. This module performs no I/O
 //! and cannot construct a plan or change artifact classification.
-use crate::{protected, storage::StorageReport, Classification, Cost, Report};
+use crate::{protected, storage::StorageReport, Candidate, Classification, Cost, Project, Report};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -33,6 +33,8 @@ pub struct Investigation {
     pub cost: Cost,
     pub evidence: String,
     pub rebuild: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_hint: Option<&'static str>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -119,6 +121,7 @@ pub fn projects(report: &Report) -> ProjectInsights {
                 cost: candidate.cost,
                 evidence: evidence.into(),
                 rebuild: candidate.rebuild.clone(),
+                command_hint: command_hint(project, candidate, evidence),
             })
             .collect();
     }
@@ -137,6 +140,41 @@ pub fn projects(report: &Report) -> ProjectInsights {
     result.ecosystems = ranked(ecosystems);
     result.categories = ranked(categories);
     result
+}
+
+/// Give an example only when the artifact evidence agrees with observed
+/// resolution files. A filename cannot establish that a lockfile still matches.
+fn command_hint(project: &Project, candidate: &Candidate, evidence: &str) -> Option<&'static str> {
+    match (candidate.ecosystem, candidate.category.as_str()) {
+        ("Rust", "Build outputs") if project.lockfiles.contains(&"Cargo.lock") => {
+            Some("cargo build --locked")
+        }
+        ("Node.js", "Dependencies") => {
+            let mut node_locks = project.lockfiles.iter().copied().filter(|name| {
+                matches!(
+                    *name,
+                    "package-lock.json"
+                        | "npm-shrinkwrap.json"
+                        | "pnpm-lock.yaml"
+                        | "yarn.lock"
+                        | "bun.lock"
+                        | "bun.lockb"
+                )
+            });
+            let observed = node_locks.next()?;
+            if node_locks.next().is_some() {
+                return None;
+            }
+            match (observed, evidence) {
+                ("package-lock.json" | "npm-shrinkwrap.json", ".package-lock.json") => {
+                    Some("npm ci")
+                }
+                ("pnpm-lock.yaml", ".modules.yaml") => Some("pnpm install --frozen-lockfile"),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -200,7 +238,6 @@ fn keep<'a, K: Ord + ?Sized, T>(rows: &mut Vec<(u64, &'a K, T)>, bytes: u64, key
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Candidate, Project};
     use std::path::Path;
 
     fn candidate(name: &str, bytes: u64, classification: Classification) -> Candidate {
@@ -247,6 +284,15 @@ mod tests {
         assert_eq!(first.investigate.len(), 2);
         assert!(first.investigate[0].path.ends_with("a"));
         assert_eq!(first.expensive_or_unknown, 4);
+        assert!(first.investigate[0].command_hint.is_none());
+        report.projects[0].lockfiles = vec!["package-lock.json"];
+        report.projects[0].candidates[2].evidence = Some(".package-lock.json".into());
+        assert_eq!(
+            projects(&report).investigate[0].command_hint,
+            Some("npm ci")
+        );
+        report.projects[0].lockfiles.push("pnpm-lock.yaml");
+        assert!(projects(&report).investigate[0].command_hint.is_none());
         report.projects[0].protected = true;
         assert!(projects(&report).investigate.is_empty());
         report.projects[0].protected = false;
