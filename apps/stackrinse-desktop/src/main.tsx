@@ -31,6 +31,7 @@ import { Overview } from "./overview";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
+import { ContainerStorage, type ContainerReport } from "./container-storage";
 import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
 import { Preferences } from "./preferences";
@@ -96,6 +97,7 @@ function App() {
   const [driveError, setDriveError] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [scopeLabel, setScopeLabel] = useState("");
+  const [containerReport, setContainerReport] = useState<ContainerReport | null>(null);
   const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
   const [storageLocations, setStorageLocations] = useState<StorageLocation[] | null>(null);
   const [storageCatalogError, setStorageCatalogError] = useState("");
@@ -272,6 +274,26 @@ function App() {
     setStorageDrive(drive);
     navigate("Developer Storage");
     if (!storageLocations) void loadStorageCatalog();
+  }
+  async function scanContainers() {
+    if (scanLock.current || settingLock.current || !requireDesktop()) return;
+    scanLock.current = true;
+    setContainerReport(null);
+    setError("");
+    setProgress(null);
+    setElapsed(0);
+    setCancelling(false);
+    setScopeLabel("Container storage");
+    setScanPhase("scanning");
+    try {
+      setContainerReport(await invoke<ContainerReport>("measure_containers"));
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      scanLock.current = false;
+      setScanPhase("idle");
+      setCancelling(false);
+    }
   }
   async function scanStorage(selected: StorageKey[], remember: boolean) {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
@@ -553,13 +575,14 @@ function App() {
               <section className="scanStatus liveScan" aria-label="Live scan progress">
                 <div role="status">
                   <strong><Activity size={16} /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
-                  <p>{cancelling ? "Waiting for the current filesystem operation to return." : progress?.activeRoot || "Checking selected locations…"}</p>
+                  <p>{cancelling ? (scopeLabel === "Container storage" ? "Waiting for the Docker request to stop." : "Waiting for the current filesystem operation to return.") : progress?.activeRoot || (scopeLabel === "Container storage" ? "Requesting storage usage from the local Docker Engine…" : "Checking selected locations…")}</p>
                 </div>
                 <div className="scanPulse" role="progressbar" aria-label="Scan in progress"><span /></div>
                 <p className="mono" title={progress?.activeDirectory}>{progress?.activeDirectory}</p>
                 <dl>
                   {[
                     ["Elapsed", Math.floor(Math.max(elapsed, progress?.elapsedMs ?? 0) / 1000) + " s"],
+                    ...(scopeLabel === "Container storage" ? [] : [
                     ["Directories", progress?.directories ?? 0],
                     ...(scopeLabel === "Developer storage"
                       ? [["Locations measured", progress?.candidates ?? 0]]
@@ -567,6 +590,7 @@ function App() {
                     ["Observed logical size", bytes(progress?.logicalBytes ?? 0)],
                     ["Skipped", progress?.skipped ?? 0],
                     [scopeLabel === "Developer storage" ? "Unreadable entries" : "Warnings shown", progress?.warnings ?? 0],
+                    ]),
                   ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString()}</dd></div>)}
                 </dl>
               </section>
@@ -626,6 +650,10 @@ function App() {
               start={(selected, remember) => void scanStorage(selected, remember)}
               filterDrive={storageDrive}
             /></div>}
+            {screen === "Developer Storage" && <ContainerStorage
+              report={containerReport} busy={busy} supported={native && /Linux/i.test(navigator.userAgent)}
+              start={() => void scanContainers()}
+            />}
             {screen === "Projects" && <div className="projectStorageLink">
               <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>
             </div>}

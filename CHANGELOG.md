@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add explicit Linux Docker Engine storage measurement with separate image, container writable layer, BuildKit cache, and persistent-volume observations.
+
 - Add an explicit Developer Storage catalog and measurement workflow for shared developer caches, dependency stores, toolchains and SDK components.
 - Count repeated hard links once within a selected measurement and report project and developer storage totals independently.
 - Add Developer Storage snapshots, compatible comparisons and separate JSON and CSV inventory records.

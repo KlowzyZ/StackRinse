@@ -31,7 +31,7 @@ Per-location logical bytes add file lengths for the paths inspected. Repeated ha
 
 Yarn, Bun, Poetry, Gradle and Maven user caches, NuGet, Composer, Pub, Ruby/Bundler, Go module sources, Android emulator storage and custom Android SDK components need separately qualified location and ownership rules. Local dependencies can be active or privately authored.
 
-Docker is deferred. A future explicit integration should use a verified local endpoint and fixed, read-only, timeout-controlled requests for image, container, build-cache and volume summaries. It needs disposable daemon fixtures, shared-layer accounting, a scope review and local-endpoint verification without trusting Docker context or ambient remote-host settings. A daemon's storage directory and managed volumes stay outside filesystem interpretation. [Docker disk usage](https://docs.docker.com/reference/cli/docker/system/df/)
+Container storage is a separate, explicitly measured domain in the Linux desktop app. It uses a read-only request to a supported local Docker Engine and displays daemon-reported categories independently. [Container storage guide](container-storage.md)
 
 ## History and exports
 

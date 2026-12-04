@@ -202,6 +202,20 @@ def smoke(binary, screenshot):
                         expect_error=True)
                 detail = command("history_detail", {"id": storage["id"]})
                 assert detail["storage"][0]["logical_bytes"] == 1048576
+                container_fixture = os.environ.get("STACKRINSE_CONTAINER_REPORT")
+                if container_fixture:
+                    expect = json.loads(Path(container_fixture).read_text())
+                    js("""Array.from(document.querySelectorAll("button"))
+                          .find(button => button.textContent.includes("Measure local Docker")).click()""")
+                    wait_for(lambda: js('return !!document.querySelector(".containerMetrics strong")'),
+                             "Native container inventory did not return")
+                    result = command("measure_containers", {})
+                    assert result["image_count"] == expect["image_count"]
+                    assert result["running_count"] == expect["running_count"]
+                    assert result["volume_count"] == expect["volume_count"]
+                    js('document.querySelector(".containerStorage").scrollIntoView()')
+                    screenshot.with_name("native-container-storage.png").write_bytes(
+                        base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
                 command("history_clear", {})
                 assert not command("history_list", {})["entries"]

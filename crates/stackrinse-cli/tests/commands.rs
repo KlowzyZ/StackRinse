@@ -164,6 +164,7 @@ fn recovery_is_unavailable_at_production_entry_points() {
             "set_project_protection",
             "scan",
             "cancel_scan",
+            "measure_containers",
             "dry_run",
             "recovery_journal",
             "storage_catalog",

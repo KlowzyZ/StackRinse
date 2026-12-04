@@ -44,6 +44,8 @@ cargo run -p stackrinse-cli -- storage --measure npm-content --json
 
 Use multiple roots to survey separate workspaces. Use `--exclude` to skip a directory and `--protect` to omit a project from planning. Use `--help` on a subcommand for its options. To put the binary on your Cargo path, run `cargo install --locked --path crates/stackrinse-cli`.
 
+On Linux, `stackrinse containers --json` requests a read-only storage inventory from a supported local Docker Engine. [Container storage guide](docs/container-storage.md)
+
 Exit statuses are 0 for a completed command, 1 for an operational error, 2 for invalid arguments, 3 for a scan with warnings and 130 for cancellation.
 
 ## Run the desktop application
