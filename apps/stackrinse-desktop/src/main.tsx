@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
+  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronRight,
@@ -28,9 +29,10 @@ import "./style.css";
 import { Overview } from "./overview";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
-import { DriveOverview } from "./drive-overview";
+import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
 import { Preferences } from "./preferences";
+import { RecoveryCenter } from "./recovery-center";
 import { History as ScanHistory, SavedOverview } from "./history";
 import { useHistoryIndex } from "./history-api";
 import { Empty, RiskLabel } from "./shared";
@@ -49,6 +51,7 @@ const navigation = [
   { name: "Projects", icon: FolderOpen },
   { name: "Cleanup review", icon: ClipboardCheck },
   { name: "History", icon: History },
+  { name: "Recovery Center", icon: Archive },
   { name: "Settings", icon: Settings2 },
 ] as const;
 type Screen = (typeof navigation)[number]["name"] | "Project details" | "New scan";
@@ -57,6 +60,7 @@ const titles: Record<Screen, string> = {
   Projects: "Project explorer",
   "Cleanup review": "Cleanup review",
   History: "Scan history",
+  "Recovery Center": "Recovery Center",
   Settings: "Settings",
   "New scan": "New scan",
   "Project details": "Project details",
@@ -66,6 +70,7 @@ const subtitles: Partial<Record<Screen, string>> = {
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
   "Cleanup review": "Inspect the exact paths included in your dry run.",
   History: "Browse local snapshots and compare observed artifact sizes.",
+  "Recovery Center": "Inspect recorded quarantine and restoration activity.",
   Settings: "Manage appearance, exclusions, and project protection.",
   "New scan": "Choose the drives or folders to inspect for development artifacts.",
 };
@@ -106,13 +111,19 @@ function App() {
   const [loadingSettings, setLoadingSettings] = useState(native);
   const busy = loadingSettings || scanPhase !== "idle" || saving;
   const volumeRefresh = useRef(0);
+  const previousVolumeReading = useRef<VolumeInventory | null>(null);
+  const [freeSpaceChanges, setFreeSpaceChanges] = useState(new Map<string, number>());
   async function loadDrives() {
     if (!native) return;
     const refresh = ++volumeRefresh.current;
     setDriveError("");
     try {
       const inventory = await invoke<VolumeInventory>("list_volumes");
-      if (refresh === volumeRefresh.current) setVolumes(inventory);
+      if (refresh === volumeRefresh.current) {
+        setFreeSpaceChanges(observeFreeSpaceChanges(previousVolumeReading.current, inventory));
+        previousVolumeReading.current = inventory;
+        setVolumes(inventory);
+      }
     } catch (e) {
       if (refresh === volumeRefresh.current) setDriveError(String(e));
     }
@@ -386,7 +397,7 @@ function App() {
     navigate("Projects");
   };
   const driveOverview = volumes?.supported
-    ? <DriveOverview inventory={volumes} report={report} explore={explore} /> : null;
+    ? <DriveOverview inventory={volumes} changes={freeSpaceChanges} report={report} explore={explore} /> : null;
   return (
     <div className="shell">
       <a className="skipLink" href="#main-content" onClick={(event) => {
@@ -399,7 +410,7 @@ function App() {
           <span>StackRinse<small>by KLOWZY</small></span>
         </div>
         <nav aria-label="Workspace">
-          {navigation.slice(0, 4).map(({ name, icon: Icon }) => (
+          {navigation.filter(({ name }) => name !== "Settings").map(({ name, icon: Icon }) => (
             <button
               key={name}
               title={name}
@@ -587,6 +598,7 @@ function App() {
                 review={() => void review()}
               />
             )}
+            {screen === "Recovery Center" && <RecoveryCenter native={native} />}
             {screen === "Cleanup review" && (
               <section className="panel" ref={reviewPanel}>
                 <header className="sectionHead">
@@ -622,9 +634,12 @@ function App() {
                       </span>
                     </div>
                     <p className="prefHint">
-                      This preview shows selected paths and their logical sizes. Those
-                      sizes measure file lengths. Actual disk usage depends on the filesystem.
+                      Selected logical size measures file lengths. Actual allocation depends on the filesystem.
+                      Same-volume quarantine generally keeps that allocation in use.
                     </p>
+                    {plan.complete_inventory === false && <p className="prefHint">
+                      This inventory is incomplete. The preview shows only candidates eligible for review.
+                    </p>}
                     <CandidateList candidates={plan.candidates}>
                       {(c) => (
                         <article className="candidate" key={c.path}>
@@ -671,6 +686,10 @@ function App() {
                     Select a candidate in a project to preview its cleanup plan.
                   </Empty>
                 )}
+                {!!plan?.refusals?.length && <details className="historyDisclosure reviewRefusals">
+                  <summary>{plan.refusals.length} {plan.refusals.length === 1 ? "path was" : "paths were"} left out of the preview</summary>
+                  <ul>{plan.refusals.map(({ path, reason }) => <li key={path}><code>{displayPath(path)}</code><p>{reason}</p></li>)}</ul>
+                </details>}
                 <footer className="reviewFoot">
                   <button
                     className="linkBtn"

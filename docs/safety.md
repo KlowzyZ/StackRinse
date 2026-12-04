@@ -38,3 +38,9 @@ The [recoverable operation experiment](recoverable-operations.md) specifies the 
 The host rechecks volume GUID and filesystem serial, then uses the GUID path. Known service partitions, protected system directories, links, mounted volumes and cloud recall attributes are excluded before descending. Windows drive-directory handles check the resolved path and keep the current directory open during inspection. StackRinse does not request elevation or change ACLs. Access errors restrict completeness. Intentional discovery skips are counted separately from incomplete candidate measurements.
 
 A scan observes a changing filesystem. Windows marker opens use no-recall and no-follow flags. Cleanup, quarantine, restoration and permanent deletion remain unavailable. [Full scan scope](scan-scope.md)
+
+## Recovery records and disk measurements
+
+Recovery Center reads the local operation journal. Its paths describe recorded observations and confer no authority to open, move, restore or remove them. The v1 journal records logical file lengths. The Windows sparse-file fixture measures allocated bytes separately through a native handle. Windows drive capacity can report a free-space difference between observations of the same volume identity. That difference includes unrelated activity. Sparse allocation, compression, hard links and shared blocks complicate attribution. Same-volume quarantine generally leaves its allocation in use.
+
+The Windows fixture writer can be terminated at a durable intent boundary. The parent interprets the surviving journal and both slots without retrying. Process termination leaves kernel caches active. Restart durability, power loss, volume disconnection and storage flush ordering require further qualification. Permanent deletion and purging remain outside executable behavior.

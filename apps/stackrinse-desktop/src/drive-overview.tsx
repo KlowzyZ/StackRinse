@@ -4,8 +4,22 @@ import { bytes, type Report } from "./model";
 import { driveKind, locationPath, type VolumeInventory } from "./scan-model";
 import type { ChartFilter } from "./projects";
 
-export function DriveOverview({ inventory, report, explore }: {
+export function observeFreeSpaceChanges(previous: VolumeInventory | null, current: VolumeInventory) {
+  const changes = new Map<string, number>();
+  if (!previous?.supported || !current.supported) return changes;
+  const readings = new Map(previous.volumes.filter((volume) => volume.selection)
+    .map((volume) => [volume.selection!.id, volume.free]));
+  for (const volume of current.volumes) {
+    if (!volume.selection || volume.free === null) continue;
+    const prior = readings.get(volume.selection.id);
+    if (prior != null && prior !== volume.free) changes.set(volume.selection.id, volume.free - prior);
+  }
+  return changes;
+}
+
+export function DriveOverview({ inventory, changes, report, explore }: {
   inventory: VolumeInventory;
+  changes: Map<string, number>;
   report: Report | null;
   explore: (filter: ChartFilter) => void;
 }) {
@@ -24,6 +38,7 @@ export function DriveOverview({ inventory, report, explore }: {
     <ul className="locationList">
       {local.map((v) => {
         const used = v.total !== null && v.free !== null && v.free <= v.total ? v.total - v.free : null;
+        const change = v.selection ? changes.get(v.selection.id) : undefined;
         const kind = report?.scope?.kind;
         const changedVolume = kind && "volumes" in kind &&
           !kind.volumes.some((selection) => selection.root === v.root && selection.id === v.selection?.id);
@@ -36,6 +51,9 @@ export function DriveOverview({ inventory, report, explore }: {
               : <small>Capacity unavailable</small>}
           </div>
           <span>{v.available === null ? "Availability unknown" : bytes(v.available) + " available"}</span>
+          {change !== undefined && <small className="driveAliases">
+            {change > 0 ? "+" : "−"}{bytes(Math.abs(change))} volume free space since the last reading · includes other activity
+          </small>}
           {logical !== undefined && <button className="linkBtn driveArtifactLink" onClick={() => explore({ field: "drive", value: v.root })}>
             {bytes(logical)} observed logical artifacts <ArrowRight size={14} />
           </button>}

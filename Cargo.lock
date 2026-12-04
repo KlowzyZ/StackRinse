@@ -3431,6 +3431,7 @@ name = "stackrinse-desktop"
 version = "0.2.0-alpha.1"
 dependencies = [
  "fs2",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

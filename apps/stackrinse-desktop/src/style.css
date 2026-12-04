@@ -1729,3 +1729,20 @@ select,
 @media (prefers-reduced-motion: reduce) { .scanPulse span { animation: none; margin-inline: auto; } }
 .rememberScope { display: flex; align-items: start; gap: 8px; font-size: 12px; color: var(--muted); }
 .rememberScope input { margin-top: 3px; }
+
+.recoveryTotals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 36px;
+  margin: 0;
+  padding: 14px 16px;
+}
+.recoveryTotals dt, .recoveryPaths dt { color: var(--muted); font-size: 12px; }
+.recoveryTotals dd { margin: 3px 0 0; font: 600 20px var(--mono); }
+.recoveryPaths { padding: 0 16px; }
+.recoveryPaths dd { margin: 0 0 10px; overflow-wrap: anywhere; }
+.recoveryItem > summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.recoveryItem ol, .reviewRefusals ul { padding: 0 26px; overflow-wrap: anywhere; }
+.recoveryItem ol { list-style: decimal; }
+.recoveryItem li, .reviewRefusals li { margin: 8px 0; }
+.reviewRefusals li p { color: var(--muted); font-size: 12px; }

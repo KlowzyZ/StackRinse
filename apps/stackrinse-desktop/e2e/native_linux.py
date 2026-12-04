@@ -83,6 +83,16 @@ def smoke(binary, screenshot):
                 return response.get("result")
 
             try:
+                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Recovery Center"]\')'),
+                         "Desktop recovery navigation did not mount")
+                js('document.querySelector(\'nav button[title="Recovery Center"]\').click()')
+                wait_for(lambda: js('return document.body.innerText.includes("No recovery operations")'),
+                         "Native Recovery Center did not read empty journal state")
+                assert not (Path(tmp) / "data/dev.klowzy.stackrinse/recovery-operations.sqlite3").exists()
+                assert command("recovery_journal", {}) == {
+                    "items": [], "totalItems": 0, "quarantinedBytes": 0, "restoredBytes": 0, "attention": 0
+                }
+                js('document.querySelector(\'nav button[title="Overview"]\').click()')
                 wait_for(lambda: js('return !!document.querySelector("button.primary:enabled")'),
                          "Desktop scan control did not appear")
                 js('document.querySelector("button.primary").click()')

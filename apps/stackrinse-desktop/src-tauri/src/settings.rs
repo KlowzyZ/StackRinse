@@ -42,6 +42,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub excluded_names: Vec<String>,
     pub protected_projects: Vec<PathBuf>,
+    pub review_policy_version: u64,
     pub excluded_paths: Vec<PathBuf>,
     pub location_schema: u32,
     pub workspaces: Vec<Workspace>,
@@ -173,7 +174,18 @@ impl Store {
         lock.try_lock_exclusive()
             .map_err(|_| "Settings are busy. Try again.".to_string())?;
         let mut settings = self.read()?;
+        let previous = settings.clone();
         change(&mut settings);
+        if previous.roots != settings.roots
+            || previous.excluded_names != settings.excluded_names
+            || previous.excluded_paths != settings.excluded_paths
+            || previous.protected_projects != settings.protected_projects
+        {
+            settings.review_policy_version = previous
+                .review_policy_version
+                .checked_add(1)
+                .ok_or("Cannot increment the review policy version.")?;
+        }
         settings.validate()?;
         let bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_SETTINGS_BYTES {
@@ -214,6 +226,30 @@ mod tests {
         assert!(matches!(first.appearance, Appearance::Light));
         store.update(|s| s.workspaces.clear()).unwrap();
         assert!(store.read().unwrap().workspaces.is_empty());
+    }
+
+    #[test]
+    fn reverted_protection_cannot_reuse_a_preview_across_instances() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = Store(tmp.path().to_owned());
+        let second = Store(tmp.path().to_owned());
+        let initial = first.read().unwrap().review_policy_version;
+        first
+            .update(|settings| settings.protected_projects.push(tmp.path().join("project")))
+            .unwrap();
+        second
+            .update(|settings| settings.protected_projects.clear())
+            .unwrap();
+        let restored = first.read().unwrap();
+        assert!(restored.protected_projects.is_empty());
+        assert_eq!(restored.review_policy_version, initial + 2);
+        assert_eq!(
+            first
+                .update(|settings| settings.appearance = Appearance::Light)
+                .unwrap()
+                .review_policy_version,
+            initial + 2
+        );
     }
 
     #[test]
