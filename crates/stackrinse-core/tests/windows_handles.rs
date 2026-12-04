@@ -600,3 +600,41 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
     }
     Ok(())
 }
+
+#[test]
+fn isolated_vhd_mounted_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::AtomicBool;
+    let Some(vhd) = std::env::var_os("STACKRINSE_VHD_FIXTURE_ROOT") else {
+        return Ok(());
+    };
+    let mount = std::path::PathBuf::from(
+        std::env::var_os("STACKRINSE_VHD_FIXTURE_ALIAS").ok_or("no verified mount path")?,
+    );
+    let local = tempfile::tempdir()?;
+    let remote = tempfile::tempdir_in(vhd)?;
+    let file = local.path().join("cache");
+    fs::write(&file, b"cross-volume fixture")?;
+    let opened = open(&file, false, FILE_READ_ATTRIBUTES | DELETE)?;
+    let target = remote.path().join("cache");
+    let vhd_root = open(remote.path(), true, FILE_READ_ATTRIBUTES)?;
+    assert_eq!(filesystem(&vhd_root)?, "NTFS");
+    assert_ne!(identity(&opened)?.0, identity(&vhd_root)?.0);
+    let rejected = rename_probe(&opened, &target).unwrap_err();
+    assert_eq!(rejected.raw_os_error(), Some(17), "{rejected}");
+    assert_eq!(fs::read(&file)?, b"cross-volume fixture");
+    assert!(!target.try_exists()?);
+    let mounted = open(&mount, true, FILE_READ_ATTRIBUTES).unwrap_err();
+    assert_eq!(mounted.kind(), io::ErrorKind::InvalidData);
+    let report = stackrinse_core::scan(
+        &[mount],
+        &stackrinse_core::ScanOptions::default(),
+        &AtomicBool::new(false),
+        |_| {},
+    );
+    assert!(
+        report.is_err(),
+        "an explicit volume mount alias is outside folder traversal"
+    );
+    eprintln!("Verified mounted NTFS reparse refusal and cross-volume move refusal with unchanged source.");
+    Ok(())
+}
