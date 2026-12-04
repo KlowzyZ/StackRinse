@@ -166,6 +166,8 @@ fn recovery_is_unavailable_at_production_entry_points() {
             "cancel_scan",
             "dry_run",
             "recovery_journal",
+            "storage_catalog",
+            "scan_developer_storage",
             "history_list",
             "history_detail",
             "history_compare",

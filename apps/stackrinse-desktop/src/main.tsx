@@ -11,6 +11,7 @@ import {
   ChevronRight,
   CircleAlert,
   ClipboardCheck,
+  Database,
   FolderOpen,
   History,
   LayoutDashboard,
@@ -29,6 +30,7 @@ import "./style.css";
 import { Overview } from "./overview";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
+import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
 import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
 import { Preferences } from "./preferences";
@@ -49,6 +51,7 @@ import {
 const navigation = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Projects", icon: FolderOpen },
+  { name: "Developer Storage", icon: Database },
   { name: "Cleanup review", icon: ClipboardCheck },
   { name: "History", icon: History },
   { name: "Recovery Center", icon: Archive },
@@ -58,6 +61,7 @@ type Screen = (typeof navigation)[number]["name"] | "Project details" | "New sca
 const titles: Record<Screen, string> = {
   Overview: "Storage overview",
   Projects: "Project explorer",
+  "Developer Storage": "Developer Storage",
   "Cleanup review": "Cleanup review",
   History: "Scan history",
   "Recovery Center": "Recovery Center",
@@ -68,6 +72,7 @@ const titles: Record<Screen, string> = {
 const subtitles: Partial<Record<Screen, string>> = {
   Overview: "Understand the build artifacts in your workspace.",
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
+  "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
   "Cleanup review": "Inspect the exact paths included in your dry run.",
   History: "Browse local snapshots and compare observed artifact sizes.",
   "Recovery Center": "Inspect recorded quarantine and restoration activity.",
@@ -91,6 +96,11 @@ function App() {
   const [driveError, setDriveError] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [scopeLabel, setScopeLabel] = useState("");
+  const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
+  const [storageLocations, setStorageLocations] = useState<StorageLocation[] | null>(null);
+  const [storageCatalogError, setStorageCatalogError] = useState("");
+  const [storageDrive, setStorageDrive] = useState<string | null>(null);
+  const catalogRefresh = useRef(0);
   const [actionNotice, setActionNotice] = useState("");
   const [explorer, setExplorer] = useState(initialExplorer);
   const [chartFilter, setChartFilter] = useState<ChartFilter | null>(null);
@@ -244,6 +254,48 @@ function App() {
       setSaving(false);
     }
   }
+  async function loadStorageCatalog() {
+    if (!native) {
+      setStorageCatalogError("Open the desktop app to check locations on this device.");
+      return;
+    }
+    const request = ++catalogRefresh.current;
+    setStorageCatalogError("");
+    try {
+      const locations = await invoke<StorageLocation[]>("storage_catalog");
+      if (request === catalogRefresh.current) setStorageLocations(locations);
+    } catch (error) {
+      if (request === catalogRefresh.current) setStorageCatalogError(String(error));
+    }
+  }
+  function openStorage(drive: string | null = null) {
+    setStorageDrive(drive);
+    navigate("Developer Storage");
+    if (!storageLocations) void loadStorageCatalog();
+  }
+  async function scanStorage(selected: StorageKey[], remember: boolean) {
+    if (scanLock.current || settingLock.current || !requireDesktop()) return;
+    scanLock.current = true;
+    setError("");
+    setProgress(null);
+    setElapsed(0);
+    setCancelling(false);
+    setScopeLabel("Developer storage");
+    setScanPhase("scanning");
+    try {
+      const result = await invoke<StorageReport>("scan_developer_storage", { selected, remember });
+      setStorageReport(result);
+      if (remember && !result.cancelled) void history.reload();
+      void loadDrives();
+    } catch (error) {
+      setStorageReport(null);
+      setError(String(error));
+    } finally {
+      scanLock.current = false;
+      setScanPhase("idle");
+      setCancelling(false);
+    }
+  }
   async function scan(request: ScanRequest) {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
     scanLock.current = true;
@@ -363,8 +415,11 @@ function App() {
         ?.focus();
     }
   }, [plan, saving, screen]);
-  const change = (s: Screen) =>
-    s === "Cleanup review" ? void review() : navigate(s);
+  const change = (s: Screen) => {
+    if (s === "Cleanup review") review();
+    else if (s === "Developer Storage") openStorage();
+    else navigate(s);
+  };
   const active = screen === "Project details" ? "Projects" : screen;
   const scanAction = (
     <button className="primary" disabled={busy} onClick={() => {
@@ -397,7 +452,7 @@ function App() {
     navigate("Projects");
   };
   const driveOverview = volumes?.supported
-    ? <DriveOverview inventory={volumes} changes={freeSpaceChanges} report={report} explore={explore} /> : null;
+    ? <DriveOverview inventory={volumes} changes={freeSpaceChanges} report={report} explore={explore} openStorage={openStorage} /> : null;
   return (
     <div className="shell">
       <a className="skipLink" href="#main-content" onClick={(event) => {
@@ -506,11 +561,12 @@ function App() {
                   {[
                     ["Elapsed", Math.floor(Math.max(elapsed, progress?.elapsedMs ?? 0) / 1000) + " s"],
                     ["Directories", progress?.directories ?? 0],
-                    ["Projects", progress?.projects ?? 0],
-                    ["Candidates", progress?.candidates ?? 0],
+                    ...(scopeLabel === "Developer storage"
+                      ? [["Locations measured", progress?.candidates ?? 0]]
+                      : [["Projects", progress?.projects ?? 0], ["Candidates", progress?.candidates ?? 0]]),
                     ["Observed logical size", bytes(progress?.logicalBytes ?? 0)],
                     ["Skipped", progress?.skipped ?? 0],
-                    ["Warnings shown", progress?.warnings ?? 0],
+                    [scopeLabel === "Developer storage" ? "Unreadable entries" : "Warnings shown", progress?.warnings ?? 0],
                   ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString()}</dd></div>)}
                 </dl>
               </section>
@@ -553,13 +609,26 @@ function App() {
                   open={open}
                   explore={explore}
                   driveOverview={driveOverview}
+                  storageOverview={<StorageOverview report={storageReport} open={() => openStorage()} />}
                   lastScan={lastScan}
                   busy={busy}
                   savedScan={history.index && !history.error ? (
-                    <SavedOverview entries={history.index.entries} open={() => navigate("History")} />
+                    <SavedOverview entries={history.index.entries.filter((entry) => entry.domain !== "developer_storage")} open={() => navigate("History")} />
                   ) : null}
                 />
             )}
+            {screen === "Developer Storage" && <DeveloperStorage
+              locations={storageLocations}
+              report={storageReport}
+              busy={busy}
+              catalogError={storageCatalogError}
+              refresh={() => void loadStorageCatalog()}
+              start={(selected, remember) => void scanStorage(selected, remember)}
+              filterDrive={storageDrive}
+            />}
+            {screen === "Projects" && <div className="projectStorageLink">
+              <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>
+            </div>}
             {(screen === "Projects" || screen === "Project details") && (
               <div hidden={screen !== "Projects"}>
                 <Explorer

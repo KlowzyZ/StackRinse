@@ -27,6 +27,7 @@ impl Format {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Source {
     Fresh,
+    DeveloperStorage,
     History { id: i64 },
 }
 
@@ -87,15 +88,25 @@ fn write_json(output: impl Write, source: Source, snapshot: &Snapshot) -> Result
         candidate_count: usize,
         incomplete_candidate_count: usize,
         warning_count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        storage_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        incomplete_storage_count: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        storage_traversal_version: Option<u32>,
         directories: u64,
         totals: &'a stackrinse_core::InventoryTotals,
     }
     let summary = &snapshot.summary;
+    let storage = summary.domain == super::Domain::DeveloperStorage;
     serde_json::to_writer_pretty(
         output,
         &Report {
             format_version: 1,
-            kind: "logical_artifact_inventory",
+            kind: match summary.domain {
+                super::Domain::Projects => "logical_artifact_inventory",
+                super::Domain::DeveloperStorage => "developer_storage_inventory",
+            },
             source,
             summary: Summary {
                 completed_at_ms: summary.completed_at_ms,
@@ -106,6 +117,9 @@ fn write_json(output: impl Write, source: Source, snapshot: &Snapshot) -> Result
                 candidate_count: summary.candidate_count,
                 incomplete_candidate_count: summary.incomplete_candidate_count,
                 warning_count: summary.warning_count,
+                storage_count: storage.then_some(summary.storage_count),
+                incomplete_storage_count: storage.then_some(summary.incomplete_storage_count),
+                storage_traversal_version: storage.then_some(summary.traversal_policy_version),
                 directories: summary.directories,
                 totals: &summary.totals,
             },
@@ -216,7 +230,10 @@ fn write_csv(output: &mut impl Write, source: Source, snapshot: &Snapshot) -> io
     let summary = &snapshot.summary;
     let inventory = &snapshot.inventory;
     Row {
-        record: "scan",
+        record: match summary.domain {
+            super::Domain::Projects => "scan",
+            super::Domain::DeveloperStorage => "developer_storage_scan",
+        },
         completed_at_ms: Some(summary.completed_at_ms),
         discovery_rule_version: Some(summary.discovery_rule_version),
         duration_ms: Some(summary.duration_ms),
@@ -231,7 +248,7 @@ fn write_csv(output: &mut impl Write, source: Source, snapshot: &Snapshot) -> io
         reviewable_bytes: Some(summary.totals.reviewable_bytes),
         protected_bytes: Some(summary.totals.protected_bytes),
         source: match source {
-            Source::Fresh => "fresh_scan",
+            Source::Fresh | Source::DeveloperStorage => "fresh_scan",
             Source::History { .. } => "saved_history",
         },
         project_details: if inventory.projects.is_some() {
@@ -283,6 +300,38 @@ fn write_csv(output: &mut impl Write, source: Source, snapshot: &Snapshot) -> io
             ..Row::default()
         }
         .write(output)?;
+    }
+    if let Some(locations) = &inventory.storage {
+        for location in locations {
+            let info = &location.location;
+            Row {
+                record: "storage_location",
+                completeness: if location.incomplete == 0 {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+                logical_bytes: Some(
+                    location
+                        .logical_bytes
+                        .saturating_sub(location.duplicate_bytes),
+                ),
+                path: &info.key.path.to_string_lossy(),
+                ecosystem: &info.tool,
+                category: info.class.label(),
+                message: &format!(
+                    "{} · {} · {} · {} path logical bytes · {} repeated-link bytes · {} skips",
+                    info.label,
+                    info.provenance,
+                    info.evidence,
+                    location.logical_bytes,
+                    location.duplicate_bytes,
+                    location.skipped
+                ),
+                ..Row::default()
+            }
+            .write(output)?;
+        }
     }
     if let Some(projects) = &inventory.projects {
         for project in projects {

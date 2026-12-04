@@ -1,3 +1,4 @@
+import { classes as storageClasses } from "./developer-storage";
 import { modeName } from "./scan-model";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -338,20 +339,20 @@ function ScanComparison({ after, before }: { after: HistoryEntry; before: Histor
             two changes.
           </p>
         </details>
-      ) : (
+      ) : after.domain !== "developer_storage" && (
         <p className="historyHint">
           Project comparisons are unavailable because a scan exceeded the
           project detail limit.
         </p>
       )}
       <details className="historyDisclosure">
-        <summary>Ecosystem and artifact changes</summary>
+        <summary>{after.domain === "developer_storage" ? "Tool and storage class changes" : "Ecosystem and artifact changes"}</summary>
         <BreakdownTable
-          label="By artifact ecosystem"
+          label={after.domain === "developer_storage" ? "By developer tool" : "By artifact ecosystem"}
           values={result.ecosystems}
         />
         <BreakdownTable
-          label="By artifact category"
+          label={after.domain === "developer_storage" ? "By storage class" : "By artifact category"}
           values={result.categories}
         />
       </details>
@@ -408,7 +409,9 @@ function ComparePanel({
       ) : (
         <p className="historyHint">
           {entry.complete
-            ? "No earlier complete scan used these folders, exclusions, protection settings and inventory rules."
+            ? entry.domain === "developer_storage"
+              ? "No earlier complete measurement used these same locations, protection settings, exclusions and rules."
+              : "No earlier complete scan used these folders, exclusions, protection settings and inventory rules."
             : "Incomplete inventories are excluded from comparisons."}
         </p>
       )}
@@ -425,6 +428,7 @@ function DetailPanel({
   busy: boolean;
   remove: (trigger: HTMLButtonElement) => void;
 }) {
+  const global = entry.domain === "developer_storage";
   const [detail, setDetail] = useState<HistoryDetail | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -455,7 +459,7 @@ function DetailPanel({
       <div className="snapshotBody">
         <div className="snapshotTitle">
           <div>
-            <p className="eyelabel">Saved scan</p>
+            <p className="eyelabel">{global ? "Saved developer storage" : "Saved scan"}</p>
             <h3>{formatScanDate(entry.completed_at_ms)}</h3>
           </div>
           <span className="mono muted">
@@ -467,14 +471,18 @@ function DetailPanel({
           </span>
         </div>
         <dl className="snapshotMetrics">
-          {[
+          {(global ? [
+            ["Logical size after link deduplication", bytes(entry.totals.logical_bytes)],
+            ["Locations", (entry.storage_count ?? 0).toLocaleString()],
+            ["Warnings", entry.warning_count.toLocaleString()],
+          ] : [
             ["Logical size", bytes(entry.totals.logical_bytes)],
             ["Reviewable", bytes(entry.totals.reviewable_bytes)],
             ["Protected", bytes(entry.totals.protected_bytes)],
             ["Projects", entry.project_count.toLocaleString()],
             ["Candidates", entry.candidate_count.toLocaleString()],
             ["Warnings", entry.warning_count.toLocaleString()],
-          ].map(([label, value]) => (
+          ]).map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>{value}</dd>
@@ -485,6 +493,8 @@ function DetailPanel({
           <p className="incompleteNote">
             <CircleAlert size={15} />
             This snapshot includes partial observations.
+            {!!entry.incomplete_storage_count &&
+              " Locations with incomplete measurements: " + entry.incomplete_storage_count.toLocaleString() + "."}
             {entry.incomplete_candidate_count > 0 &&
               " Candidates with incomplete sizes: " +
                 entry.incomplete_candidate_count.toLocaleString() +
@@ -500,7 +510,8 @@ function DetailPanel({
         <>
           <details className="historyDisclosure" open={!entry.complete}>
             <summary>Scope and warnings</summary>
-            {detail.kind && <p>{modeName[detail.kind.mode]} scan
+            {global && <p>Selected developer storage locations. Sizes are informational.</p>}
+            {!global && detail.kind && <p>{modeName[detail.kind.mode]} scan
               {detail.kind.mode === "workspaces" && " · " + detail.kind.ids.length + " saved workspaces"}
               {"volumes" in detail.kind && " · " + detail.kind.volumes.map((v) => v.root).join(", ")}
             </p>}
@@ -533,7 +544,21 @@ function DetailPanel({
           </details>
           <details className="historyDisclosure">
             <summary>Largest storage consumers</summary>
-            {detail.largest_projects.length ? (
+            {global ? (
+              <ul className="largestSaved">
+                {detail.storage?.slice().sort((a, b) =>
+                  (b.logical_bytes - b.duplicate_bytes) - (a.logical_bytes - a.duplicate_bytes),
+                ).map((item) => (
+                  <li key={item.id}>
+                    <span title={item.path}>
+                      <strong>{item.tool} · {item.label}</strong>
+                      <small>{storageClasses[item.class]} · {item.path}</small>
+                    </span>
+                    <b className="number">{item.covered_by ? "Covered" : bytes(item.logical_bytes - item.duplicate_bytes)}</b>
+                  </li>
+                ))}
+              </ul>
+            ) : detail.largest_projects.length ? (
               <ul className="largestSaved">
                 {detail.largest_projects.map((project) => (
                   <li key={project.path}>
@@ -557,8 +582,8 @@ function DetailPanel({
             <summary>Storage breakdown</summary>
             {(
               [
-                ["Artifact ecosystems", detail.ecosystems],
-                ["Artifact categories", detail.categories],
+                [global ? "Developer tools" : "Artifact ecosystems", detail.ecosystems],
+                [global ? "Storage classes" : "Artifact categories", detail.categories],
               ] as const
             ).map(([label, values]) => (
               <div className="historyBreakdown" key={label}>
@@ -742,6 +767,7 @@ export function History({
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
+  const [domain, setDomain] = useState("all");
   const [page, setPage] = useState(0);
   const [requestedId, setRequestedId] = useState<number | null>(null);
   const [confirmation, setConfirmation] = useState<Removal | null>(null);
@@ -767,13 +793,14 @@ export function History({
     return (
       entries?.filter(
         (entry) =>
+          (domain === "all" || (entry.domain ?? "projects") === domain) &&
           (status === "all" || entry.complete === (status === "complete")) &&
           (entry.root_hint + " " + formatScanDate(entry.completed_at_ms))
             .toLocaleLowerCase()
             .includes(term),
       ) ?? []
     );
-  }, [entries, query, status]);
+  }, [entries, query, status, domain]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageIndex = Math.min(page, pages - 1);
   const visible = filtered.slice(
@@ -908,9 +935,18 @@ export function History({
                       setRequestedId(null);
                     }}
                   >
-                    <option value="all">All scans</option>
+                    <option value="all">Any completeness</option>
                     <option value="complete">Complete</option>
                     <option value="incomplete">Incomplete</option>
+                  </select>
+                  <select aria-label="Storage domain" value={domain} onChange={(event) => {
+                    setDomain(event.target.value);
+                    setPage(0);
+                    setRequestedId(null);
+                  }}>
+                    <option value="all">All inventory types</option>
+                    <option value="projects">Project artifacts</option>
+                    <option value="developer_storage">Developer storage</option>
                   </select>
                 </div>
                 {visible.length ? (
@@ -945,7 +981,7 @@ export function History({
                   </ol>
                 ) : (
                   <Empty Icon={HistoryIcon} title="No matching scans">
-                    Try another search or change the completeness filter.
+                    Try another search or change the filters.
                   </Empty>
                 )}
                 {pages > 1 && (
