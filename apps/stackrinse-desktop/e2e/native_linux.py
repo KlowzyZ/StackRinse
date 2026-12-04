@@ -110,6 +110,13 @@ def smoke(binary, screenshot):
                          "Native scan did not complete")
                 assert js('return document.querySelector(".bigNumber").textContent.trim()') == "2 B"
                 screenshot.write_bytes(base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
+                js("""document.querySelector('nav button[title="Storage Insights"]').click()""")
+                wait_for(lambda: js('return !!document.querySelector(".insightInvestigate button")'),
+                         "Native project insights did not render from the measured inventory")
+                assert js('return document.querySelector(".insightInvestigate button").textContent.includes("sample-crate")')
+                screenshot.with_name("native-storage-insights.png").write_bytes(
+                    base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
+                js("""document.querySelector('nav button[title="Overview"]').click()""")
                 js('document.querySelector(".projectRow").click()')
                 js('document.querySelector(".candidateBottom button").click()')
                 js('document.querySelector(".sectionHead .linkBtn").click()')

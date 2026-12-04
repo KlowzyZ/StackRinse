@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronRight,
+  ChartNoAxesCombined,
   CircleAlert,
   ClipboardCheck,
   Database,
@@ -32,6 +33,7 @@ import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./p
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
 import { ContainerStorage, type ContainerReport } from "./container-storage";
+import { StorageInsights } from "./storage-insights";
 import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
 import { Preferences } from "./preferences";
@@ -52,6 +54,7 @@ import {
 const navigation = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Projects", icon: FolderOpen },
+  { name: "Storage Insights", icon: ChartNoAxesCombined },
   { name: "Developer Storage", icon: Database },
   { name: "Cleanup review", icon: ClipboardCheck },
   { name: "History", icon: History },
@@ -62,6 +65,7 @@ type Screen = (typeof navigation)[number]["name"] | "Project details" | "New sca
 const titles: Record<Screen, string> = {
   Overview: "Storage overview",
   Projects: "Project explorer",
+  "Storage Insights": "Storage Insights",
   "Developer Storage": "Developer Storage",
   "Cleanup review": "Cleanup review",
   History: "Scan history",
@@ -73,6 +77,7 @@ const titles: Record<Screen, string> = {
 const subtitles: Partial<Record<Screen, string>> = {
   Overview: "Understand the build artifacts in your workspace.",
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
+  "Storage Insights": "See what contributes most, how it changes, and where to investigate.",
   "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
   "Cleanup review": "Inspect the exact paths included in your dry run.",
   History: "Browse local snapshots and compare observed artifact sizes.",
@@ -102,6 +107,11 @@ function App() {
   const [storageLocations, setStorageLocations] = useState<StorageLocation[] | null>(null);
   const [storageCatalogError, setStorageCatalogError] = useState("");
   const [storageDrive, setStorageDrive] = useState<string | null>(null);
+  const [storageTool, setStorageTool] = useState<{ value: string } | null>(null);
+  const [storageStale, setStorageStale] = useState(false);
+  const [focusedArtifact, setFocusedArtifact] = useState<string | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<number | null>(null);
+  const detailsOrigin = useRef<"Projects" | "Storage Insights">("Projects");
   const catalogRefresh = useRef(0);
   const [actionNotice, setActionNotice] = useState("");
   const [explorer, setExplorer] = useState(initialExplorer);
@@ -205,13 +215,15 @@ function App() {
       screen === "Projects" && source
         ? { button: source, top: main.current?.scrollTop ?? 0 }
         : null;
+    detailsOrigin.current = "Projects";
+    setFocusedArtifact(null);
     setDetail(p);
     navigate("Project details");
   };
   const backToProjects = () => {
     const previous = projectReturn.current;
     projectReturn.current = null;
-    navigate("Projects");
+    navigate(detailsOrigin.current);
     requestAnimationFrame(() => {
       if (!previous?.button.isConnected) return;
       main.current?.scrollTo(0, previous.top);
@@ -244,6 +256,7 @@ function App() {
         setPlan(null);
         setSelected(new Set());
         setReviewStale(true);
+        setStorageStale(true);
         if (command === "set_preferences") clearInventory();
         else if (report) setActionNotice("Preferences saved. Scan again to update the inventory and review eligibility.");
       }
@@ -270,7 +283,8 @@ function App() {
       if (request === catalogRefresh.current) setStorageCatalogError(String(error));
     }
   }
-  function openStorage(drive: string | null = null) {
+  function openStorage(drive: string | null = null, tool?: string) {
+    setStorageTool(tool ? { value: tool } : null);
     setStorageDrive(drive);
     navigate("Developer Storage");
     if (!storageLocations) void loadStorageCatalog();
@@ -307,6 +321,7 @@ function App() {
     try {
       const result = await invoke<StorageReport>("scan_developer_storage", { selected, remember });
       setStorageReport(result);
+      setStorageStale(false);
       if (remember && !result.cancelled) void history.reload();
       void loadDrives();
     } catch (error) {
@@ -442,7 +457,7 @@ function App() {
     else if (s === "Developer Storage") openStorage();
     else navigate(s);
   };
-  const active = screen === "Project details" ? "Projects" : screen;
+  const active = screen === "Project details" ? detailsOrigin.current : screen;
   const scanAction = (
     <button className="primary" disabled={busy} onClick={() => {
       setActionNotice("");
@@ -539,7 +554,7 @@ function App() {
                     onClick={backToProjects}
                   >
                     <ArrowLeft size={14} />
-                    Projects
+                    {detailsOrigin.current}
                   </button>
                 )}
                 <h1 tabIndex={-1} ref={heading}>
@@ -633,6 +648,7 @@ function App() {
                   open={open}
                   explore={explore}
                   driveOverview={driveOverview}
+                  insightsLink={<section className="panel overviewInsightLink"><div><ChartNoAxesCombined size={19} /><span><strong>Storage Insights</strong><small>See concentrations, compatible changes, and where to investigate.</small></span></div><button className="linkBtn" onClick={() => navigate("Storage Insights")}>Explore insights <ArrowRight size={14} /></button></section>}
                   storageOverview={<StorageOverview report={storageReport} open={() => openStorage()} />}
                   lastScan={lastScan}
                   busy={busy}
@@ -649,6 +665,7 @@ function App() {
               refresh={() => void loadStorageCatalog()}
               start={(selected, remember) => void scanStorage(selected, remember)}
               filterDrive={storageDrive}
+              focusTool={storageTool}
               openContainers={() => {
                 const target = document.getElementById("container-storage-title");
                 target?.focus({ preventScroll: true });
@@ -658,6 +675,25 @@ function App() {
             {screen === "Developer Storage" && <ContainerStorage
               report={containerReport} busy={busy} supported={native && /Linux/i.test(navigator.userAgent)}
               start={() => void scanContainers()}
+            />}
+            {screen === "Storage Insights" && <StorageInsights
+              project={report?.insights}
+              shared={storageReport?.insights}
+              projectStale={reviewStale}
+              sharedStale={storageStale}
+              entries={history.index?.entries ?? []}
+              startProjectScan={() => navigate("New scan")}
+              openShared={(tool) => openStorage(null, tool)}
+              openHistory={(id) => { setHistoryTarget(id ?? null); navigate("History"); }}
+              hasProject={(path) => !!report?.projects.some((project) => project.path === path)}
+              openProject={(path, artifact) => {
+                const current = report?.projects.find((project) => project.path === path);
+                if (!current) return;
+                open(current);
+                detailsOrigin.current = "Storage Insights";
+                setFocusedArtifact(artifact ?? null);
+              }}
+              explore={(field, value) => explore({ field, value })}
             />}
             {screen === "Projects" && <div className="projectStorageLink">
               <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>
@@ -679,6 +715,8 @@ function App() {
             {screen === "Project details" && detail && (
               <ProjectDetails
                 p={detail}
+                observedAt={report?.completedAtMs}
+                focusedArtifact={focusedArtifact}
                 preference={settings.protectedProjects.includes(detail.path)}
                 protect={() =>
                   void update("set_project_protection", {
@@ -804,7 +842,7 @@ function App() {
               </section>
             )}
             {screen === "History" && (
-              <ScanHistory {...history} native={native} busy={busy} openOverview={() => navigate("Overview")} />
+              <ScanHistory {...history} native={native} busy={busy} initialId={historyTarget} openOverview={() => navigate("Overview")} />
             )}
             {screen === "Settings" && (
               <Preferences

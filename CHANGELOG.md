@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add explicit Linux Docker Engine storage measurement with separate image, container writable layer, BuildKit cache, and persistent-volume observations.
+- Add Storage Insights with evidence-based investigation priorities, project and shared-storage concentration, and increases and decreases across compatible saved scans.
+- Record known lockfile names and expose manifest modification and scan observation dates separately. Provide illustrative regeneration commands when evidence supports them.
 
 - Add an explicit Developer Storage catalog and measurement workflow for shared developer caches, dependency stores, toolchains and SDK components.
 - Count repeated hard links once within a selected measurement and report project and developer storage totals independently.

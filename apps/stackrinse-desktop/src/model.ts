@@ -1,3 +1,4 @@
+import type { ProjectInsights } from "./storage-insights";
 import type { RecentScan, ScanScope, Workspace } from "./scan-model";
 
 export type Risk = "rebuildable" | "review_required" | "protected";
@@ -19,6 +20,7 @@ export interface Project {
   ecosystems: string[];
   logical_bytes: number;
   last_activity: number | null;
+  lockfiles?: string[];
   protected: boolean;
   boundary_reason: string | null;
   candidates: Candidate[];
@@ -39,6 +41,7 @@ export interface Report {
   recentScans?: RecentScan[];
   completedAtMs?: number;
   historyNotice?: string | null;
+  insights?: ProjectInsights;
 }
 export interface Settings {
   roots: string[];

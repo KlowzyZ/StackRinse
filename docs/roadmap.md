@@ -12,7 +12,7 @@ Android modules can use the Gradle build and project-local cache rules. Flutter 
 
 ### Platform tooling and container inventory
 
-Build a local-only, read-only Docker integration around isolated daemon fixtures and shared-layer attribution. Extend native volume discovery on macOS and Linux so users can relate project and global logical observations to capacity. Qualify further game and mobile rules against tool-generated output with sources, mixed state and delivery artifacts present. [Deferred cache and container contracts](developer-storage.md)
+Extend explainable insights with longer compatible series and producer-qualified evidence for other development environments. Extend native volume discovery on macOS and Linux so users can relate project and global logical observations to capacity. Qualify further game and mobile rules against tool-generated output with sources, mixed state and delivery artifacts present. [Deferred cache and container contracts](developer-storage.md)
 
 ## Safe cleaning
 

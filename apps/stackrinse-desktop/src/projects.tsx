@@ -24,6 +24,7 @@ import {
   type Project,
   type Risk,
 } from "./model";
+import { formatScanDate } from "./history-api";
 import { Empty, ProjectRow, RiskLabel } from "./shared";
 
 export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: string };
@@ -191,6 +192,8 @@ const costs = {
 };
 export function ProjectDetails({
   p,
+  observedAt,
+  focusedArtifact,
   preference,
   protect,
   locked,
@@ -205,6 +208,8 @@ export function ProjectDetails({
   review,
 }: {
   p: Project;
+  observedAt?: number;
+  focusedArtifact?: string | null;
   preference: boolean;
   protect: () => void;
   locked: boolean;
@@ -270,6 +275,10 @@ export function ProjectDetails({
           </button>
         )}
       </section>
+      <div className="projectObservation">
+        {observedAt !== undefined && <span>Observed in this scan · {formatScanDate(observedAt)}</span>}
+        {!!p.lockfiles?.length && <span>Observed lockfiles / checksums · {p.lockfiles.join(", ")}</span>}
+      </div>
       <section className="panel">
         <header className="sectionHead">
           <div>
@@ -284,7 +293,7 @@ export function ProjectDetails({
             Review selection <ArrowRight size={14} />
           </button>
         </header>
-        <CandidateList candidates={p.candidates}>
+        <CandidateList key={p.path + (focusedArtifact ?? "")} candidates={p.candidates} initialQuery={focusedArtifact ?? ""}>
           {(c) => (
             <div className="candidate" key={c.path}>
               <div className="candidateTitle">

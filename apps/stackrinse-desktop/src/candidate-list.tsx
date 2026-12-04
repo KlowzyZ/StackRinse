@@ -6,12 +6,14 @@ const pageSize = 20;
 
 export function CandidateList({
   candidates,
+  initialQuery = "",
   children,
 }: {
   candidates: Candidate[];
+  initialQuery?: string;
   children: (candidate: Candidate) => ReactNode;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(0);
   const search = useDeferredValue(query.trim().toLocaleLowerCase());
   const filtered = useMemo(

@@ -38,3 +38,5 @@ Container storage is a separate, explicitly measured domain in the Linux desktop
 The History option is off by default. Saved measurements are labeled Developer storage, with location summaries, rules and scope. Comparison requires complete measurements from the same domain, selected roots and observed identities, versions, exclusions and protection preferences. A cancelled measurement stays out of history and exports.
 
 Project JSON remains `logical_artifact_inventory`. Developer Storage JSON uses `developer_storage_inventory` and adds observations under `inventory.storage`. CSV shares the existing headers and uses `developer_storage_scan` and `storage_location` records. In Developer Storage the summary is deduplicated across the selected set, with per-location path totals and repeated-link bytes recorded separately. The root paths in these reports can identify a user's working environment.
+
+Storage Insights groups observed logical bytes by tool and ownership using the same hard-link attribution as the original measurement. It keeps saved global comparisons and project-local comparisons separate. [Evidence and ranking method](storage-insights.md)

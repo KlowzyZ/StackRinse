@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Database, HardDrive, RefreshCw, ScanLine } from "lucide-react";
 import { bytes } from "./model";
 import { locationPath } from "./scan-model";
 import { Empty } from "./shared";
+import type { SharedInsights } from "./storage-insights";
 import { ExportControl } from "./export-control";
 
 export const classes = {
@@ -38,6 +39,7 @@ export type StorageReport = {
   unique_logical_bytes: number;
   historyNotice?: string | null;
   completedAtMs?: number;
+  insights?: SharedInsights;
 };
 
 function locationCount(count: number) {
@@ -61,7 +63,7 @@ export function StorageOverview({ report, open }: {
 }
 
 export function DeveloperStorage({
-  locations, report, busy, catalogError, refresh, start, filterDrive, openContainers,
+  locations, report, busy, catalogError, refresh, start, filterDrive, focusTool, openContainers,
 }: {
   locations: StorageLocation[] | null;
   report: StorageReport | null;
@@ -71,8 +73,12 @@ export function DeveloperStorage({
   start: (selected: StorageKey[], remember: boolean) => void;
   filterDrive: string | null;
   openContainers: () => void;
+  focusTool?: { value: string } | null;
 }) {
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (focusTool) setQuery(focusTool.value);
+  }, [focusTool]);
   const [category, setCategory] = useState("");
   const [selected, setSelected] = useState<StorageKey[]>([]);
   const [remember, setRemember] = useState(false);
