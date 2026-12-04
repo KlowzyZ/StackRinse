@@ -247,9 +247,11 @@ def smoke(binary, screenshot):
                     screenshot.with_name("native-container-storage.png").write_bytes(
                         base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
-                js("""document.querySelector('nav button[title="Storage Insights"]').click();
-                    Array.from(document.querySelectorAll(".insights button"))
-                        .find(button => button.textContent.includes("Shared developer storage")).click();""")
+                js("""document.querySelector('nav button[title="Storage Insights"]').click()""")
+                wait_for(lambda: js('return !!document.querySelector(".insights .scanModes button")'),
+                         "Native storage domain controls did not mount")
+                js("""Array.from(document.querySelectorAll(".insights button"))
+                    .find(button => button.textContent.includes("Shared developer storage")).click()""")
                 wait_for(lambda: js('return document.querySelector("[aria-labelledby=insight-tools]")?.textContent.includes("npm")'),
                          "Native shared storage insights did not show the measured cache")
                 command("history_clear", {})
