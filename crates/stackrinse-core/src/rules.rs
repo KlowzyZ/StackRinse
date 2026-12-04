@@ -62,14 +62,14 @@ pub const PYTHON_BYTECODE: Rule = rule(
 
 pub const RULES: &[Rule] = &[
     rule("Meson", &["build", "builddir", "meson-build"], Evidence::All(&["meson-private/coredata.dat", "meson-info/meson-info.json", "build.ninja"]), "Build outputs", "Configure Meson and rebuild with the original toolchain and options. Preserve local edits and unpublished deliverables.", Cost::High),
-    rule("SwiftPM", &[".build"], Evidence::All(&["build.db", "workspace-state.json", "debug.yaml"]), "Build outputs", "Recreate the SwiftPM build with the original toolchain and dependency resolutions. Review editable checkouts and other local state.", Cost::High),
+    rule("SwiftPM", &[".build"], Evidence::All(&["build.db", "workspace-state.json", "debug.yaml"]), "Build outputs", "Use swift build with the original Swift toolchain, configuration and resolved dependencies. Fetching remote dependencies or recompiling modules may be required. Preserve editable checkouts.", Cost::High),
     rule("Godot", &[".godot"], Evidence::All(&[".gdignore", "imported/"]), "Editor caches", "Open the project in Godot to regenerate imports and cache data. Review editor-local state before rebuilding.", Cost::Medium),
     rule("Go", &["vendor"], Evidence::Any(&["modules.txt"]), "Dependencies", "Regenerate vendored dependencies with the project’s Go toolchain and module sources. Keep local vendor patches before rebuilding.", Cost::High),
     rule("CMake", &["build", "cmake-build-debug", "cmake-build-release"], Evidence::All(&["CMakeCache.txt", "CMakeFiles/"]), "Build outputs", "Reconfigure with the original CMake generator, toolchain and options, then rebuild. Local cache settings and custom outputs may be unique.", Cost::High),
-    rule("Node.js", &["node_modules"], Evidence::Any(&[".package-lock.json", ".modules.yaml", ".yarn-state.yml"]), "Dependencies", "Reinstall dependencies with the project’s package manager. Local package edits may be lost.", Cost::High),
+    rule("Node.js", &["node_modules"], Evidence::Any(&[".package-lock.json", ".modules.yaml", ".yarn-state.yml"]), "Dependencies", "Use the original Node.js version and package manager. A matching lockfile can preserve resolution; registries or local dependency sources may still be needed. Preserve editable dependencies and local package changes.", Cost::High),
     rule("Node.js", &[".next"], Evidence::Any(&["BUILD_ID", "build-manifest.json", "server/"]), "Build outputs", "The next Next.js build recreates its output.", Cost::Medium),
     rule("Node.js", &[".nuxt"], Evidence::Any(&["tsconfig.json", "nuxt.d.ts"]), "Build outputs", "Nuxt regenerates types and build metadata.", Cost::Medium),
-    rule("Rust", &["target"], Evidence::Any(&[".rustc_info.json", "CACHEDIR.TAG"]), "Build outputs", "Cargo recompiles dependencies and local crates. Custom artifacts may also be present.", Cost::High),
+    rule("Rust", &["target"], Evidence::Any(&[".rustc_info.json", "CACHEDIR.TAG"]), "Build outputs", "Use the original Rust toolchain, target, features and Cargo build profile. A build may compile dependencies and fetch unavailable sources. Preserve custom outputs.", Cost::High),
     rule("Python", &[".venv", "venv"], Evidence::Any(&["pyvenv.cfg"]), "Virtual environments", "Recreate the environment and reinstall its packages. Manually installed packages may be difficult to reproduce.", Cost::High),
     rule("Python", &[".pytest_cache"], Evidence::Any(&["CACHEDIR.TAG"]), "Test caches", "pytest recreates cache entries. Last-failed and local plugin state may be lost.", Cost::Low),
     rule("Dart", &[".dart_tool"], Evidence::All(&["package_config.json", "package_graph.json"]), "Tooling metadata", "Run dart pub get (or flutter pub get for a Flutter project) with the original SDK and dependencies. Review other tools’ local state in .dart_tool.", Cost::Medium),
@@ -112,19 +112,54 @@ fn manifest(name: &str) -> Option<&'static str> {
 pub struct ProjectEvidence {
     ecosystems: Vec<String>,
     latest: Option<u64>,
+    lockfiles: Vec<&'static str>,
 }
 
 impl ProjectEvidence {
-    pub fn record(&mut self, entry: &fs::DirEntry) -> io::Result<()> {
+    pub fn record(&mut self, entry: &fs::DirEntry, options: &ScanOptions) -> io::Result<()> {
         let name = entry.file_name();
-        let Some(eco) = name.to_str().and_then(manifest) else {
+        let Some(name) = name.to_str() else {
             return Ok(());
         };
+        let eco = manifest(name);
+        let lockfile = match name {
+            "Cargo.lock" => Some("Cargo.lock"),
+            "package-lock.json" => Some("package-lock.json"),
+            "npm-shrinkwrap.json" => Some("npm-shrinkwrap.json"),
+            "pnpm-lock.yaml" => Some("pnpm-lock.yaml"),
+            "yarn.lock" => Some("yarn.lock"),
+            "bun.lock" => Some("bun.lock"),
+            "bun.lockb" => Some("bun.lockb"),
+            "uv.lock" => Some("uv.lock"),
+            "poetry.lock" => Some("poetry.lock"),
+            "composer.lock" => Some("composer.lock"),
+            "pubspec.lock" => Some("pubspec.lock"),
+            "go.sum" => Some("go.sum"),
+            "Package.resolved" => Some("Package.resolved"),
+            "packages.lock.json" => Some("packages.lock.json"),
+            "gradle.lockfile" => Some("gradle.lockfile"),
+            _ => None,
+        };
+        if eco.is_none() && (lockfile.is_none() || policy::excluded(&entry.path(), options)) {
+            return Ok(());
+        }
         // DirEntry::metadata inspects the entry without following a symbolic link.
-        let meta = entry.metadata().map_err(|error| {
-            io::Error::new(error.kind(), format!("{}: {error}", entry.path().display()))
-        })?;
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            // Optional guidance must not change project inventory completeness.
+            Err(_) if eco.is_none() => return Ok(()),
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("{}: {error}", entry.path().display()),
+                ))
+            }
+        };
         if !policy::linked(&meta) && meta.is_file() {
+            if let Some(lockfile) = lockfile {
+                self.lockfiles.push(lockfile);
+            }
+            let Some(eco) = eco else { return Ok(()) };
             if !self.ecosystems.iter().any(|s| s == eco) {
                 self.ecosystems.push(eco.to_owned());
             }
@@ -138,9 +173,10 @@ impl ProjectEvidence {
         Ok(())
     }
 
-    pub fn finish(mut self) -> (Vec<String>, Option<u64>) {
+    pub fn finish(mut self) -> (Vec<String>, Option<u64>, Vec<&'static str>) {
         self.ecosystems.sort();
-        (self.ecosystems, self.latest)
+        self.lockfiles.sort_unstable();
+        (self.ecosystems, self.latest, self.lockfiles)
     }
 }
 

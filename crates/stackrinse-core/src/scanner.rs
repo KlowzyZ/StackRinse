@@ -615,7 +615,7 @@ fn scan_impl(
                     } else if kind.is_symlink() {
                         report.skipped += 1;
                     } else {
-                        evidence.record(&entry)?;
+                        evidence.record(&entry, &options)?;
                     }
                     Ok(())
                 });
@@ -627,7 +627,7 @@ fn scan_impl(
                 break;
             }
             pending[first_child..].reverse();
-            let (ecosystems, last_activity) = evidence.finish();
+            let (ecosystems, last_activity, lockfiles) = evidence.finish();
             if ecosystems.is_empty() {
                 continue;
             }
@@ -743,6 +743,7 @@ fn scan_impl(
                 ecosystems,
                 logical_bytes,
                 last_activity,
+                lockfiles,
                 protected: protection.is_some(),
                 boundary_reason: boundary.map(str::to_owned),
                 candidates,

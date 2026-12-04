@@ -148,6 +148,7 @@ struct ScanOutcome {
     history_notice: Option<String>,
     #[serde(rename = "completedAtMs")]
     completed_at_ms: i64,
+    insights: stackrinse_core::insights::ProjectInsights,
 }
 
 fn reserve_scan(session: &Session) -> Result<(Arc<AtomicBool>, ScanLease)> {
@@ -183,7 +184,7 @@ async fn scan(
     let (settings, current_scope) = input?;
     let scan_settings = settings.clone();
     let scan_slot = session.scan.clone();
-    let (result, timing, history_notice, recent_scans) =
+    let (result, timing, history_notice, recent_scans, insights) =
         tauri::async_runtime::spawn_blocking(move || {
             let started = Instant::now();
             let options = ScanOptions {
@@ -243,7 +244,8 @@ async fn scan(
                     recent_scans = updated.recent_scans;
                 }
             }
-            Ok::<_, String>((report, timing, history_notice, recent_scans))
+            let insights = stackrinse_core::insights::projects(&report);
+            Ok::<_, String>((report, timing, history_notice, recent_scans, insights))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -263,6 +265,7 @@ async fn scan(
         report: result,
         history_notice,
         completed_at_ms: timing.completed_at_ms,
+        insights,
     })
 }
 
