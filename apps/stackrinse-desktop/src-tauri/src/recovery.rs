@@ -102,18 +102,14 @@ fn read(root: &Path) -> Result<JournalView> {
 }
 
 fn regular_journal(meta: &fs::Metadata) -> bool {
-    if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
-        return false;
-    }
+    let regular = meta.file_type().is_file() && meta.len() <= MAX_FILE_BYTES;
     #[cfg(windows)]
-    {
+    let regular = {
         use std::os::windows::fs::MetadataExt;
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return false;
-        }
-    }
-    true
+        regular && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+    };
+    regular
 }
 
 fn open_header(path: &Path) -> io::Result<fs::File> {
