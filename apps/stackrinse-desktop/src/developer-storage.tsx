@@ -61,7 +61,7 @@ export function StorageOverview({ report, open }: {
 }
 
 export function DeveloperStorage({
-  locations, report, busy, catalogError, refresh, start, filterDrive,
+  locations, report, busy, catalogError, refresh, start, filterDrive, openContainers,
 }: {
   locations: StorageLocation[] | null;
   report: StorageReport | null;
@@ -70,6 +70,7 @@ export function DeveloperStorage({
   refresh: () => void;
   start: (selected: StorageKey[], remember: boolean) => void;
   filterDrive: string | null;
+  openContainers: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
@@ -109,6 +110,7 @@ export function DeveloperStorage({
       <section className="panel locationPanel" aria-label="Developer storage locations">
         <header className="sectionHead">
           <div><HardDrive /> Recognized locations</div>
+          <button className="linkBtn" onClick={openContainers}>Container storage <ArrowRight size={14} /></button>
           <button className="linkBtn" onClick={refresh} disabled={busy}><RefreshCw size={14} /> Refresh locations</button>
         </header>
         {catalogError && <p className="prefHint locationProblem" role="alert">{catalogError}</p>}

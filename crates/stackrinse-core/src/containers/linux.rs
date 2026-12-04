@@ -105,7 +105,7 @@ fn connect(path: &Path, cancel: &AtomicBool) -> Result<UnixStream, Error> {
     let after = fs::symlink_metadata(path).map_err(|_| Error::Peer)?;
     if (before.dev(), before.ino(), before.uid()) != (after.dev(), after.ino(), after.uid())
         || !after.file_type().is_socket()
-        || !verified_peer(&stream, before.uid())
+        || !verified_peer(&stream, before.uid(), path)
     {
         return Err(Error::Peer);
     }
@@ -118,7 +118,7 @@ fn connect(path: &Path, cancel: &AtomicBool) -> Result<UnixStream, Error> {
     Ok(stream)
 }
 
-fn verified_peer(stream: &UnixStream, socket_owner: u32) -> bool {
+fn verified_peer(stream: &UnixStream, socket_owner: u32, path: &Path) -> bool {
     let mut credentials: libc::ucred = libc::ucred {
         pid: 0,
         uid: 0,
@@ -135,12 +135,22 @@ fn verified_peer(stream: &UnixStream, socket_owner: u32) -> bool {
             &mut length,
         )
     };
-    result == 0
-        && length as usize == std::mem::size_of_val(&credentials)
-        && credentials.pid > 0
-        && credentials.uid == socket_owner
-        && fs::read_to_string(format!("/proc/{}/comm", credentials.pid))
-            .is_ok_and(|name| name.trim_end() == "dockerd")
+    if result != 0
+        || length as usize != std::mem::size_of_val(&credentials)
+        || credentials.pid <= 0
+        || credentials.uid != socket_owner
+    {
+        return false;
+    }
+    let process = fs::read_to_string(format!("/proc/{}/comm", credentials.pid));
+    process.is_ok_and(|name| {
+        name.trim_end() == "dockerd"
+            // A systemd-activated Docker socket is bound by the system manager.
+            // Restrict this case to the single standard, root-owned endpoint.
+            || (credentials.pid == 1 && credentials.uid == 0
+                && path == Path::new("/run/docker.sock")
+                && name.trim_end() == "systemd")
+    })
 }
 
 fn retry(error: &io::Error) -> bool {

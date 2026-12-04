@@ -8,6 +8,10 @@ esac
 if [[ "$1" == --ci-fixture && "${GITHUB_ACTIONS:-}" != true ]]; then
     exit 2
 fi
+if [[ "$1" == --cloud-fixture && "$(readlink -f /var/run/docker.sock)" != /run/codex-docker/docker.sock ]]; then
+    echo "Cloud fixture requires the isolated managed daemon" >&2
+    exit 2
+fi
 sandbox=$(mktemp -d)
 prefix="stackrinse-fixture-$(basename "$sandbox" | tr '[:upper:].' '[:lower:]-')"
 trap 'find "$sandbox" -depth -delete' EXIT
@@ -15,9 +19,20 @@ unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH B
 export DOCKER_BUILDKIT=1
 docker_local=(docker --host unix:///var/run/docker.sock)
 "${docker_local[@]}" version --format '{{.Server.Version}} API {{.Server.APIVersion}}'
+# Record endpoint metadata without a request to the daemon.
+python3 - <<'PY'
+import pathlib, socket, struct
+path = pathlib.Path("/var/run/docker.sock").resolve(strict=True)
+with socket.socket(socket.AF_UNIX) as stream:
+    stream.connect(path.as_posix())
+    pid, uid, _ = struct.unpack("3i", stream.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    process = pathlib.Path(f"/proc/{pid}/comm").read_text().strip()
+    print(f"Local socket {path}, owner {path.stat().st_uid}, peer UID {uid}, process {process} (PID {pid})")
+PY
 baseline=0
 if [[ -n "${STACKRINSE_CONTAINER_REPORT:-}" ]]; then
-    baseline=$(cargo run --locked --quiet -p stackrinse-cli -- containers --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["image_layers_bytes"] or 0)')
+    cargo run --locked --quiet -p stackrinse-cli -- containers --json > "$sandbox/before.json"
+    baseline=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["image_layers_bytes"] or 0)' < "$sandbox/before.json")
 fi
 cat > "$sandbox/fixture.c" <<'SRC'
 #include <unistd.h>

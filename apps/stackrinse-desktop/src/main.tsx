@@ -1,6 +1,6 @@
 import { CandidateList } from "./candidate-list";
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -451,7 +451,7 @@ function App() {
       <ScanLine size={17} /> New scan
     </button>
   );
-  const displayPath = (path: string) => locationPath(path, report?.scope);
+  const displayPath = useCallback((path: string) => locationPath(path, report?.scope), [report?.scope]);
   async function folderAction(path: string, action: "open" | "copy") {
     if (!requireDesktop()) return;
     try {
@@ -649,6 +649,11 @@ function App() {
               refresh={() => void loadStorageCatalog()}
               start={(selected, remember) => void scanStorage(selected, remember)}
               filterDrive={storageDrive}
+              openContainers={() => {
+                const target = document.getElementById("container-storage-title");
+                target?.focus({ preventScroll: true });
+                target?.scrollIntoView({ block: "start" });
+              }}
             /></div>}
             {screen === "Developer Storage" && <ContainerStorage
               report={containerReport} busy={busy} supported={native && /Linux/i.test(navigator.userAgent)}

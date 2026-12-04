@@ -40,7 +40,7 @@ export function ContainerStorage({ report, busy, supported, start }: {
 }) {
   return <section className="panel containerStorage" aria-labelledby="container-storage-title">
     <header className="sectionHead">
-      <div><Box /><h2 id="container-storage-title">Container storage</h2></div>
+      <div><Box /><h2 id="container-storage-title" tabIndex={-1}>Container storage</h2></div>
       {supported && <button className="linkBtn" disabled={busy} onClick={start}>
         <RefreshCw size={14} /> {report ? "Refresh Docker storage" : "Measure local Docker"}
       </button>}
