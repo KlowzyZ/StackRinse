@@ -83,6 +83,8 @@ def smoke(binary, screenshot):
                 return response.get("result")
 
             try:
+                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Recovery Center"]\')'),
+                         "Desktop recovery navigation did not mount")
                 js('document.querySelector(\'nav button[title="Recovery Center"]\').click()')
                 wait_for(lambda: js('return document.body.innerText.includes("No recovery operations")'),
                          "Native Recovery Center did not read empty journal state")
