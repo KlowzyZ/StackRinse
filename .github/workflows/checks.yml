@@ -54,13 +54,10 @@ jobs:
       - run: cargo test --locked --workspace
         env:
           RUST_TEST_NOCAPTURE: ${{ runner.os == 'Windows' && '1' || '0' }}
-      - name: Check Windows virtual disk tooling
+      - name: Qualify a disposable NTFS virtual disk where available
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $vhd = Get-Command New-VHD -ErrorAction SilentlyContinue
-          if ($vhd) { Write-Host 'New-VHD is installed. This workflow uses disposable NTFS directory fixtures.' }
-          else { Write-Host 'New-VHD is unavailable on this runner. Virtual disks are unqualified.' }
+        run: .github/qualification/disposable-ntfs-volume.ps1
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
       - name: Install Chromium for interaction tests

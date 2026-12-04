@@ -600,3 +600,67 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
     }
     Ok(())
 }
+
+#[test]
+fn isolated_vhd_mounted_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::AtomicBool;
+    let Some(vhd) = std::env::var_os("STACKRINSE_VHD_FIXTURE_ROOT") else {
+        return Ok(());
+    };
+    let mount = std::path::PathBuf::from(
+        std::env::var_os("STACKRINSE_VHD_FIXTURE_ALIAS").ok_or("no verified mount path")?,
+    );
+    let local = tempfile::tempdir()?;
+    let remote = tempfile::tempdir_in(vhd)?;
+    let file = local.path().join("cache");
+    fs::write(&file, b"cross-volume fixture")?;
+    let opened = open(&file, false, FILE_READ_ATTRIBUTES | DELETE)?;
+    let target = remote.path().join("cache");
+    let vhd_root = open(remote.path(), true, FILE_READ_ATTRIBUTES)?;
+    assert_eq!(filesystem(&vhd_root)?, "NTFS");
+    assert_ne!(identity(&opened)?.0, identity(&vhd_root)?.0);
+    let rejected = rename_probe(&opened, &target).unwrap_err();
+    assert_eq!(rejected.raw_os_error(), Some(17), "{rejected}");
+    assert_eq!(fs::read(&file)?, b"cross-volume fixture");
+    assert!(!target.try_exists()?);
+    let mounted = open(&mount, true, FILE_READ_ATTRIBUTES).unwrap_err();
+    assert_eq!(mounted.kind(), io::ErrorKind::InvalidData);
+    let report = stackrinse_core::scan(
+        std::slice::from_ref(&mount),
+        &stackrinse_core::ScanOptions::default(),
+        &AtomicBool::new(false),
+        |_| {},
+    );
+    assert!(
+        report.is_err(),
+        "an explicit volume mount alias is outside folder traversal"
+    );
+    let scan_tree = mount.parent().ok_or("missing dedicated scan scope")?;
+    assert_eq!(
+        scan_tree.file_name().and_then(|name| name.to_str()),
+        Some("scan-scope")
+    );
+    let visible = tempfile::tempdir_in(scan_tree)?;
+    for fixture in [
+        visible.path().join("visible-project"),
+        remote.path().join("mounted-project"),
+    ] {
+        fs::create_dir_all(fixture.join("target"))?;
+        fs::write(fixture.join("Cargo.toml"), b"[package]\nname='synthetic'")?;
+        fs::write(fixture.join("target/.rustc_info.json"), b"{}")?;
+    }
+    let scan = |root: &Path| {
+        stackrinse_core::scan(
+            &[root.to_owned()],
+            &stackrinse_core::ScanOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+    };
+    assert_eq!(scan(remote.path())?.projects[0].name, "mounted-project");
+    let report = scan(scan_tree)?;
+    assert_eq!(report.projects.len(), 1);
+    assert_eq!(report.projects[0].name, "visible-project");
+    eprintln!("Verified explicit and nested NTFS mount refusal and cross-volume move refusal with unchanged source.");
+    Ok(())
+}
