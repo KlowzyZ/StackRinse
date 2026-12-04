@@ -151,6 +151,17 @@ fn measure(
                 }
             }
         };
+        // The editor stores signing credentials separately from export presets.
+        // Treat the artifact as protected and avoid even measuring that file.
+        if rule.ecosystem == "Godot"
+            && entry_path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("export_credentials.cfg"))
+        {
+            size_complete = false;
+            blocked = Some("Godot export credentials are outside the measured cache.".into());
+            continue;
+        }
         if policy::has_git_marker(&entry_path)
             || policy::excluded(&entry_path, options)
             || options

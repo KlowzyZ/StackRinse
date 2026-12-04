@@ -58,6 +58,26 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: .github/qualification/disposable-ntfs-volume.ps1
+      - name: Verify discovery against a SwiftPM-generated build
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(mktemp -d "$RUNNER_TEMP/stackrinse-swiftpm.XXXXXX")
+          (
+            cd "$fixture"
+            swift --version
+            swift package init --type executable --name StorageFixture
+            swift build
+          )
+          cargo run --locked -p stackrinse-cli -- inspect "$fixture" --json > "$RUNNER_TEMP/swiftpm-inventory.json"
+          python3 - "$RUNNER_TEMP/swiftpm-inventory.json" <<'PYTHON'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          results = [item for project in report["projects"] for item in project["candidates"]]
+          assert len(results) == 1 and results[0]["ecosystem"] == "SwiftPM", results
+          assert results[0]["logical_bytes"] > 0, results
+          PYTHON
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
       - name: Install Chromium for interaction tests

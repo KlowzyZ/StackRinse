@@ -11,7 +11,7 @@ pub use policy::within;
 pub use scanner::{folder_root, scan, scan_scoped, ScanError};
 
 /// Increment when discovery, artifact attribution, or measurement semantics change.
-pub const DISCOVERY_RULE_VERSION: u32 = 2;
+pub const DISCOVERY_RULE_VERSION: u32 = 3;
 pub const TRAVERSAL_POLICY_VERSION: u32 = 2;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]

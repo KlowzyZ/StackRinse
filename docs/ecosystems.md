@@ -48,3 +48,16 @@ Dart Pub, Composer, Gradle, Ruff and mypy generated the evidence used in the tes
 ## Recoverable cleanup
 
 Start with a separately reviewed authorization design for one platform and one narrowly defined artifact class. Use fresh evidence, stable file and volume identities, and operation-time checks of ancestors, repository state, mixed or locally modified content, and exclusions. Record intent before any mutation and verify recovery through interruption and restart. Exercise replacement races, locked files, links, partial failures, and recovery on disposable volumes. Keep logical inventory and confirmed physical recovery as separate measurements.
+
+## Stage 4 coverage matrix
+
+| Area | Status | Evidence and qualification boundary |
+| --- | --- | --- |
+| Godot 4 | Supported with tighter protection | Godot 4.7.2 generated the existing editor cache markers during a headless import in a disposable project. Export credential files protect the enclosing artifact and are left outside measurement. Export presets and packaged builds stay outside the rule. [Godot exporting projects](https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html) |
+| Meson and Ninja | Supported for Meson-generated Ninja builds | A direct child named build, builddir, or meson-build requires a sibling meson.build and Meson core data, introspection data, and generated Ninja input. A Cloud fixture configured and compiled a C executable with Meson and Ninja. Standalone Ninja and arbitrary build directory names are deferred. [Running Meson](https://mesonbuild.com/Running-Meson.html) |
+| SwiftPM | Supported for conventional .build | Package.swift plus build.db, workspace-state.json, and debug.yaml identifies the default build. CI generates a dependency-free package on macOS and verifies discovery. Links and incomplete measurements keep their existing protection. [SwiftPM CLI](https://www.swift.org/getting-started/cli-swiftpm/) |
+| Unity and Unreal | Deferred | Representative editor-generated Unity and Unreal trees were unavailable. Library, Bee, import and shader caches, Temp, Intermediate, DDC and mixed Saved directories do not qualify by name. |
+| Flutter and Android Gradle Plugin | Partial | Dart Pub and Gradle rules already cover applicable metadata and build state. Flutter bundles, platform source, AGP native builds, APKs and AABs need separate producer fixtures and ownership checks. |
+| Xcode, Bundler, Bun isolated installs, Yarn PnP | Deferred | SwiftPM does not qualify Xcode DerivedData or release archives. Shared or editable installs and intentionally tracked Yarn Zero-Install data need separate contracts. |
+
+Discovery rule version 3 separates new project inventories from version 2 in comparisons. Meson and SwiftPM candidates start at Review required. Their output can contain editable sources and unpublished deliverables.
