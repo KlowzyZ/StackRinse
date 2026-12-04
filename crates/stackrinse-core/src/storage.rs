@@ -7,7 +7,7 @@ use crate::{policy, scanner::normalize_options, Progress, ScanError, ScanOptions
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -16,7 +16,7 @@ use std::{
 pub use catalog::developer_locations;
 
 pub const STORAGE_RULE_VERSION: u32 = 1;
-pub const STORAGE_TRAVERSAL_VERSION: u32 = 1;
+pub const STORAGE_TRAVERSAL_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -150,7 +150,7 @@ fn measure(
     });
 
     let mut observations = Vec::new();
-    let mut accounted: Vec<(PathBuf, filesystem::Identity, String)> = Vec::new();
+    let mut accounted: Vec<(PathBuf, filesystem::Entry, String)> = Vec::new();
     let mut links = HashSet::new();
     let mut progress = Progress::default();
     let mut last = None::<Instant>;
@@ -197,22 +197,17 @@ fn measure(
         match path.and_then(|path| filesystem::inspect(&path).map(|info| (path, info))) {
             Ok((path, info)) if info.directory => {
                 row.root_identity = Some(format!("{:?}", info.identity));
-                if let Some((_, _, ancestor)) = accounted.iter().find(|(root, identity, _)| {
-                    policy::within(&path, root) || *identity == info.identity
+                if let Some((_, _, ancestor)) = accounted.iter().find(|(root, previous, _)| {
+                    previous.identity == info.identity
+                        || (previous.boundary == info.boundary && path.starts_with(root))
                 }) {
                     row.covered_by = Some(ancestor.clone());
                 } else {
                     walk(
-                        &path,
-                        info.boundary,
-                        &options,
-                        &mut links,
-                        cancel,
-                        &mut row,
-                        &mut tick,
+                        &path, info, &options, &mut links, cancel, &mut row, &mut tick,
                     );
                     if !denied(&path, &options) {
-                        accounted.push((path, info.identity, label));
+                        accounted.push((path, info, label));
                     }
                 }
             }
@@ -272,32 +267,28 @@ fn denied(path: &Path, options: &ScanOptions) -> bool {
 
 fn walk(
     root: &Path,
-    boundary: filesystem::Boundary,
+    root_info: filesystem::Entry,
     options: &ScanOptions,
     links: &mut HashSet<filesystem::Identity>,
     cancel: &AtomicBool,
     row: &mut Observation,
     progress: &mut impl FnMut(&Observation, bool),
 ) {
-    let visit = |path: &Path| -> io::Result<_> {
-        let guard = crate::volumes::pin_drive_directory(path)?;
-        Ok((fs::read_dir(path)?, guard))
-    };
     if denied(root, options) {
         row.skipped += 1;
         return;
     }
-    let Ok(root_entries) = visit(root) else {
+    let Ok(root_entries) = filesystem::Directory::open(root, root_info, true) else {
         row.incomplete += 1;
         return;
     };
-    let mut directories = vec![root_entries];
+    let mut directories = vec![(root.to_owned(), root_entries)];
     row.directories += 1;
     while !cancel.load(Ordering::Relaxed) {
-        let Some((entries, _guard)) = directories.last_mut() else {
+        let Some((logical_path, directory)) = directories.last_mut() else {
             break;
         };
-        let Some(entry) = entries.next() else {
+        let Some(entry) = directory.entries.next() else {
             directories.pop();
             continue;
         };
@@ -305,13 +296,14 @@ fn walk(
             row.incomplete += 1;
             continue;
         };
-        let path = entry.path();
+        let path = logical_path.join(entry.file_name());
+        let entry_path = entry.path();
         if denied(&path, options) {
             row.skipped += 1;
             continue;
         }
-        let info = match filesystem::inspect(&path) {
-            Ok(info) if info.boundary == boundary => info,
+        let info = match filesystem::inspect(&entry_path) {
+            Ok(info) if info.boundary == root_info.boundary => info,
             Ok(_) => {
                 row.skipped += 1;
                 continue;
@@ -328,8 +320,8 @@ fn walk(
         if info.directory {
             if directories.len() >= 128 {
                 row.incomplete += 1;
-            } else if let Ok(entries) = visit(&path) {
-                directories.push(entries);
+            } else if let Ok(entries) = filesystem::Directory::open(&entry_path, info, false) {
+                directories.push((path, entries));
                 row.directories += 1;
             } else {
                 row.incomplete += 1;
@@ -348,6 +340,7 @@ fn walk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn location(id: &str, root: &Path) -> DeveloperLocation {
         DeveloperLocation {

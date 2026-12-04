@@ -44,3 +44,9 @@ A scan observes a changing filesystem. Windows marker opens use no-recall and no
 Recovery Center reads the local operation journal. Its paths describe recorded observations and confer no authority to open, move, restore or remove them. The v1 journal records logical file lengths. The Windows sparse-file fixture measures allocated bytes separately through a native handle. Windows drive capacity can report a free-space difference between observations of the same volume identity. That difference includes unrelated activity. Sparse allocation, compression, hard links and shared blocks complicate attribution. Same-volume quarantine generally leaves its allocation in use.
 
 The Windows fixture writer can be terminated at a durable intent boundary. The parent interprets the surviving journal and both slots without retrying. Process termination leaves kernel caches active. Restart durability, power loss, volume disconnection and storage flush ordering require further qualification. Permanent deletion and purging remain outside executable behavior.
+
+## Shared developer storage
+
+The catalog uses known configuration variables and bounded checks of tool-owned paths. Measurement walks only selected roots and records file lengths, counts and top-level locations. Authentication configuration, package contents and unmanaged runtime data stay outside evidence collection. Known sensitive entries, links and protected locations are skipped. Root changes, inaccessible entries or unsupported identity checks can yield partial reports.
+
+Logical paths can share the same allocation within and across scopes. Developer Storage reports repeated hard links separately, leaves project observations separate, and provides no review candidates. Future shared-store operations require their own ownership, liveness and dependency contracts. Container-managed data requires a separately reviewed daemon interface. [Detailed storage policy](developer-storage.md)

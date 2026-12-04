@@ -8,7 +8,11 @@ The Windows x64 portable alpha has been exercised on Windows 11 with WebView2 Ev
 
 ### Further ecosystem coverage
 
-Android modules can use the Gradle build and project-local cache rules. Flutter packages can use Pub metadata discovery. Android-specific and Flutter-specific intermediates need their own native tool fixtures. Unity, Unreal, SwiftPM, Xcode and Bundler require project-local evidence and tests that distinguish generated state from sources and deliverables. The [ecosystem audit](ecosystems.md) records the evidence gaps.
+Android modules can use the Gradle build and project-local cache rules. Flutter packages can use Pub metadata discovery. Android-specific and Flutter-specific intermediates need their own native tool fixtures. Project-local SwiftPM and Meson have conventional build rules. Custom build paths, Unity and Unreal editor data, Xcode and Bundler require producer fixtures that distinguish generated state from sources and deliverables. The [ecosystem audit](ecosystems.md) records the evidence gaps.
+
+### Platform tooling and container inventory
+
+Build a local-only, read-only Docker integration around isolated daemon fixtures and shared-layer attribution. Extend native volume discovery on macOS and Linux so users can relate project and global logical observations to capacity. Qualify further game and mobile rules against tool-generated output with sources, mixed state and delivery artifacts present. [Deferred cache and container contracts](developer-storage.md)
 
 ## Safe cleaning
 

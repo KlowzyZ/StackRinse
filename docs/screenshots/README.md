@@ -31,3 +31,19 @@ Cloud Chromium rendered the actual React app for these captures. Folder paths co
 | [Scan roots in Settings](scan-experience/before-settings.png) | [Temporary folder selection](scan-experience/after-folders-light.png) |
 | | [Saved workspaces](scan-experience/after-workspaces-light.png) |
 | | [Live scan progress](scan-experience/after-progress-dark.png) |
+
+## Developer Storage
+
+The Chromium captures use the React workbench and reports measured by the real CLI over temporary synthetic storage. They use a test transport for desktop IPC.
+
+| Surface | Capture |
+| --- | --- |
+| Before Stage 4, Chromium | [Project overview](developer-storage/browser-before-overview.png) |
+| Stage 4, Chromium | [Developer Storage, dark](developer-storage/browser-dark-developer-storage.png) · [light](developer-storage/browser-light-developer-storage.png) |
+
+The Linux workflow also exercises the packaged React frontend inside the native WebKitGTK application, selecting and measuring a temporary cache through Tauri IPC. The baseline and current Linux overview captures both measure the native Cargo fixture.
+
+| Surface | Capture |
+| --- | --- |
+| Before Stage 4, Linux WebKitGTK | [Project overview](developer-storage/native-linux-before-overview.png) |
+| Stage 4, Linux WebKitGTK | [Project overview](developer-storage/native-linux-after-overview.png) · [Developer Storage](developer-storage/native-linux-developer-storage.png) |
