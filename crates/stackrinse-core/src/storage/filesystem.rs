@@ -1,6 +1,6 @@
 //! Metadata-only observations. Hard-link identities are scoped to a volume.
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -9,6 +9,7 @@ pub(super) struct Identity(u64, u128);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Boundary(u64);
 
+#[derive(Clone, Copy)]
 pub(super) struct Entry {
     pub boundary: Boundary,
     pub identity: Identity,
@@ -25,6 +26,107 @@ pub(super) fn measurement_root(path: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("No local volume identity"));
     #[cfg(not(windows))]
     Ok(root)
+}
+
+pub(super) struct Directory {
+    pub entries: fs::ReadDir,
+    // Keeps the descriptor or Windows guard alive during traversal.
+    _guard: Option<fs::File>,
+}
+
+impl Directory {
+    pub fn open(path: &Path, expected: Entry, root: bool) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+            let guard = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(path)?;
+            // Keep the reader and every descendant stat/open anchored to the
+            // held directory even if the originally named directory moves.
+            let pinned = PathBuf::from(format!("/proc/self/fd/{}", guard.as_raw_fd()));
+            let current = inspect(&pinned.join("."))?;
+            if current.identity != expected.identity || current.boundary != expected.boundary {
+                return Err(io::Error::other("Storage directory changed"));
+            }
+            if root {
+                linux_local_storage(&guard)?;
+            }
+            Ok(Self {
+                entries: fs::read_dir(pinned)?,
+                _guard: Some(guard),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let guard = crate::volumes::pin_drive_directory(path)?;
+            let current = inspect(path)?;
+            if current.identity != expected.identity || current.boundary != expected.boundary {
+                return Err(io::Error::other("Storage directory changed"));
+            }
+            #[cfg(target_os = "macos")]
+            if root {
+                macos_local_storage(path)?;
+            }
+            let _ = root;
+            Ok(Self {
+                entries: fs::read_dir(path)?,
+                _guard: guard,
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_local_storage(file: &fs::File) -> io::Result<()> {
+    use std::{mem::MaybeUninit, os::fd::AsRawFd};
+    let mut stat = MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: the descriptor is live and stat points to writable statfs storage.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fstatfs succeeded and initialized the structure.
+    let filesystem_type = unsafe { stat.assume_init().f_type } as u32;
+    const NONLOCAL_TYPES: &[u32] = &[
+        0x00006969, // NFS
+        0x0000517B, // SMB
+        0xFF534D42, // CIFS
+        0xFE534D42, // SMB2
+        0x01021997, // 9P
+        0x00C36400, // Ceph
+        0x5346414F, // OpenAFS
+        0x6B414653, // kAFS
+        0x0000564C, // NCP
+        0x65735546, // FUSE, potentially remote or provider-managed
+    ];
+    if NONLOCAL_TYPES.contains(&filesystem_type) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Network and userspace filesystems are outside developer storage measurement",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_local_storage(path: &Path) -> io::Result<()> {
+    use std::{ffi::CString, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    let mut stat = MaybeUninit::<libc::statfs>::zeroed();
+    // SAFETY: the input is a NUL-terminated path and stat points to writable storage.
+    if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statfs succeeded and initialized the structure.
+    let flags = unsafe { stat.assume_init().f_flags };
+    if flags & libc::MNT_LOCAL as u32 == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Network filesystems are outside developer storage measurement",
+        ));
+    }
+    Ok(())
 }
 
 fn outside_scope() -> io::Error {
@@ -150,4 +252,29 @@ pub(super) fn inspect(path: &Path) -> io::Result<Entry> {
         length: meta.len(),
         link_count: u64::from(info.nNumberOfLinks),
     })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn held_directory_survives_path_replacement_without_reading_link_target() {
+        let fixture = tempfile::tempdir().unwrap();
+        let selected = fixture.path().join("selected");
+        let outside = fixture.path().join("outside");
+        fs::create_dir(&selected).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(selected.join("package"), b"fixture").unwrap();
+        fs::write(outside.join("package"), b"unrelated fixture").unwrap();
+
+        let expected = inspect(&selected).unwrap();
+        let mut directory = Directory::open(&selected, expected, true).unwrap();
+        fs::rename(&selected, fixture.path().join("original")).unwrap();
+        symlink(&outside, &selected).unwrap();
+        let entry = directory.entries.next().unwrap().unwrap();
+        assert_eq!(inspect(&entry.path()).unwrap().length, 7);
+        assert!(Directory::open(&selected, expected, true).is_err());
+    }
 }

@@ -45,3 +45,18 @@ python3 benchmarks/discovery.py target/release/stackrinse \
   --baseline /path/to/baseline/stackrinse --projects 1000 --files 40 \
   --source-dirs 60 --runs 9 --linux-resources
 ```
+
+## Developer Storage
+
+On Linux, run the separate package cache benchmark with a release CLI. The fixture writes 32,000 small files and one hard link for every ten files into a temporary npm content cache. The test checks path bytes, repeated-link attribution and the unique logical total. It captures peak process RSS via wait4, counts terminal progress events and measures cancellation after the first progress event.
+
+```sh
+cargo build --release --locked -p stackrinse-cli
+python3 benchmarks/developer_storage.py target/release/stackrinse
+```
+
+Compare the existing project scan separately with `benchmarks/discovery.py --baseline`. These warm synthetic measurements describe the tested Cloud filesystem and CPU. Drive hardware, allocation, cold-cache behavior and stalled filesystem operations require separate measurements.
+
+On Codex Cloud Linux 6.18.64, a seven-run warm Node fixture with 500 projects and 30,000 payload files took a median 115.1 ms at the Stage 3 baseline and 117.6 ms with Stage 4. Both measured 500 candidates and 30,748,000 logical bytes, visited 501 directories, and peaked at 15.8 MiB RSS. All cancellation samples returned in 1.2 ms or less after the first visible progress.
+
+The separate cache fixture included 35,200 paths in 258 directories. Stage 4 measured 36,044,800 path logical bytes, including 3,276,800 repeated-link bytes, for 32,768,000 unique logical bytes. The seven-run warm median was 115.6 ms and peak RSS was 13.1 MiB. It emitted two progress events and exited 1.2–1.4 ms after SIGINT at the first progress event. These fixtures compare one existing workload and characterize the new one. They do not measure browser rendering throughput or physical allocation.

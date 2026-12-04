@@ -16,6 +16,8 @@ StackRinse is an open-source developer storage workbench by KLOWZY. Choose a wor
 
 **Development preview · v0.2.0-alpha.1.** Open **New scan** to select folders, Windows drives, all eligible fixed drives, or saved workspaces. StackRinse reports observed logical artifact sizes separately from Windows drive capacity. [Scan scope](docs/scan-scope.md) · [Screenshots](docs/screenshots/README.md) · [Candidate notes](docs/releases/v0.2.0-alpha.1.md)
 
+The current main branch also includes **Developer Storage**. Open it to find recognized package caches, shared dependencies, Android SDK components and Rust toolchains. Select the locations you want to measure and optionally save the result to History. Project scans and Developer Storage use separate logical totals. [Developer Storage guide](docs/developer-storage.md)
+
 ## Download and run on Windows
 
 1. Download the [Windows x64 portable ZIP](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip) and [SHA256SUMS.txt](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) from the [alpha release](https://github.com/KlowzyZ/StackRinse/releases/tag/v0.1.0-alpha.1).
@@ -36,6 +38,8 @@ cargo run -p stackrinse-cli -- scan ./projects
 cargo run -p stackrinse-cli -- scan ./projects --min-size 100MB
 cargo run -p stackrinse-cli -- inspect ./projects --json
 cargo run -p stackrinse-cli -- clean ./projects --dry-run
+cargo run -p stackrinse-cli -- storage
+cargo run -p stackrinse-cli -- storage --measure npm-content --json
 ```
 
 Use multiple roots to survey separate workspaces. Use `--exclude` to skip a directory and `--protect` to omit a project from planning. Use `--help` on a subcommand for its options. To put the binary on your Cargo path, run `cargo install --locked --path crates/stackrinse-cli`.
@@ -69,6 +73,8 @@ Build locally with `npm run tauri build`. Dependency installation and initial bu
 | Dart Pub manifest (`pubspec.yaml`) | Paired package configuration and package graph in `.dart_tool` |
 | Composer manifest (`composer.json`) | Installed-package metadata and both autoload entry files in `vendor` |
 | Cargo manifest | Compiler metadata or cache tag in `target` |
+| SwiftPM manifest (`Package.swift`) | Paired database, workspace state and build description in `.build` |
+| Meson manifest (`meson.build`) | Meson-generated core data, introspection and Ninja input together |
 | .NET project file | NuGet assets in `obj`, build configuration directories in `bin` |
 | Maven or Gradle build file | Class or generator directories in the corresponding build output |
 | Gradle build file | Project-local `.gradle` cache properties and binary output index |
@@ -87,7 +93,7 @@ A partial inventory counts only the file lengths the scanner observed. A protect
 
 The desktop **History** screen keeps finished scans on this device, including scans with incomplete inventories. Trends and comparisons use complete inventories with matching roots, exclusions, protection and discovery rules. A project move or rename can show up as a newly observed path and a path no longer observed. The Overview labels the current session inventory and the latest saved scan separately.
 
-Use **History settings** to change retention or clear saved scans. **Export inventory** opens a native Save dialog for a JSON or CSV report from the current session or a saved scan. Reports may contain local filesystem paths, so review them before sharing.
+Use **History settings** to change retention or clear saved scans. **Export inventory** opens a native Save dialog for a JSON or CSV report from the current session or a saved scan. Developer Storage snapshots have their own compatibility criteria and can only be compared to measurements from the same domain. Reports may contain local filesystem paths, so review them before sharing.
 
 See the [ecosystem coverage and evidence](docs/ecosystems.md), [filesystem safety model](docs/safety.md), [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md).
 

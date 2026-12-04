@@ -58,6 +58,11 @@ test("developer storage is opt-in and remains separate from project review", asy
     await expect(page.locator(".developerLocation").first()).toContainText("npm · Content cache");
     expect(commands).not.toContain("dry_run");
 
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    await overview.click();
+    await expect(page.getByRole("checkbox", { name: /^npm/ })).toBeChecked();
+    await expect(page.getByRole("combobox", { name: "Sort storage locations" })).toHaveValue("size");
+
     const output = process.env.STACKRINSE_STORAGE_CAPTURE;
     if (output) {
       mkdirSync(output, { recursive: true });

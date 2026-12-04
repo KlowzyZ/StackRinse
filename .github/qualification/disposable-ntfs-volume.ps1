@@ -49,7 +49,26 @@ try {
     $env:STACKRINSE_VHD_FIXTURE_ALIAS = $mount
     cargo test --locked -p stackrinse-core --test windows_handles -- isolated_vhd_mounted_boundary --exact --nocapture
     if ($LASTEXITCODE -ne 0) { throw 'The isolated NTFS fixture test failed.' }
-    'Mounted-volume refusal and cross-volume rename refusal passed on a disposable NTFS VHD.' |
+    # Measure only a cache created on the verified VHD. Exercise its native
+    # hard-link identity and refuse the same location through the mount alias.
+    $cache = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage4-cache'
+    $objects = Join-Path $cache '_cacache/content-v2/sha512'
+    New-Item -ItemType Directory -Path $objects | Out-Null
+    $first = Join-Path $objects 'original'
+    [IO.File]::WriteAllBytes($first, [byte[]]@(65, 66, 67))
+    New-Item -ItemType HardLink -Path (Join-Path $objects 'alias') -Target $first | Out-Null
+    $env:npm_config_cache = $cache
+    $report = cargo run --locked --quiet -p stackrinse-cli -- storage --measure npm-content --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or -not $report.complete -or $report.unique_logical_bytes -ne 3 -or
+        $report.observations[0].logical_bytes -ne 6 -or $report.observations[0].duplicate_bytes -ne 3) {
+        throw 'Developer Storage did not deduplicate the verified NTFS hard links.'
+    }
+    $env:npm_config_cache = Join-Path $mount 'stage4-cache'
+    $catalog = cargo run --locked --quiet -p stackrinse-cli -- storage --json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or @($catalog | Where-Object id -eq 'npm-content').Length -ne 0) {
+        throw 'Developer Storage did not refuse the NTFS mount alias.'
+    }
+    'Mounted-volume refusal, cross-volume rename refusal, and Developer Storage hard-link accounting passed on a disposable NTFS VHD.' |
         Add-Content $env:GITHUB_STEP_SUMMARY
 } finally {
     if (Test-Path -LiteralPath $image) {

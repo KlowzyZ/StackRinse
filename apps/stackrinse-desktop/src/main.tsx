@@ -617,7 +617,7 @@ function App() {
                   ) : null}
                 />
             )}
-            {screen === "Developer Storage" && <DeveloperStorage
+            {(screen === "Developer Storage" || storageLocations !== null) && <div hidden={screen !== "Developer Storage"}><DeveloperStorage
               locations={storageLocations}
               report={storageReport}
               busy={busy}
@@ -625,7 +625,7 @@ function App() {
               refresh={() => void loadStorageCatalog()}
               start={(selected, remember) => void scanStorage(selected, remember)}
               filterDrive={storageDrive}
-            />}
+            /></div>}
             {screen === "Projects" && <div className="projectStorageLink">
               <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>
             </div>}

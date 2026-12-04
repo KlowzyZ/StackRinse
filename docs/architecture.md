@@ -51,6 +51,14 @@ The settings document adds versioned locations with workspaces, monotonic IDs, p
 
 SQLite schema 2 adds scope metadata to bounded JSON payloads via a transactional version bump. Legacy snapshots retain their prior comparison keys. New fingerprints include normalized roots, mode, workspace or volume identities, rule and traversal versions, exclusions and protection preferences. A workspace rename keeps its identity. A changed drive letter or scope starts a distinct comparison series. Project-only rescans and cancelled scans are excluded from history.
 
+## Developer Storage
+
+The core has an explicit developer storage domain alongside the project scanner. The catalog maps supported environment overrides and platform defaults to bounded tool-owned subpaths. The renderer submits selected catalog identities and paths, which the core resolves again before measuring. Project and developer storage requests share the scan reservation, cancellation and throttled progress channel. Fresh storage reports have a separate session slot for export. The project plan builder only accepts project inventories.
+
+The global walker uses native metadata for filesystem boundaries and repeated hard-link identities. It keeps a bounded traversal stack and an identity set for observed multi-link files. Paths and entry lengths are aggregated into one observation per selected location. Counts and provenance identify partial measurements, policy skips and aliases. The inventory does not expose child paths. See the [accounting method and platform limits](developer-storage.md).
+
+Opt-in history stores global observations in the existing bounded JSON columns. Legacy payloads default to the project domain. The SQLite schema, settings and operation journal retain their existing formats. Complete global snapshots compare only against their own domain, identical versions, normalized exclusions and protections, and the same selected locations and observed root identities. Global exports use a distinct JSON kind and typed CSV rows while existing project export fields keep their meanings.
+
 ## Recovery Center and review state
 
 The desktop reads a fixed, separate recovery journal in the per-user local application data directory. The reader checks the journal format, SQLite integrity, event ownership and complete per-operation transition history within bounded limits. Corruption or a newer format stops projection. The screen shows recorded state and paths as text. The reader has no filesystem action or journal writer. A missing journal returns an empty state without creating storage. Fixture journals stay in test directories.

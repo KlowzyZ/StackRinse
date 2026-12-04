@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add an explicit Developer Storage catalog and measurement workflow for shared developer caches, dependency stores, toolchains and SDK components.
+- Count repeated hard links once within a selected measurement and report project and developer storage totals independently.
+- Add Developer Storage snapshots, compatible comparisons and separate JSON and CSV inventory records.
+- Recognize generated Meson/Ninja and conventional SwiftPM builds using producer evidence. Protect Godot editor caches that contain export signing state.
+
 ## 0.2.0-alpha.1
 
 - Add New scan with Windows volume selection, all-fixed-drive scans, temporary folders, and saved workspaces.
