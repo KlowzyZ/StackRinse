@@ -61,6 +61,8 @@ pub const PYTHON_BYTECODE: Rule = rule(
 );
 
 pub const RULES: &[Rule] = &[
+    rule("Meson", &["build", "builddir", "meson-build"], Evidence::All(&["meson-private/coredata.dat", "meson-info/meson-info.json", "build.ninja"]), "Build outputs", "Configure Meson and rebuild with the original toolchain and options. Preserve local edits and unpublished deliverables.", Cost::High),
+    rule("SwiftPM", &[".build"], Evidence::All(&["build.db", "workspace-state.json", "debug.yaml"]), "Build outputs", "Recreate the SwiftPM build with the original toolchain and dependency resolutions. Review editable checkouts and other local state.", Cost::High),
     rule("Godot", &[".godot"], Evidence::All(&[".gdignore", "imported/"]), "Editor caches", "Open the project in Godot to regenerate imports and cache data. Review editor-local state before rebuilding.", Cost::Medium),
     rule("Go", &["vendor"], Evidence::Any(&["modules.txt"]), "Dependencies", "Regenerate vendored dependencies with the project’s Go toolchain and module sources. Keep local vendor patches before rebuilding.", Cost::High),
     rule("CMake", &["build", "cmake-build-debug", "cmake-build-release"], Evidence::All(&["CMakeCache.txt", "CMakeFiles/"]), "Build outputs", "Reconfigure with the original CMake generator, toolchain and options, then rebuild. Local cache settings and custom outputs may be unique.", Cost::High),
@@ -92,6 +94,8 @@ fn manifest(name: &str) -> Option<&'static str> {
         "project.godot" => Some("Godot"),
         "CMakeLists.txt" => Some("CMake"),
         "Cargo.toml" => Some("Rust"),
+        "meson.build" => Some("Meson"),
+        "Package.swift" => Some("SwiftPM"),
         "pom.xml" => Some("Maven"),
         "build.gradle" | "build.gradle.kts" => Some("Gradle"),
         _ if [".csproj", ".fsproj", ".vbproj"]

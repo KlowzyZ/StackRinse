@@ -381,3 +381,76 @@ fn evidence_behind_a_linked_ancestor_is_refused() {
         .all(|project| project.candidates.is_empty()));
     assert!(dry_run(&report).candidates().is_empty());
 }
+
+#[test]
+fn meson_and_swiftpm_require_both_project_context_and_generated_tree_evidence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let cases: [(&str, &str, &str, &[&str]); 2] = [
+        (
+            "Meson",
+            "meson.build",
+            "builddir",
+            &[
+                "meson-private/coredata.dat",
+                "meson-info/meson-info.json",
+                "build.ninja",
+            ],
+        ),
+        (
+            "SwiftPM",
+            "Package.swift",
+            ".build",
+            &["build.db", "workspace-state.json", "debug.yaml"],
+        ),
+    ];
+    for (tool, manifest, directory, evidence) in cases {
+        let project = root.join(tool);
+        let artifact = project.join(directory);
+        fs::create_dir_all(&artifact).unwrap();
+        for marker in evidence {
+            let marker = artifact.join(marker);
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            fs::write(marker, b"synthetic test marker").unwrap();
+        }
+        assert!(inventory(&project, ScanOptions::default())
+            .projects
+            .is_empty());
+        fs::write(project.join(manifest), b"").unwrap();
+        let report = inventory(&project, ScanOptions::default());
+        let candidate = &report.projects[0].candidates[0];
+        assert_eq!(candidate.ecosystem, tool);
+        assert_eq!(candidate.classification, Classification::ReviewRequired);
+        for marker in evidence {
+            let path = artifact.join(marker);
+            fs::remove_file(&path).unwrap();
+            assert!(
+                inventory(&project, ScanOptions::default()).projects[0]
+                    .candidates
+                    .is_empty(),
+                "{tool} without {marker}"
+            );
+            fs::write(path, b"synthetic test marker").unwrap();
+        }
+    }
+}
+
+#[test]
+fn godot_signing_state_is_protected_and_excluded_from_measurement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::write(root.join("project.godot"), b"").unwrap();
+    fs::create_dir_all(root.join(".godot/imported")).unwrap();
+    fs::write(root.join(".godot/.gdignore"), b"").unwrap();
+    let cache = root.join(".godot/imported/fixture.cache");
+    let credentials = root.join(".godot/export_credentials.cfg");
+    fs::write(&cache, b"asset").unwrap();
+    fs::write(&credentials, b"test placeholder for sensitive editor state").unwrap();
+    let report = inventory(&root, ScanOptions::default());
+    let candidate = &report.projects[0].candidates[0];
+    assert_eq!(candidate.logical_bytes, 5);
+    assert_eq!(candidate.classification, Classification::Protected);
+    assert!(!candidate.size_complete);
+    assert!(stackrinse_core::dry_run(&report).candidates().is_empty());
+    assert!(credentials.is_file());
+}

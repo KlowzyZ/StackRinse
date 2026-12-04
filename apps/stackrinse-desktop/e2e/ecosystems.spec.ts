@@ -83,7 +83,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
     expect(calls).not.toContain("history_compare");
 
     await page.getByText("Scope and warnings", { exact: true }).click();
-    await expect(page.getByText(/Discovery rules v2/)).toBeVisible();
+    await expect(page.getByText(/Discovery rules v3/)).toBeVisible();
     await page.getByText("Storage breakdown", { exact: true }).click();
     await expect(
       page
