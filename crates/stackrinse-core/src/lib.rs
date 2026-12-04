@@ -1,4 +1,5 @@
 //! Read-only artifact inventory. Plans are snapshots, never deletion capabilities.
+pub mod insights;
 mod policy;
 pub mod recovery;
 mod rules;
@@ -115,6 +116,9 @@ pub struct Project {
     pub logical_bytes: u64,
     /// Most recent recognized manifest mtime, in Unix seconds.
     pub last_activity: Option<u64>,
+    /// Regular, non-linked lockfile names observed beside recognized manifests.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lockfiles: Vec<&'static str>,
     pub protected: bool,
     /// Mandatory project protection, independent of user preferences.
     pub boundary_reason: Option<String>,

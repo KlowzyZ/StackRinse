@@ -335,12 +335,23 @@ fn write_csv(output: &mut impl Write, source: Source, snapshot: &Snapshot) -> io
     }
     if let Some(projects) = &inventory.projects {
         for project in projects {
+            let mut facts = Vec::new();
+            if let Some(timestamp) = project.manifest_modified_unix_s {
+                facts.push(format!("Manifest modification Unix seconds {timestamp}"));
+            }
+            if !project.lockfiles.is_empty() {
+                facts.push(format!(
+                    "Observed lockfiles {}",
+                    project.lockfiles.join(" | ")
+                ));
+            }
             Row {
                 record: "project",
                 candidate_count: Some(project.candidate_count),
                 logical_bytes: Some(project.logical_bytes),
                 path: &project.path.to_string_lossy(),
                 ecosystem: &project.ecosystems.join(" | "),
+                message: &facts.join(" · "),
                 ..Row::default()
             }
             .write(output)?;

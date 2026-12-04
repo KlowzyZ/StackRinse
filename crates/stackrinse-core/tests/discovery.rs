@@ -731,3 +731,32 @@ fn unicode_basename_exclusion_prunes_discovery_and_candidate_contents() {
     assert_eq!(report.totals().logical_bytes, 2);
     assert!(dry_run(&report).candidates().is_empty());
 }
+
+#[test]
+fn lockfile_guidance_uses_regular_metadata_and_never_supplies_artifact_evidence() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    std::fs::write(root.join("package.json"), b"{}").unwrap();
+    std::fs::write(
+        root.join("pnpm-lock.yaml"),
+        b"synthetic content is not parsed",
+    )
+    .unwrap();
+    std::fs::write(root.join("yarn.lock"), b"excluded").unwrap();
+    std::fs::create_dir(root.join("package-lock.json")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("pnpm-lock.yaml"), root.join("bun.lock")).unwrap();
+    let report = stackrinse_core::scan(
+        &[root],
+        &stackrinse_core::ScanOptions {
+            exclusions: vec!["yarn.lock".into()],
+            ..Default::default()
+        },
+        &std::sync::atomic::AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert!(report.inventory_complete());
+    assert_eq!(report.projects[0].lockfiles, ["pnpm-lock.yaml"]);
+    assert!(report.projects[0].candidates.is_empty());
+}

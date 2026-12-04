@@ -98,6 +98,10 @@ struct Project {
     ecosystems: Vec<String>,
     logical_bytes: u64,
     candidate_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manifest_modified_unix_s: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lockfiles: Vec<String>,
 }
 
 type Breakdown = BTreeMap<String, u64>;
@@ -167,8 +171,42 @@ pub struct Comparison {
     ecosystems: Vec<BucketChange>,
     categories: Vec<BucketChange>,
     growth: Option<ProjectChanges>,
+    decline: Option<ProjectChanges>,
+    largest_three_share: Option<Concentration>,
+    storage_changes: Option<Vec<StorageChange>>,
     discovered: Option<ProjectChanges>,
     no_longer_observed: Option<ProjectChanges>,
+}
+
+#[derive(Serialize)]
+struct Concentration {
+    before_basis_points: u16,
+    after_basis_points: u16,
+}
+
+#[derive(Serialize)]
+struct StorageChange {
+    id: String,
+    label: String,
+    before: u64,
+    after: u64,
+}
+
+fn three_largest_share(projects: &[Project], total: u64) -> Option<u16> {
+    if total == 0 || total == u64::MAX {
+        return None;
+    }
+    let mut highest = [0u64; 3];
+    for project in projects {
+        if project.logical_bytes > highest[0] {
+            highest[0] = project.logical_bytes;
+            highest.sort_unstable();
+        }
+    }
+    Some(
+        (highest.into_iter().map(u128::from).sum::<u128>() * 10_000 / u128::from(total)).min(10_000)
+            as u16,
+    )
 }
 
 fn capped_text(value: &str, max: usize) -> String {
@@ -228,7 +266,12 @@ impl Snapshot {
             if let Some(projects_list) = &mut projects {
                 project_text_bytes = project_text_bytes.saturating_add(
                     project.path.as_os_str().len()
-                        + project.ecosystems.iter().map(String::len).sum::<usize>(),
+                        + project.ecosystems.iter().map(String::len).sum::<usize>()
+                        + project
+                            .lockfiles
+                            .iter()
+                            .map(|name| name.len())
+                            .sum::<usize>(),
                 );
                 if project_text_bytes > MAX_INVENTORY_BYTES / 2 {
                     projects = None;
@@ -238,6 +281,8 @@ impl Snapshot {
                         ecosystems: project.ecosystems.clone(),
                         logical_bytes: project.logical_bytes,
                         candidate_count: project.candidates.len(),
+                        manifest_modified_unix_s: project.last_activity,
+                        lockfiles: project.lockfiles.iter().map(ToString::to_string).collect(),
                     });
                 }
             }
@@ -425,12 +470,16 @@ impl ProjectChanges {
                 .unwrap_or(0)
                 .abs_diff(project.before.unwrap_or(0))
         };
-        projects.sort_unstable_by(|a, b| {
+        let order = |a: &ProjectChange, b: &ProjectChange| {
             magnitude(b)
                 .cmp(&magnitude(a))
                 .then_with(|| a.path.cmp(&b.path))
-        });
-        projects.truncate(DISPLAY_LIMIT);
+        };
+        if count > DISPLAY_LIMIT {
+            projects.select_nth_unstable_by(DISPLAY_LIMIT, order);
+            projects.truncate(DISPLAY_LIMIT);
+        }
+        projects.sort_unstable_by(order);
         Self { count, projects }
     }
 }
@@ -459,19 +508,64 @@ fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison> {
         ecosystems: bucket_changes(&before.inventory.ecosystems, &after.inventory.ecosystems),
         categories: bucket_changes(&before.inventory.categories, &after.inventory.categories),
         growth: None,
+        decline: None,
+        largest_three_share: None,
+        storage_changes: None,
         discovered: None,
         no_longer_observed: None,
     };
+    if let (Some(previous), Some(current)) = (&before.inventory.storage, &after.inventory.storage) {
+        let previous: BTreeMap<_, _> = previous
+            .iter()
+            .map(|row| (&row.location.key.id, row))
+            .collect();
+        let observed = |row: &Observation| row.logical_bytes.saturating_sub(row.duplicate_bytes);
+        let mut changes: Vec<_> = current
+            .iter()
+            .filter_map(|row| {
+                let earlier = observed(previous.get(&row.location.key.id)?);
+                let later = observed(row);
+                (earlier != later).then(|| StorageChange {
+                    id: row.location.key.id.clone(),
+                    label: format!("{} · {}", row.location.tool, row.location.label),
+                    before: earlier,
+                    after: later,
+                })
+            })
+            .collect();
+        changes.sort_unstable_by(|a, b| {
+            b.before
+                .abs_diff(b.after)
+                .cmp(&a.before.abs_diff(a.after))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        changes.truncate(DISPLAY_LIMIT);
+        comparison.storage_changes = Some(changes);
+    }
+    let before_total = before.summary.totals.logical_bytes;
+    let after_total = after.summary.totals.logical_bytes;
     if let (Some(before), Some(after)) = (&before.inventory.projects, &after.inventory.projects) {
+        comparison.largest_three_share = three_largest_share(before, before_total)
+            .zip(three_largest_share(after, after_total))
+            .map(|(before_basis_points, after_basis_points)| Concentration {
+                before_basis_points,
+                after_basis_points,
+            });
         let mut previous: BTreeMap<_, _> = before
             .iter()
             .map(|p| (p.path.as_path(), p.logical_bytes))
             .collect();
         let mut growth = Vec::new();
+        let mut decline = Vec::new();
         let mut discovered = Vec::new();
         for project in after {
             match previous.remove(project.path.as_path()) {
                 Some(bytes) if project.logical_bytes > bytes => growth.push(ProjectChange {
+                    path: project.path.clone(),
+                    before: Some(bytes),
+                    after: Some(project.logical_bytes),
+                }),
+                Some(bytes) if project.logical_bytes < bytes => decline.push(ProjectChange {
                     path: project.path.clone(),
                     before: Some(bytes),
                     after: Some(project.logical_bytes),
@@ -485,6 +579,7 @@ fn compare(before: &Snapshot, after: &Snapshot) -> Result<Comparison> {
             }
         }
         comparison.growth = Some(ProjectChanges::ranked(growth));
+        comparison.decline = Some(ProjectChanges::ranked(decline));
         comparison.discovered = Some(ProjectChanges::ranked(discovered));
         comparison.no_longer_observed = Some(ProjectChanges::ranked(
             previous
