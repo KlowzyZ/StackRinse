@@ -63,13 +63,7 @@ fn read(root: &Path) -> Result<JournalView> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(JournalView::default()),
         Err(_) => return Err(INVALID.into()),
     };
-    let linked = meta.file_type().is_symlink();
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        linked || meta.file_attributes() & 0x400 != 0
-    };
-    if linked || !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+    if !regular_journal(&meta) {
         return Err(INVALID.into());
     }
     #[cfg(unix)]
@@ -81,9 +75,14 @@ fn read(root: &Path) -> Result<JournalView> {
     // The fixture protocol uses a rollback journal. Reading a WAL database
     // can create shared-memory sidecars even with an SQLite read-only connection.
     let mut header = [0; 20];
-    fs::File::open(&path)
-        .and_then(|mut file| file.read_exact(&mut header))
+    let mut header_file = open_header(&path).map_err(|_| INVALID.to_owned())?;
+    if !regular_journal(&header_file.metadata().map_err(|_| INVALID.to_owned())?) {
+        return Err(INVALID.into());
+    }
+    header_file
+        .read_exact(&mut header)
         .map_err(|_| INVALID.to_owned())?;
+    drop(header_file);
     if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
         return Err(INVALID.into());
     }
@@ -102,11 +101,54 @@ fn read(root: &Path) -> Result<JournalView> {
     inspect(&tx).map_err(|_| INVALID.to_owned())
 }
 
+fn regular_journal(meta: &fs::Metadata) -> bool {
+    if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn open_header(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+        options.custom_flags(FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
 fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::error::Error>> {
     let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?;
     let app = db.pragma_query_value(None, "application_id", |r| r.get::<_, i64>(0))?;
     if version != JOURNAL_VERSION || app != JOURNAL_APPLICATION_ID {
         return Err("unrecognized journal".into());
+    }
+    let tables: i64 = db.query_row(
+        "SELECT count(*) FROM pragma_table_list
+         WHERE schema='main' AND type='table' AND name IN ('item','event')",
+        [],
+        |row| row.get(0),
+    )?;
+    if tables != 2 {
+        return Err("unrecognized journal structure".into());
     }
     let integrity: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
     if integrity != "ok" || db.prepare("PRAGMA foreign_key_check")?.exists([])? {
@@ -293,6 +335,18 @@ mod tests {
         fs::write(tmp.path().join(FILE_NAME), b"corrupt").unwrap();
         assert!(read(tmp.path()).is_err());
         assert_eq!(fs::read(tmp.path().join(FILE_NAME)).unwrap(), b"corrupt");
+    }
+
+    #[test]
+    fn refuses_views_instead_of_journal_tables() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = fixture(tmp.path());
+        db.execute_batch(
+            "ALTER TABLE event RENAME TO saved_event;
+             CREATE VIEW event AS SELECT * FROM saved_event;",
+        )
+        .unwrap();
+        assert!(read(tmp.path()).is_err());
     }
 
     #[test]
