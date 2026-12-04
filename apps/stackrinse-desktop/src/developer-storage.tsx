@@ -40,6 +40,10 @@ export type StorageReport = {
   completedAtMs?: number;
 };
 
+function locationCount(count: number) {
+  return count.toLocaleString() + (count === 1 ? " location" : " locations");
+}
+
 export function StorageOverview({ report, open }: {
   report: StorageReport | null; open: () => void;
 }) {
@@ -50,7 +54,7 @@ export function StorageOverview({ report, open }: {
     </header>
     {report ? <p className="prefHint">
       <strong>{bytes(report.unique_logical_bytes)}</strong> observed logical after link deduplication
-      {" · "}{report.observations.length} selected locations
+      {" · "}{locationCount(report.observations.length)} selected
       {!report.complete && " · Partial observation"}
     </p> : <p className="prefHint">Measure shared caches, dependency stores, and installed toolchains separately from project artifacts.</p>}
   </section>;
@@ -92,7 +96,7 @@ export function DeveloperStorage({
       <div>
         <span className="eyelabel">Observed logical after link deduplication</span>
         <strong>{bytes(report.unique_logical_bytes)}</strong>
-        <small>{report.observations.length} locations{!report.complete ? " · Partial observation" : ""}</small>
+        <small>{locationCount(report.observations.length)}{!report.complete ? " · Partial observation" : ""}</small>
       </div>
       <div>
         <p>Shared files can also appear in project inventories. These totals describe separate scopes.</p>
@@ -138,7 +142,10 @@ export function DeveloperStorage({
                   )} />
                   <span><strong>{item.tool} · {item.label}</strong><small>{classes[item.class]}</small></span>
                 </label>
-                <strong className="mono">{row?.covered_by ? "Covered" : row ? bytes(row.logical_bytes) : "Unmeasured"}</strong>
+                <div className="developerSize">
+                  <strong className="mono">{row?.covered_by ? "Covered" : row ? bytes(row.logical_bytes) : "Unmeasured"}</strong>
+                  {!!row?.incomplete && <small>Partial measurement</small>}
+                </div>
               </div>
               <p className="mono developerPath">{item.path}</p>
               <details>
@@ -155,7 +162,7 @@ export function DeveloperStorage({
       </section>
       <section className="panel scopePanel" aria-label="Developer storage scope">
         <span className="eyelabel">Measurement scope</span>
-        <strong>{currentSelection.length} {currentSelection.length === 1 ? "location" : "locations"}</strong>
+        <strong>{locationCount(currentSelection.length)}</strong>
         <p>Choose which locations to measure. Shared stores and installations are informational and stay outside cleanup review.</p>
         {changedSelection && <p className="locationProblem" role="alert">A selected location changed. Review the current catalog and select it again.</p>}
         <label className="rememberScope">

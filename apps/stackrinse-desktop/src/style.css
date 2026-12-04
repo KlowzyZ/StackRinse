@@ -1774,7 +1774,9 @@ select,
 .developerLocation label { cursor: pointer; }
 .developerLocationHead label span { display: grid; gap: 4px; }
 .developerLocationHead small { color: var(--muted); }
-.developerLocationHead > strong { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.developerSize { display: grid; gap: 4px; text-align: end; }
+.developerSize strong { color: var(--accent); font-size: 12px; white-space: nowrap; }
+.developerSize small { color: var(--warn); }
 .developerPath { color: var(--muted); margin: 8px 0; overflow-wrap: anywhere; font-size: 12px; }
 .developerLocation details { color: var(--muted); font-size: 12px; }
 .developerLocation summary { cursor: pointer; width: fit-content; }
