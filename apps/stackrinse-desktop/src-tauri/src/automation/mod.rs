@@ -288,6 +288,9 @@ pub(crate) async fn automation_run(
     session: State<'_, Session>,
     profile_id: Option<u64>,
 ) -> Result<Arc<Automation>> {
+    if session.closing.load(Ordering::Acquire) {
+        return Err("StackRinse is closing.".into());
+    }
     let now = now_ms();
     let config = store(&app)?;
     let initial = config.read()?.automation;

@@ -450,3 +450,21 @@ test("scan setup and overview details return to their invoking controls", async 
   await expect(row).toBeFocused();
   await expect.poll(() => page.locator("main").evaluate((main) => main.scrollTop)).toBe(top);
 });
+
+test("startup waits for settings and retries without exposing an internal path", async ({ page }) => {
+  let failed = true;
+  const commands = await connectDesktop(page, fixture, { settingsError: () => failed });
+  await page.goto("/");
+  const scan = page.getByRole("button", { name: "New scan", exact: true });
+  await expect(scan).toBeDisabled();
+  const notice = page.getByRole("alert");
+  await expect(notice).toContainText("couldn’t load local settings");
+  await expect(notice).not.toContainText("Fixture settings");
+  expect(commands.filter((command) => command === "get_settings")).toHaveLength(1);
+  expect(commands).not.toContain("automation_state");
+  failed = false;
+  await page.getByRole("button", { name: "Retry settings" }).click();
+  await expect(scan).toBeEnabled();
+  await expect(notice).toHaveCount(0);
+  expect(commands.filter((command) => command === "get_settings")).toHaveLength(2);
+});

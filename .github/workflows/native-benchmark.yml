@@ -1,0 +1,58 @@
+name: Native Linux desktop benchmark
+
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/native_desktop.py'
+      - '.github/workflows/native-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: '46171019346d638345897ee078c41a5198c8a04b'
+          path: stage6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/stackrinse-desktop/package-lock.json
+      - run: rustup update stable --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-desktop-benchmark
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth x11-utils
+      - name: Build both embedded applications
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          npm ci --prefix stage6/apps/stackrinse-desktop
+          npm run build --prefix stage6/apps/stackrinse-desktop
+          cargo build --manifest-path stage6/Cargo.toml --locked -p stackrinse-desktop --features custom-protocol
+          cp target/debug/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage6"
+          npm ci --prefix apps/stackrinse-desktop
+          npm run build --prefix apps/stackrinse-desktop
+          cargo build --locked -p stackrinse-desktop --features custom-protocol
+          cp target/debug/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage7"
+      - name: Measure fresh and reused profiles, idle resources and native close
+        run: |
+          xvfb-run -a dbus-run-session -- python3 benchmarks/native_desktop.py \
+            --baseline "$RUNNER_TEMP/stackrinse-stage6" --current "$RUNNER_TEMP/stackrinse-stage7" \
+            --output "$RUNNER_TEMP/native-desktop.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-benchmark
+          path: ${{ runner.temp }}/native-desktop.json

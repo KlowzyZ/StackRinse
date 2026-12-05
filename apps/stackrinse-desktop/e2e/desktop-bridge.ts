@@ -15,6 +15,7 @@ export async function connectDesktop(
   options: {
     waitForCancel?: boolean;
     rejectPreferences?: boolean;
+    settingsError?: () => boolean;
     cancelReady?: () => boolean;
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
     volumes?: VolumeInventory | (() => VolumeInventory);
@@ -123,7 +124,8 @@ export async function connectDesktop(
       commands.push(command);
       switch (command) {
         case "get_settings":
-          break;
+          if (options.settingsError?.()) throw Error("Fixture settings could not be read.");
+          return { ...settings, automation };
         case "list_volumes":
           return (typeof options.volumes === "function" ? options.volumes() : options.volumes) ?? { supported: false, volumes: [] };
         case "measure_containers":

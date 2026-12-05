@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Activity, ArrowRight, Bell, CalendarClock, CircleAlert, Clock3, Copy, FolderOpen, Pencil, Play, Plus, X } from "lucide-react";
+import { ArrowRight, Bell, CalendarClock, CircleAlert, Clock3, Copy, FolderOpen, Pencil, Play, Plus, X } from "lucide-react";
 import { bytes } from "./model";
 import { formatScanDate } from "./history-api";
 import { locationPath, type VolumeInventory, type VolumeSelection, type Workspace } from "./scan-model";
@@ -64,17 +64,6 @@ function profilePaths(profile: Profile): string[] {
   return profile.scope.kind === "drives" ? profile.scope.volumes.map((volume) => volume.root)
     : profile.bindings.map((binding) => locationPath(binding.path));
 }
-
-function MonitorSummary({ state, open }: { state: AutomationState; open: () => void }) {
-  const count = state.profiles.filter((profile) => profile.schedule?.enabled).length;
-  const alerts = state.alerts.filter((alert) => alert.active && !alert.dismissed).length;
-  if (!state.profiles.length && !alerts) return null;
-  return <section className="panel overviewInsightLink" aria-label="Automation status">
-    <div><Activity size={19} /><span><strong>Automation</strong><small>{count} active {count === 1 ? "schedule" : "schedules"} · {alerts} current {alerts === 1 ? "alert" : "alerts"} · App open only</small></span></div>
-    <button className="linkBtn" onClick={open}>Open Automation <ArrowRight size={14}/></button>
-  </section>;
-}
-export { MonitorSummary };
 
 function ProfileEditor({ profile, workspaces, volumes, busy, save, close }: {
   profile: Profile | null;

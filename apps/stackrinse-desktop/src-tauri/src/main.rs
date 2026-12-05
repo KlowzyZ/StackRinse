@@ -40,9 +40,21 @@ struct FreshScan {
 #[derive(Default)]
 struct Session {
     scan: Slot,
+    closing: AtomicBool,
     last_scan: Mutex<Option<FreshScan>>,
     opened_at_ms: i64,
     storage_scan: Mutex<Option<developer_storage::FreshStorage>>,
+}
+
+impl Session {
+    fn begin_shutdown(&self) {
+        self.closing.store(true, Ordering::Release);
+        if let Ok(active) = self.scan.lock() {
+            if let Some(scan) = active.as_ref().filter(|scan| scan.accepting_cancel) {
+                scan.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 fn lock<T>(value: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
@@ -157,6 +169,9 @@ fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, 
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut slot = lock(&session.scan)?;
+        if session.closing.load(Ordering::Acquire) {
+            return Err("StackRinse is closing.".into());
+        }
         if slot.is_some() {
             return Err("A scan is already running.".into());
         }
@@ -544,14 +559,40 @@ fn main() {
             history_set_retention,
             export_inventory
         ])
-        .run(tauri::generate_context!())
-        .expect("StackRinse could not start its desktop window");
+        .build(tauri::generate_context!())
+        .expect("StackRinse could not start its desktop window")
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { .. } => app.state::<Session>().begin_shutdown(),
+            tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    app.state::<Session>().begin_shutdown()
+                }
+                tauri::WindowEvent::Destroyed => app.exit(0),
+                _ => (),
+            },
+            _ => (),
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn shutdown_requests_cancellation_without_releasing_the_active_lease() {
+        let session = Session::default();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *session.scan.lock().unwrap() = Some(ActiveScan {
+            cancelled: cancelled.clone(),
+            accepting_cancel: true,
+        });
+        session.begin_shutdown();
+        session.begin_shutdown();
+        assert!(session.closing.load(Ordering::Acquire));
+        assert!(cancelled.load(Ordering::Relaxed));
+        assert!(session.scan.lock().unwrap().is_some());
+    }
 
     #[test]
     fn dry_run_intersects_selection_with_inventory_and_current_protection() {

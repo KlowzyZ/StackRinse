@@ -739,3 +739,16 @@ fn monitoring_cannot_compare_a_rebound_directory_at_the_same_path() {
         (4, Some(202))
     );
 }
+
+#[test]
+fn reading_an_empty_history_does_not_create_a_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let history = HistoryStore(directory.path().join("unused"));
+    let index = history.list().unwrap();
+    assert_eq!(index.retention, DEFAULT_RETENTION);
+    assert!(index.entries.is_empty());
+    assert!(!history.0.exists());
+
+    history.set_retention(10).unwrap();
+    assert_eq!(history.list().unwrap().retention, 10);
+}
