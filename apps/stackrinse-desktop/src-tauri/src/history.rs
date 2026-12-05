@@ -702,7 +702,17 @@ impl HistoryStore {
         compare(&before, &after)
     }
 
-    pub fn record(&self, mut snapshot: Snapshot) -> Result<()> {
+    pub fn record(&self, snapshot: Snapshot) -> Result<()> {
+        self.record_observation(snapshot, false).map(|_| ())
+    }
+
+    /// Keep the baseline selection and insertion in one transaction so a
+    /// concurrent delete cannot cause a mixed-scope growth calculation.
+    pub fn record_observation(
+        &self,
+        mut snapshot: Snapshot,
+        observe_growth: bool,
+    ) -> Result<(i64, Option<u64>)> {
         let summary = encode(&snapshot.summary, 16 * 1024)?;
         let inventory = match encode(&snapshot.inventory, MAX_INVENTORY_BYTES) {
             Ok(bytes) => bytes,
@@ -713,13 +723,34 @@ impl HistoryStore {
             Err(error) => return Err(error),
         };
 
+        let mut outcome = (0, None);
         self.update(|transaction| {
+            if observe_growth && snapshot.summary.complete {
+                let mut statement = sql(transaction.prepare(
+                    "SELECT summary FROM scans WHERE completed_at_ms < ?1 ORDER BY completed_at_ms DESC, id DESC LIMIT ?2",
+                ))?;
+                let mut rows = sql(statement.query(params![snapshot.summary.completed_at_ms, MAX_RETENTION]))?;
+                while let Some(row) = sql(rows.next())? {
+                    let older = decode_summary(sql(row.get_ref(0))?.as_blob().map_err(|error| error.to_string())?)?;
+                    let current = &snapshot.summary;
+                    if older.complete && older.domain == current.domain
+                        && older.discovery_rule_version == current.discovery_rule_version
+                        && older.traversal_policy_version == current.traversal_policy_version
+                        && older.scope_key == current.scope_key
+                    {
+                        outcome.1 = Some(older.totals.logical_bytes);
+                        break;
+                    }
+                }
+            }
             sql(transaction.execute(
                 "INSERT INTO scans (completed_at_ms, summary, inventory) VALUES (?1, ?2, ?3)",
                 params![snapshot.summary.completed_at_ms, summary, inventory],
             ))?;
+            outcome.0 = transaction.last_insert_rowid();
             prune(transaction, retention(transaction)?)
-        })
+        })?;
+        Ok(outcome)
     }
 
     pub fn remove(&self, id: i64) -> Result<()> {
