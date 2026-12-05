@@ -154,6 +154,7 @@ export function Overview({
   driveOverview,
   storageOverview,
   insightsLink,
+  automationLink,
 }: {
   report: Report | null;
   roots: number;
@@ -164,6 +165,7 @@ export function Overview({
   driveOverview: ReactNode;
   storageOverview: ReactNode;
   insightsLink: ReactNode;
+  automationLink: ReactNode;
   lastScan: string;
   busy: boolean;
   savedScan: ReactNode;
@@ -267,6 +269,7 @@ export function Overview({
         </section>
         {driveOverview}
         {insightsLink}
+        {automationLink}
         {storageOverview}
         {savedScan}
       </>
@@ -377,6 +380,7 @@ export function Overview({
       </section>
       {driveOverview}
       {insightsLink}
+        {automationLink}
       {storageOverview}
       {!!report.warnings.length && (
         <details className="panel issues">

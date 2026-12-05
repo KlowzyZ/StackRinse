@@ -1854,3 +1854,58 @@ button.insightRow:hover { color: var(--accent); background: transparent; }
 .insightMetrics > div { display: grid; gap: 5px; }
 .insightMetrics small { color: var(--muted); font-size: 12px; }
 @media (max-width: 740px) { .insightColumns { grid-template-columns: minmax(0, 1fr); } }
+
+.automationPage, .automationStack, .automationForm { display: grid; gap: 16px; }
+.automationStatus {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 12px; padding: 16px 18px;
+}
+.automationStatus > div { display: grid; gap: 5px; }
+.automationStatus strong { font-size: 21px; letter-spacing: -.025em; }
+.automationStatus p, .automationForm p, .profileRow p, .profileRow small, .runEvents small { color: var(--muted); margin: 0; font-size: 12px; }
+.automationColumns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.automationPanel .sectionHead h2, .automationEditor .sectionHead h2 { margin: 0; font: inherit; }
+.automationNotice { color: var(--warn); display: flex; align-items: center; gap: 7px; margin: 0; }
+.automationForm { padding: 16px 18px; }
+.automationFields { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.automationFields label { min-width: 0; }
+.automationForm label:not(.profileCheck) { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.automationForm input:not([type="checkbox"]), .automationForm select {
+  background: var(--inset); border: 1px solid var(--strong-line); border-radius: 6px; color: var(--text);
+  padding: 8px 9px; font: inherit; width: 100%; min-width: 0;
+}
+.automationForm input[type="checkbox"] { accent-color: var(--primary-fill); }
+.automationForm fieldset { border: 1px solid var(--line); border-radius: 7px; padding: 12px; margin: 0; min-width: 0; }
+.automationForm legend { color: var(--muted); font-size: 12px; padding-inline: 5px; }
+.profileSources { display: grid; gap: 8px; justify-items: start; }
+.profileCheck { display: flex; gap: 8px; align-items: start; font-size: 12px; }
+.profileCheck small { display: block; overflow-wrap: anywhere; color: var(--muted); }
+.profileFolder { display: flex; justify-content: space-between; gap: 10px; align-items: center; width: 100%; }
+.profileFolder span, .profileReview li, .profileRow li { overflow-wrap: anywhere; font: 12px/1.55 var(--mono); }
+.profileOptions { display: grid; align-content: center; gap: 7px; }
+.profileReview { border-inline-start: 2px solid var(--accent); padding: 0 12px; }
+.profileReview ul, .profileRow details ul { margin: 5px 0; padding-inline-start: 18px; }
+.automationActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.automationActions .linkBtn { padding-inline: 0; }
+.profileRow { display: grid; padding: 13px 16px; gap: 7px; border-bottom: 1px solid var(--line); }
+.profileRow:last-child { border-bottom: none; }
+.profileTitle { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+.profileTitle small { white-space: nowrap; color: var(--accent); }
+.profileRow h3 { font-size: 14px; margin: 0; overflow-wrap: anywhere; }
+.profileRow dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 1px 0; }
+.profileRow dt, .profileRow details { font-size: 12px; color: var(--muted); }
+.profileRow summary { width: fit-content; cursor: pointer; color: var(--accent); }
+.profileRow dd { margin: 3px 0 0; font-size: 12px; }
+.profileRemove { border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+.profileRemove p { margin-bottom: 7px; }
+.automationPrefs > summary { cursor: pointer; display: flex; gap: 8px; padding: 13px 15px; align-items: center; font-size: 13px; }
+.automationPrefs > summary svg:last-child { margin-left: auto; }
+.automationPrefs form > button { justify-self: start; }
+.runEvents { list-style: none; margin: 0; padding: 0; }
+.runEvents li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto auto; gap: 10px 16px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
+.runEvents li:last-child { border-bottom: 0; }
+.runEvents small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 930px) { .automationColumns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 590px) {
+  .automationFields, .runEvents li, .profileRow dl { grid-template-columns: minmax(0, 1fr); }
+}

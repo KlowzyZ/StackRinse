@@ -10,6 +10,7 @@ import {
   ArrowRight,
   ChevronRight,
   ChartNoAxesCombined,
+  CalendarClock,
   CircleAlert,
   ClipboardCheck,
   Database,
@@ -29,6 +30,7 @@ import { version } from "../package.json";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
 import { Overview } from "./overview";
+import { AutomationView, MonitorSummary, type AutomationState, type Edit as AutomationEdit } from "./automation";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
@@ -58,6 +60,7 @@ const navigation = [
   { name: "Developer Storage", icon: Database },
   { name: "Cleanup review", icon: ClipboardCheck },
   { name: "History", icon: History },
+  { name: "Automation", icon: CalendarClock },
   { name: "Recovery Center", icon: Archive },
   { name: "Settings", icon: Settings2 },
 ] as const;
@@ -69,6 +72,7 @@ const titles: Record<Screen, string> = {
   "Developer Storage": "Developer Storage",
   "Cleanup review": "Cleanup review",
   History: "Scan history",
+  Automation: "Automation",
   "Recovery Center": "Recovery Center",
   Settings: "Settings",
   "New scan": "New scan",
@@ -81,6 +85,7 @@ const subtitles: Partial<Record<Screen, string>> = {
   "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
   "Cleanup review": "Inspect the exact paths included in your dry run.",
   History: "Browse local snapshots and compare observed artifact sizes.",
+  Automation: "Reuse scan scopes, schedule read-only measurements, and review local storage alerts.",
   "Recovery Center": "Inspect recorded quarantine and restoration activity.",
   Settings: "Manage appearance, exclusions, and project protection.",
   "New scan": "Choose the drives or folders to inspect for development artifacts.",
@@ -109,6 +114,12 @@ function App() {
   const [storageDrive, setStorageDrive] = useState<string | null>(null);
   const [storageTool, setStorageTool] = useState<{ value: string } | null>(null);
   const [storageStale, setStorageStale] = useState(false);
+  const [automation, setAutomation] = useState<AutomationState | null>(null);
+  const [automationBusy, setAutomationBusy] = useState(false);
+  const [automationError, setAutomationError] = useState("");
+  const automationSequence = useRef(0);
+  const automationLock = useRef(false);
+  const lastPoll = useRef(-Infinity);
   const [focusedArtifact, setFocusedArtifact] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<number | null>(null);
   const detailsOrigin = useRef<"Projects" | "Storage Insights">("Projects");
@@ -205,6 +216,7 @@ function App() {
   const navigate = (s: Screen) => {
     setScreen(s);
     if (s === "History") void history.reload();
+    if (s === "Automation") void refreshAutomation();
     requestAnimationFrame(() => {
       heading.current?.focus();
       main.current?.scrollTo(0, 0);
@@ -289,6 +301,95 @@ function App() {
     navigate("Developer Storage");
     if (!storageLocations) void loadStorageCatalog();
   }
+  const refreshAutomation = useCallback(async () => {
+    if (!native || automationLock.current) return;
+    const request = ++automationSequence.current;
+    try {
+      const result = await invoke<AutomationState>("automation_state");
+      if (request === automationSequence.current) setAutomation(result);
+    } catch (error) {
+      if (request === automationSequence.current) setAutomationError(String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAutomation();
+    window.addEventListener("focus", refreshAutomation);
+    return () => window.removeEventListener("focus", refreshAutomation);
+  }, [refreshAutomation]);
+
+  async function editAutomation(edit: AutomationEdit) {
+    if (!native || automationLock.current || scanLock.current || settingLock.current) return false;
+    automationLock.current = true;
+    automationSequence.current++;
+    setAutomationBusy(true);
+    setAutomationError("");
+    try {
+      setAutomation(await invoke<AutomationState>("automation_edit", { edit }));
+      return true;
+    } catch (error) {
+      setAutomationError(String(error));
+      return false;
+    } finally {
+      automationLock.current = false;
+      setAutomationBusy(false);
+    }
+  }
+
+  const runAutomation = useCallback(async (profileId: number | null, scansLocations: boolean) => {
+    if (!native || automationLock.current || scanLock.current || settingLock.current) return;
+    automationLock.current = true;
+    automationSequence.current++;
+    setAutomationBusy(true);
+    setAutomationError("");
+    if (profileId === null) lastPoll.current = performance.now();
+    if (scansLocations) {
+      scanLock.current = true;
+      setProgress(null);
+      setElapsed(0);
+      setCancelling(false);
+      setScopeLabel("Profile locations");
+      setScanPhase("scanning");
+    }
+    try {
+      setAutomation(await invoke<AutomationState>("automation_run", { profileId }));
+      if (scansLocations) void history.reload();
+    } catch (error) {
+      setAutomationError(String(error));
+    } finally {
+      if (scansLocations) {
+        scanLock.current = false;
+        setScanPhase("idle");
+        setCancelling(false);
+      }
+      automationLock.current = false;
+      setAutomationBusy(false);
+    }
+  }, [history.reload]);
+
+  useEffect(() => {
+    if (!native || !automation || busy || automationBusy) return;
+    const nextProfile = Math.min(...automation.profiles.flatMap((profile) =>
+      profile.schedule?.enabled ? [profile.schedule.nextAtMs] : []
+    ));
+    const periodic = automation.alertPrefs.freeSpace || automation.alertPrefs.recovery;
+    const next = Math.min(automation.running ? 0 : nextProfile, periodic ? automation.nextCheckAtMs : Infinity);
+    if (!Number.isFinite(next)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let live = true;
+    function check() {
+      if (!live) return;
+      const until = Math.max(next - Date.now(), 15_000 - (performance.now() - lastPoll.current));
+      if (until > 0) {
+        timer = setTimeout(check, Math.min(until, 60_000));
+      } else {
+        void runAutomation(null, nextProfile <= Date.now() || !!automation?.running);
+      }
+    }
+    timer = setTimeout(check, Math.min(Math.max(0, next - Date.now()), 60_000));
+    return () => { live = false; clearTimeout(timer); };
+  }, [automation, automationBusy, busy, runAutomation]);
+
   async function scanContainers() {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
     scanLock.current = true;
@@ -649,6 +750,7 @@ function App() {
                   explore={explore}
                   driveOverview={driveOverview}
                   insightsLink={<section className="panel overviewInsightLink"><div><ChartNoAxesCombined size={19} /><span><strong>Storage Insights</strong><small>See concentrations, compatible changes, and where to investigate.</small></span></div><button className="linkBtn" onClick={() => navigate("Storage Insights")}>Explore insights <ArrowRight size={14} /></button></section>}
+                  automationLink={automation && <MonitorSummary state={automation} open={() => navigate("Automation")} />}
                   storageOverview={<StorageOverview report={storageReport} open={() => openStorage()} />}
                   lastScan={lastScan}
                   busy={busy}
@@ -694,6 +796,25 @@ function App() {
                 setFocusedArtifact(artifact ?? null);
               }}
               explore={(field, value) => explore({ field, value })}
+            />}
+            {screen === "Automation" && <AutomationView
+              state={automation}
+              workspaces={settings.workspaces ?? []}
+              volumes={volumes}
+              busy={busy || automationBusy}
+              error={native ? automationError : "Open the desktop app to manage local automation."}
+              edit={editAutomation}
+              run={(id) => void runAutomation(id, true)}
+              history={(id) => { setHistoryTarget(id); navigate("History"); }}
+              openEvidence={(kind, id) => {
+                if (kind === "recovery") navigate("Recovery Center");
+                else if (kind === "free_space") {
+                  void loadDrives();
+                  navigate("Overview");
+                  requestAnimationFrame(() => document.querySelector(".driveOverview")?.scrollIntoView());
+                } else if (kind === "failure") document.getElementById("runs-heading")?.scrollIntoView();
+                else { setHistoryTarget(id); navigate("History"); }
+              }}
             />}
             {screen === "Projects" && <div className="projectStorageLink">
               <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>

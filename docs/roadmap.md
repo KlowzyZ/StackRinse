@@ -27,3 +27,7 @@ Measure traversal performance and memory on documented fixtures. Exercise packag
 ## After Scan Experience 2.0
 
 Qualify the portable build on Windows HDD and NVMe workloads, standard-user NTFS restrictions, disconnected removable storage, folder-mounted volumes, and provider-specific cloud placeholders. Use those results to refine preview accuracy and performance. Continue independent cleanup safety work and evaluate platform-native volume discovery for Linux and macOS.
+
+### Automation qualification
+
+Qualify native foreground and opt-in tray lifecycle on Windows and macOS before adding local OS notifications or monitoring outside the open window. Expand portable capacity observation only with stable volume identity. Docker Desktop and persistent container trends require isolated desktop daemons and proof that identity distinguishes restart, replacement, and cloned data roots. [Automation](automation.md) · [Container storage](container-storage.md)

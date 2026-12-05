@@ -78,6 +78,21 @@ jobs:
           assert len(results) == 1 and results[0]["ecosystem"] == "SwiftPM", results
           assert results[0]["logical_bytes"] > 0, results
           PYTHON
+      - name: Check Windows runner for a Docker Desktop installation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $desktop = Join-Path $env:ProgramFiles 'Docker/Docker/Docker Desktop.exe'
+          Write-Output "Docker Desktop executable present: $(Test-Path -LiteralPath $desktop)"
+      - name: Check macOS runner for a Docker Desktop installation
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ -d /Applications/Docker.app ]]; then
+            printf '%s\n' 'Docker Desktop application present'
+          else
+            printf '%s\n' 'Docker Desktop application absent'
+          fi
       - name: Qualify local Docker storage against an isolated Linux runner daemon
         if: runner.os == 'Linux'
         env:
@@ -111,4 +126,5 @@ jobs:
             ${{ runner.temp }}/native-developer-storage.png
             ${{ runner.temp }}/native-container-storage.png
             ${{ runner.temp }}/native-storage-insights.png
+            ${{ runner.temp }}/native-automation.png
           retention-days: 7
