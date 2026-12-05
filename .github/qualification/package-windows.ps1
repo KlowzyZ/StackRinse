@@ -26,8 +26,10 @@ $exe = $installed[0].FullName
 foreach ($name in @('LICENSE', 'THIRD-PARTY-NOTICES.txt', 'BUILD.txt')) {
     if (-not (Test-Path (Join-Path $destination $name))) { throw "Package notice missing: $name" }
 }
-$original = 'target/x86_64-pc-windows-msvc/release/stackrinse-desktop.exe'
-if ((Get-FileHash $exe).Hash -ne (Get-FileHash $original).Hash) { throw 'Installed executable differs from the packaged binary.' }
+node .github/release/verify-embedded.mjs "target/$env:TARGET/release" apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico $exe
+if ($LASTEXITCODE -ne 0 -or (Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') {
+    throw 'The installed executable did not pass unsigned package integrity verification.'
+}
 
 New-Item -ItemType Directory -Path $config,$data | Out-Null
 $legacy = Join-Path $config 'settings.json'

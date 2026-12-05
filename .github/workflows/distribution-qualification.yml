@@ -9,6 +9,11 @@ on:
       - 'apps/stackrinse-desktop/src-tauri/tauri*.json'
       - 'Cargo.lock'
   workflow_dispatch:
+    inputs:
+      live_release_check:
+        description: Run the Windows HTTPS probe against the official public release feed
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -130,6 +135,14 @@ jobs:
           sudo dpkg -r "$name"
           [[ ! -e "$binary" ]]
           trap - EXIT
+      - name: Verify live official release discovery on Windows
+        if: runner.os == 'Windows' && inputs.live_release_check
+        shell: bash
+        run: |
+          output="$RUNNER_TEMP/release-feed-test.txt"
+          cargo test --locked --release --target "$TARGET" -p stackrinse-desktop --features custom-protocol \
+            release_feed::tests::reads_the_real_public_release_without_credentials -- --ignored | tee "$output"
+          grep -F 'test release_feed::tests::reads_the_real_public_release_without_credentials ... ok' "$output"
       - name: Verify macOS application bundle and read-only disk image
         if: runner.os == 'macOS'
         shell: bash
