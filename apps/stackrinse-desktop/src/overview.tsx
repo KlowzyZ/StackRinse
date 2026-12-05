@@ -152,6 +152,7 @@ export function Overview({
   busy,
   savedScan,
   driveOverview,
+  openDeveloperStorage,
   storageOverview,
   insightsLink,
   automationLink,
@@ -163,6 +164,7 @@ export function Overview({
   open: (p: Project, source?: HTMLButtonElement) => void;
   explore: (filter?: ChartFilter) => void;
   driveOverview: ReactNode;
+  openDeveloperStorage: () => void;
   storageOverview: ReactNode;
   insightsLink: ReactNode;
   automationLink: ReactNode;
@@ -234,7 +236,10 @@ export function Overview({
                 ? "Your inventory will appear here when the scan finishes."
                 : "Choose a drive, folder, or saved workspace to find dependencies, build outputs, and development caches."}
             </p>
-            {!scanning && scanAction}
+            {!scanning && <div className="introActions">
+              {scanAction}
+              <button className="linkBtn" onClick={openDeveloperStorage}>Explore developer storage <ArrowRight size={14} /></button>
+            </div>}
             <span className="introStatus">
               {scanning ? "Scan in progress" : "Awaiting first scan"}
             </span>

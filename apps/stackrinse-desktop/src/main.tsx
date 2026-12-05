@@ -782,6 +782,7 @@ function App() {
                   open={open}
                   explore={explore}
                   driveOverview={driveOverview}
+                  openDeveloperStorage={() => openStorage()}
                   insightsLink={<section className="panel overviewInsightLink"><div><ChartNoAxesCombined size={19} /><span><strong>Storage Insights</strong><small>See concentrations, compatible changes, and where to investigate.</small></span></div><button className="linkBtn" onClick={() => navigate("Storage Insights")}>Explore insights <ArrowRight size={14} /></button></section>}
                   automationLink={automation && <MonitorSummary state={automation} open={() => navigate("Automation")} />}
                   storageOverview={(report || storageReport) && <StorageOverview report={storageReport} open={() => openStorage()} />}
