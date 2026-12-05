@@ -142,3 +142,18 @@ Process creation was below the Linux clock's 10 ms resolution in most samples. C
 Initial production JavaScript decreased from 111.89 kB to 99.52 kB compressed. Counting the secondary view chunks brings the Stage 7 aggregate to 117.68 kB. The smaller initial program trades a modest increase in total JavaScript for route-specific loading.
 
 The same harness measures a scan from the native workspace controls after the warm idle sample. It uses 500 disposable projects and 30,000 generated payload files. The interval includes the inventory scan, history write, IPC and rendering. Reported native host and WebKit RSS peaks are samples taken during that interval and can miss shorter allocation spikes.
+
+### Final product build
+
+| Paired native Linux measurement | Stage 6 | Stage 7 |
+| --- | ---: | ---: |
+| Interactive controls, fresh profile | 989 ms | 977 ms |
+| Interactive controls, warm profile | 966 ms | 967 ms |
+| Native workspace scan through rendered inventory | 178 ms | 164 ms |
+| Sampled active Rust host RSS | 183.5 MiB | 183.0 MiB |
+| Sampled active WebKit descendant RSS | 461.1 MiB | 454.9 MiB |
+| Warm idle Rust host RSS | 181.1 MiB | 180.1 MiB |
+| Warm idle WebKit descendant RSS | 417.0 MiB | 411.8 MiB |
+| Enabled idle WebKit descendant RSS | 421.7 MiB | 398.8 MiB |
+
+Three paired measurements used the same hosted WebKitGTK configuration. Median Rust host idle CPU was below the 10 ms sampling resolution in every condition. The WebKit process tree recorded a median 0.12% of one core with the warm app idle and 0.37% with the recovery check enabled in both revisions. Native startup was near one second in both builds. The earlier candidate run had a higher warm WebKit RSS median, so the two runs together do not establish a consistent warm memory improvement. Each sample passed normal process exit. [Final paired run and raw observations](https://github.com/KlowzyZ/StackRinse/actions/runs/47533527102)
