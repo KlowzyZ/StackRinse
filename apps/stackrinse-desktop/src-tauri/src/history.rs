@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 const APPLICATION_ID: i64 = 0x5352_494e;
 const DEFAULT_RETENTION: u32 = 50;
 const MAX_RETENTION: u32 = 100;

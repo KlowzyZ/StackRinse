@@ -179,7 +179,12 @@ fn recovery_is_unavailable_at_production_entry_points() {
             "history_remove",
             "history_clear",
             "history_set_retention",
-            "export_inventory"
+            "export_inventory",
+            "check_for_updates",
+            "set_update_channel",
+            "open_release_page",
+            "diagnostics_preview",
+            "export_diagnostics"
         ]
     );
 }

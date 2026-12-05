@@ -1,9 +1,10 @@
-name: Native Linux desktop benchmark
+name: Optimized desktop benchmark
 
 on:
   pull_request:
     paths:
       - 'benchmarks/native_desktop.py'
+      - 'benchmarks/native_windows.ps1'
       - '.github/workflows/native-benchmark.yml'
   workflow_dispatch:
 
@@ -20,22 +21,24 @@ jobs:
     timeout-minutes: 35
     env:
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: '46171019346d638345897ee078c41a5198c8a04b'
-          path: stage6
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: '848b7a617c65e9aab37ee3e4310282ea07e5d0cc'
+          path: stage7
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/stackrinse-desktop/package-lock.json
-      - run: rustup update stable --no-self-update && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+      - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: native-desktop-benchmark
+          shared-key: native-desktop-release-benchmark
       - name: Install native test dependencies
         run: |
           sudo apt-get update
@@ -43,20 +46,68 @@ jobs:
       - name: Build both embedded applications
         run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
-          npm ci --prefix stage6/apps/stackrinse-desktop
-          npm run build --prefix stage6/apps/stackrinse-desktop
-          cargo build --manifest-path stage6/Cargo.toml --locked -p stackrinse-desktop --features custom-protocol
-          cp target/debug/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage6"
+          npm ci --prefix stage7/apps/stackrinse-desktop
+          npm run build --prefix stage7/apps/stackrinse-desktop
+          cargo build --manifest-path stage7/Cargo.toml --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage7"
           npm ci --prefix apps/stackrinse-desktop
           npm run build --prefix apps/stackrinse-desktop
-          cargo build --locked -p stackrinse-desktop --features custom-protocol
-          cp target/debug/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage7"
+          cargo build --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop "$RUNNER_TEMP/stackrinse-stage8"
+          wc -c "$RUNNER_TEMP/stackrinse-stage7" "$RUNNER_TEMP/stackrinse-stage8"
+          dpkg-query -W libwebkit2gtk-4.1-0
       - name: Measure fresh and reused profiles, idle resources and native close
         run: |
           xvfb-run -a dbus-run-session -- python3 benchmarks/native_desktop.py \
-            --baseline "$RUNNER_TEMP/stackrinse-stage6" --current "$RUNNER_TEMP/stackrinse-stage7" \
+            --baseline "$RUNNER_TEMP/stackrinse-stage7" --current "$RUNNER_TEMP/stackrinse-stage8" \
             --output "$RUNNER_TEMP/native-desktop.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-desktop-benchmark
           path: ${{ runner.temp }}/native-desktop.json
+
+  benchmark-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: '848b7a617c65e9aab37ee3e4310282ea07e5d0cc'
+          path: stage7
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/stackrinse-desktop/package-lock.json
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: native-desktop-release-benchmark
+      - name: Build both embedded Windows applications
+        shell: bash
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          npm ci --prefix stage7/apps/stackrinse-desktop
+          npm run build --prefix stage7/apps/stackrinse-desktop
+          cargo build --manifest-path stage7/Cargo.toml --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop.exe "$RUNNER_TEMP/stackrinse-stage7.exe"
+          npm ci --prefix apps/stackrinse-desktop
+          npm run build --prefix apps/stackrinse-desktop
+          cargo build --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop.exe "$RUNNER_TEMP/stackrinse-stage8.exe"
+      - name: Measure UI Automation readiness and private memory
+        shell: powershell
+        run: |
+          benchmarks/native_windows.ps1 -Baseline "$env:RUNNER_TEMP/stackrinse-stage7.exe" `
+            -Current "$env:RUNNER_TEMP/stackrinse-stage8.exe" -Output "$env:RUNNER_TEMP/native-windows.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-windows-benchmark
+          path: ${{ runner.temp }}/native-windows.json

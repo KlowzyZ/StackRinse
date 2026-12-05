@@ -41,7 +41,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth xdotool
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Install desktop dependencies
@@ -138,4 +138,5 @@ jobs:
             ${{ runner.temp }}/native-container-storage.png
             ${{ runner.temp }}/native-storage-insights.png
             ${{ runner.temp }}/native-automation.png
+            ${{ runner.temp }}/native-diagnostics.png
           retention-days: 7

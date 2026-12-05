@@ -45,9 +45,10 @@ def descendants(pid, table):
         group = expanded
 
 
-def resources(pid):
+def resources(pid, detailed=False):
     table = processes()
     values = {"host_rss_kib": 0, "webview_tree_rss_kib": 0, "cpu_ticks": {}, "processes": []}
+    memory = {"host": [], "webview_tree": []}
     for child in sorted(descendants(pid, table) & table.keys()):
         _, cpu, start = table[child]
         try:
@@ -60,7 +61,31 @@ def resources(pid):
             values[key] += int(rss[1])
         values["cpu_ticks"][f"{child}:{start}"] = cpu
         values["processes"].append(child)
+        if detailed:
+            try:
+                fields = dict(re.findall(r"^(Pss|Private_Clean|Private_Dirty|Private_Hugetlb):\s+(\d+) kB",
+                                         Path(f"/proc/{child}/smaps_rollup").read_text(), re.M))
+                pss = int(fields["Pss"])
+                private = int(fields["Private_Clean"]) + int(fields["Private_Dirty"]) + int(fields.get("Private_Hugetlb", "0"))
+                memory["host" if child == pid else "webview_tree"].append((pss, private))
+            except (OSError, KeyError):
+                memory["host" if child == pid else "webview_tree"].append(None)
+    if detailed:
+        for name, rows in memory.items():
+            for index, metric in enumerate(("pss", "private")):
+                values[f"{name}_{metric}_kib"] = sum(row[index] for row in rows) if rows and all(row is not None for row in rows) else None
+        for metric in ("pss", "private"):
+            host = values[f"host_{metric}_kib"]
+            children = values[f"webview_tree_{metric}_kib"]
+            values[f"whole_tree_{metric}_kib"] = host + children if host is not None and children is not None else None
     return values
+
+
+def cpu_ticks(initial, final, pid):
+    common = initial["cpu_ticks"].keys() & final["cpu_ticks"].keys()
+    deltas = {key: final["cpu_ticks"][key] - initial["cpu_ticks"][key] for key in common}
+    host = sum(ticks for key, ticks in deltas.items() if key.startswith(f"{pid}:"))
+    return host, sum(deltas.values()) - host
 
 
 def native_close():
@@ -121,7 +146,7 @@ def active_inventory(evaluate, pid):
     native.wait_for(lambda: evaluate('return !!document.querySelector(".scopePanel")'), "Scan setup did not open")
     evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Saved Workspaces").click()')
     native.wait_for(lambda: evaluate('return !!document.querySelector(".workspaceChoice input")'), "Fixture workspace did not load")
-    evaluate('document.querySelector(".workspaceChoice input").click()')
+    evaluate('document.querySelector(".workspaceChoice input:not(:checked)")?.click()')
     native.wait_for(lambda: evaluate('return !!document.querySelector(".scopePanel .primary:enabled")'), "Fixture workspace was not ready")
 
     initial = resources(pid)
@@ -140,17 +165,20 @@ def active_inventory(evaluate, pid):
             counts = evaluate('return Array.from(document.querySelectorAll(".metrics dd"), node => node.textContent.trim()).slice(0, 2)')
             if counts != [str(SCAN_PROJECTS)] * 2:
                 raise RuntimeError(f"Unexpected native fixture inventory: {counts}")
+            host_ticks, webview_ticks = cpu_ticks(initial, resources(pid), pid)
             return {
                 "active_inventory_ms": (time.perf_counter() - started) * 1000,
                 "active_peak_host_rss_kib": host_peak,
                 "active_peak_webview_tree_rss_kib": child_peak,
                 "active_rss_samples": samples,
+                "active_host_cpu_ms": 1000 * host_ticks / TICKS,
+                "active_webview_cpu_ms": 1000 * webview_ticks / TICKS,
             }
         time.sleep(0.02)
     raise RuntimeError("The native fixture scan did not render a complete inventory")
 
 
-def measure(binary, profile, enabled, workload):
+def measure(binary, profile, enabled, workload, repeats):
     settings = profile / "config/dev.klowzy.stackrinse/settings.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     config = {"appearance": "dark"}
@@ -203,16 +231,22 @@ def measure(binary, profile, enabled, workload):
         initial = resources(pid)
         idle_start = time.perf_counter()
         time.sleep(8)
-        final = resources(pid)
+        final = resources(pid, detailed=True)
         idle_s = time.perf_counter() - idle_start
-        cpu_delta = {key: max(0, ticks - initial["cpu_ticks"].get(key, 0))
-                     for key, ticks in final["cpu_ticks"].items()}
-        host_cpu = cpu_delta.get(f"{pid}:{table[pid][2]}", 0)
-        child_cpu = sum(cpu_delta.values()) - host_cpu
+        host_cpu, child_cpu = cpu_ticks(initial, final, pid)
         next_check = json.loads(settings.read_text()).get("automation", {}).get("nextCheckAtMs", 0)
         if enabled and next_check < int(time.time() * 1000) + 60_000:
             raise RuntimeError("The opted-in foreground recovery check did not run")
         active = active_inventory(evaluate, pid) if workload is not None else {}
+        if workload is not None:
+            for _ in range(repeats):
+                for view in ("Projects", "Overview"):
+                    evaluate(f'''document.querySelector('nav button[title="{view}"]').click()''')
+                    native.wait_for(lambda: evaluate(f'''return document.querySelector('nav button[title="{view}"]')?.getAttribute('aria-current') === 'page' '''), f"{view} did not open")
+                active_inventory(evaluate, pid)
+            time.sleep(2)
+            retained = resources(pid, detailed=True)
+            active.update({f"after_{key}": value for key, value in retained.items() if key.endswith(("_rss_kib", "_pss_kib", "_private_kib"))})
         observed = set(resources(pid)["processes"])
         native_close()
         native.wait_for(lambda: not observed.intersection(processes()), "Native host or webview survived normal close")
@@ -226,6 +260,7 @@ def measure(binary, profile, enabled, workload):
             "host_idle_cpu_percent_of_one_core": 100 * host_cpu / TICKS / idle_s,
             "webview_idle_cpu_percent_of_one_core": 100 * child_cpu / TICKS / idle_s,
             "idle_seconds": idle_s,
+            **{f"idle_{key}": value for key, value in final.items() if key.endswith(("_pss_kib", "_private_kib"))},
             "normal_close_exited": True,
             **active,
         }
@@ -243,10 +278,11 @@ def main():
     parser.add_argument("--current", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--repeats", type=int, default=4, help="Additional scans and route trips per warm sample")
     args = parser.parse_args()
-    if args.runs < 1:
-        parser.error("--runs must be positive")
-    binaries = {"stage6": args.baseline.resolve(strict=True), "stage7": args.current.resolve(strict=True)}
+    if args.runs < 1 or args.repeats < 0:
+        parser.error("--runs must be positive and --repeats nonnegative")
+    binaries = {"baseline": args.baseline.resolve(strict=True), "current": args.current.resolve(strict=True)}
     samples = {key: {"fresh_profile": [], "warm_profile": [], "enabled_idle": []} for key in binaries}
     with tempfile.TemporaryDirectory(prefix="stackrinse-native-perf-") as directory:
         root = Path(directory)
@@ -259,7 +295,7 @@ def main():
                 for scenario, enabled in (("fresh_profile", False), ("warm_profile", False), ("enabled_idle", True)):
                     print(f"{key} {scenario} sample {i + 1}", flush=True)
                     active = workload if scenario == "warm_profile" else None
-                    samples[key][scenario].append(measure(binaries[key], profile, enabled, active))
+                    samples[key][scenario].append(measure(binaries[key], profile, enabled, active, args.repeats))
     medians = {}
     for key, scenarios in samples.items():
         medians[key] = {}
@@ -270,7 +306,7 @@ def main():
             }
     args.output.write_text(json.dumps({"samples": samples, "medians": medians,
                                       "clock_ticks_per_second": TICKS, "scan_projects": SCAN_PROJECTS,
-                                      "files_per_project": FILES_PER_PROJECT}, indent=2))
+                                      "files_per_project": FILES_PER_PROJECT, "repeats_per_warm_sample": args.repeats}, indent=2))
     print(json.dumps(medians, indent=2))
 
 

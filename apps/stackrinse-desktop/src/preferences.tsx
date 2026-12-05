@@ -7,7 +7,7 @@ import {
   Shield,
   SlidersHorizontal,
 } from "lucide-react";
-import { version } from "../package.json";
+import { DistributionSettings } from "./distribution";
 import type { Settings } from "./model";
 
 export function Preferences({
@@ -16,6 +16,8 @@ export function Preferences({
   openHistory,
   unprotect,
   save,
+  saveReleaseChannel,
+  native,
   busy,
 }: {
   settings: Settings;
@@ -23,6 +25,8 @@ export function Preferences({
   openHistory: () => void;
   unprotect: (s: string) => void;
   save: (appearance: Settings["appearance"], names: string[]) => Promise<boolean>;
+  saveReleaseChannel: (includePrerelease: boolean) => Promise<boolean>;
+  native: boolean;
   busy: boolean;
 }) {
   const [draft, setDraft] = useState("");
@@ -127,18 +131,7 @@ export function Preferences({
       <section className="panel">
         <header className="sectionHead"><div>Scan history</div><button onClick={openHistory}>Manage retention</button></header>
       </section>
-      <section className="panel">
-        <header className="sectionHead">
-          <div>About StackRinse</div>
-        </header>
-        <div className="prefRow">
-          <span>Clean builds. Keep code.</span>
-          <span className="mono">{version} · MIT · by KLOWZY</span>
-        </div>
-        <p className="prefHint">
-          Cleanup is limited to dry-run review in this build.
-        </p>
-      </section>
+      <DistributionSettings native={native} busy={busy} includePrerelease={settings.includePrereleaseUpdates ?? false} saveChannel={saveReleaseChannel} />
     </div>
   );
 }
