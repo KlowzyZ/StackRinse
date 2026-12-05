@@ -48,9 +48,11 @@ Ubuntu 24.04 under Xvfb with WebKitGTK 2.52.6, from three alternating samples pe
 | --- | ---: | ---: |
 | Interactive controls, fresh profile | 1,207 ms | 1,007 ms |
 | Interactive controls, warm profile | 1,003 ms | 993 ms |
+| Warm process creation to WebKit navigation origin | 735 ms | 738 ms |
+| Warm navigation to first contentful paint | 120 ms | 119 ms |
 | Warm host RSS / WebKit tree summed RSS | 175.5 / 399.2 MiB | 175.2 / 399.1 MiB |
 | Warm host PSS / WebKit tree PSS | 100.4 / 295.3 MiB | 99.8 / 295.0 MiB |
-| Warm whole-tree PSS / private resident | 397.2 / 300.9 MiB | 396.5 / 300.2 MiB |
+| Warm whole-tree PSS / private resident | 397.1 / 300.9 MiB | 396.5 / 300.2 MiB |
 | Enabled idle whole-tree PSS / private resident | 392.5 / 297.4 MiB | 393.1 / 297.9 MiB |
 | Warm host / WebKit tree idle CPU, one-core basis | Below resolution / 0.12% | Below resolution / 0.12% |
 | Enabled host / WebKit tree idle CPU, one-core basis | 0.12% / 0.50% | Below resolution / 0.25% |
@@ -61,7 +63,7 @@ Ubuntu 24.04 under Xvfb with WebKitGTK 2.52.6, from three alternating samples pe
 | After repeated scans and navigation, private resident | 407.3 MiB | 425.0 MiB |
 | Executable bytes | 17,848,640 | 18,083,744 |
 
-WebKit accounts for most of the resident memory and the measured 19.3 MiB post-repeat PSS increase. The host's post-repeat PSS changed from 105.1 to 104.7 MiB. Idle and the first active scan were near parity. A separate [unchanged-code control](https://github.com/KlowzyZ/StackRinse/actions/runs/47576241855) put the Stage 7 post-repeat samples between 513.4 and 520.6 MiB and moved the same-workload candidate median in the opposite direction. These results identify the repeat-workload cost and the process group responsible. They do not resolve causation or establish a leak. Native renderer allocation tracing and longer repeated-scan runs are still needed. One baseline fresh-profile launch took 3.09 s, so the fresh-profile median should not be interpreted as a repeatable startup gain.
+WebKit accounts for most of the resident memory and the measured 19.3 MiB post-repeat PSS increase. The host's post-repeat PSS changed from 105.1 to 104.7 MiB. Idle and the first active scan were near parity. A separate [unchanged-code control](https://github.com/KlowzyZ/StackRinse/actions/runs/47576241855) put the Stage 7 post-repeat samples between 513.4 and 520.6 MiB and moved the same-workload candidate median in the opposite direction. These results identify the repeat-workload cost and the process group responsible. They do not resolve causation or establish a leak. The second run of the same integrated binaries measured 505.4 → 510.6 MiB after repeats and 392.7 → 395.6 MiB at warm idle. The post-repeat ranges overlapped in the rerun (503.3–522.3 MiB and 507.9–519.0 MiB). Its warm readiness went from 954 to 962 ms, reversing the small change in the first run, and the active scan went from 194 to 205 ms with overlapping ranges. Native renderer allocation tracing and longer repeated-scan runs are still needed. One baseline fresh-profile launch took 3.09 s, so the fresh-profile result does not establish a startup gain. Process creation was below the 10 ms Linux sampling resolution and the navigation boundary includes host and webview initialization. [First paired run](https://github.com/KlowzyZ/StackRinse/actions/runs/47578473512/attempts/1) · [Linux repeat](https://github.com/KlowzyZ/StackRinse/actions/runs/47578473512/attempts/2)
 
 ## Optimized Windows desktop
 
