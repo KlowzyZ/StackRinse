@@ -1,6 +1,16 @@
-# StackRinse
+<p align="center">
+  <img src="apps/stackrinse-desktop/src-tauri/icons/128x128.png" alt="" width="72" height="72">
+</p>
 
-**Clean builds. Keep code.**
+<h1 align="center">StackRinse</h1>
+
+<p align="center"><strong>Clean builds. Keep code.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/KlowzyZ/StackRinse/actions/workflows/checks.yml?query=branch%3Amain"><img src="https://github.com/KlowzyZ/StackRinse/actions/workflows/checks.yml/badge.svg?branch=main" alt="StackRinse checks on main"></a>
+  <a href="https://github.com/KlowzyZ/StackRinse/releases"><img src="https://img.shields.io/badge/release-public_alpha-157F69" alt="Release: public alpha"></a>
+  <a href="https://github.com/KlowzyZ/StackRinse/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-475569" alt="License: MIT"></a>
+</p>
 
 Find out where your development projects use disk space. StackRinse is an open-source desktop app and CLI that measures dependencies, build outputs, and caches, then shows why each folder was flagged and what it may take to rebuild it.
 
@@ -8,7 +18,7 @@ Find out where your development projects use disk space. StackRinse is an open-s
 
 ![StackRinse on Windows showing a storage breakdown for a sample development workspace](docs/screenshots/windows-alpha/dark.png)
 
-*Windows public alpha, captured on NTFS using sample projects.*
+*Windows public alpha on NTFS with sample projects.* · [Dry-run preview](docs/screenshots/windows-alpha/dry-run.png) · [Scan comparison](docs/screenshots/windows-alpha/comparison.png)
 
 ## Start here
 
