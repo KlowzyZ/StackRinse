@@ -80,6 +80,6 @@ Browser captures use disposable test profiles through the desktop bridge and art
 | Storage Insights | [Light](stage7/before-light-insights.png) | [Light](stage7/after-light-insights.png) |
 | Automation | [Dark](stage7/before-dark-automation.png) | [Dark](stage7/after-dark-automation.png) |
 
-Hosted Ubuntu captured the [native WebKitGTK Overview](stage7/native-linux-overview.png) from a real disposable scan.
+Hosted Ubuntu captured the [native WebKitGTK Overview](stage7/native-linux-overview.png) from a real disposable scan. Hosted Windows captured [native WebView2 New Scan](stage7/native-windows-new-scan.png) after UI Automation opened it and enumerated all four modes.
 
 Captured with the same scripted viewport and CLI-backed disposable fixture on both revisions. Chromium exercises the real renderer through a test-only native bridge. [Product audit](../stage7-audit.md)

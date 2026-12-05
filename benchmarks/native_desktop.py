@@ -17,6 +17,8 @@ spec = importlib.util.spec_from_file_location("native_smoke", ROOT / "apps/stack
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 TICKS = os.sysconf("SC_CLK_TCK")
+SCAN_PROJECTS = 500
+FILES_PER_PROJECT = 60
 
 
 def processes():
@@ -103,10 +105,57 @@ def native_close():
         lib.XCloseDisplay(display)
 
 
-def measure(binary, profile, enabled):
+def make_inventory(root):
+    payload = bytes(1024)
+    for index in range(SCAN_PROJECTS):
+        output = root / f"project-{index:04}" / "node_modules"
+        output.mkdir(parents=True)
+        (output.parent / "package.json").write_text('{"name":"native-fixture","version":"1.0.0"}')
+        (output / ".package-lock.json").write_text('{"lockfileVersion":3}')
+        for file in range(FILES_PER_PROJECT):
+            (output / f"fixture-{file:03}.js").write_bytes(payload)
+
+
+def active_inventory(evaluate, pid):
+    evaluate('document.querySelector("button.primary:enabled").click()')
+    native.wait_for(lambda: evaluate('return !!document.querySelector(".scopePanel")'), "Scan setup did not open")
+    evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Saved Workspaces").click()')
+    native.wait_for(lambda: evaluate('return !!document.querySelector(".workspaceChoice input")'), "Fixture workspace did not load")
+    evaluate('document.querySelector(".workspaceChoice input").click()')
+    native.wait_for(lambda: evaluate('return !!document.querySelector(".scopePanel .primary:enabled")'), "Fixture workspace was not ready")
+
+    initial = resources(pid)
+    host_peak = initial["host_rss_kib"]
+    child_peak = initial["webview_tree_rss_kib"]
+    started = time.perf_counter()
+    evaluate('document.querySelector(".scopePanel .primary").click()')
+    samples = 0
+    while time.perf_counter() - started < 30:
+        final = resources(pid)
+        host_peak = max(host_peak, final["host_rss_kib"])
+        child_peak = max(child_peak, final["webview_tree_rss_kib"])
+        samples += 1
+        done = evaluate('return document.querySelector(".instrumentFoot")?.textContent.includes("Inventory measured") ?? false')
+        if done:
+            counts = evaluate('return Array.from(document.querySelectorAll(".metrics dd"), node => node.textContent.trim()).slice(0, 2)')
+            if counts != [str(SCAN_PROJECTS)] * 2:
+                raise RuntimeError(f"Unexpected native fixture inventory: {counts}")
+            return {
+                "active_inventory_ms": (time.perf_counter() - started) * 1000,
+                "active_peak_host_rss_kib": host_peak,
+                "active_peak_webview_tree_rss_kib": child_peak,
+                "active_rss_samples": samples,
+            }
+        time.sleep(0.02)
+    raise RuntimeError("The native fixture scan did not render a complete inventory")
+
+
+def measure(binary, profile, enabled, workload):
     settings = profile / "config/dev.klowzy.stackrinse/settings.json"
     settings.parent.mkdir(parents=True, exist_ok=True)
     config = {"appearance": "dark"}
+    if workload is not None:
+        config["roots"] = [str(workload)]
     if enabled:
         config["automation"] = {
             "version": 1, "profiles": [], "events": [], "running": None, "alerts": [],
@@ -163,8 +212,9 @@ def measure(binary, profile, enabled):
         next_check = json.loads(settings.read_text()).get("automation", {}).get("nextCheckAtMs", 0)
         if enabled and next_check < int(time.time() * 1000) + 60_000:
             raise RuntimeError("The opted-in foreground recovery check did not run")
+        active = active_inventory(evaluate, pid) if workload is not None else {}
+        observed = set(resources(pid)["processes"])
         native_close()
-        observed = set(final["processes"])
         native.wait_for(lambda: not observed.intersection(processes()), "Native host or webview survived normal close")
         return {
             "request_to_process_ms": max(0, process_ms),
@@ -177,6 +227,7 @@ def measure(binary, profile, enabled):
             "webview_idle_cpu_percent_of_one_core": 100 * child_cpu / TICKS / idle_s,
             "idle_seconds": idle_s,
             "normal_close_exited": True,
+            **active,
         }
     finally:
         try:
@@ -199,13 +250,16 @@ def main():
     samples = {key: {"fresh_profile": [], "warm_profile": [], "enabled_idle": []} for key in binaries}
     with tempfile.TemporaryDirectory(prefix="stackrinse-native-perf-") as directory:
         root = Path(directory)
+        workload = root / "developer-inventory"
+        make_inventory(workload)
         for i in range(args.runs):
             order = list(binaries) if i % 2 == 0 else list(reversed(binaries))
             for key in order:
                 profile = root / f"{key}-{i}"
                 for scenario, enabled in (("fresh_profile", False), ("warm_profile", False), ("enabled_idle", True)):
                     print(f"{key} {scenario} sample {i + 1}", flush=True)
-                    samples[key][scenario].append(measure(binaries[key], profile, enabled))
+                    active = workload if scenario == "warm_profile" else None
+                    samples[key][scenario].append(measure(binaries[key], profile, enabled, active))
     medians = {}
     for key, scenarios in samples.items():
         medians[key] = {}
@@ -214,7 +268,9 @@ def main():
                 name: statistics.median(run[name] for run in runs if run[name] is not None)
                 for name in runs[0] if name != "normal_close_exited" and any(run[name] is not None for run in runs)
             }
-    args.output.write_text(json.dumps({"samples": samples, "medians": medians, "clock_ticks_per_second": TICKS}, indent=2))
+    args.output.write_text(json.dumps({"samples": samples, "medians": medians,
+                                      "clock_ticks_per_second": TICKS, "scan_projects": SCAN_PROJECTS,
+                                      "files_per_project": FILES_PER_PROJECT}, indent=2))
     print(json.dumps(medians, indent=2))
 
 
