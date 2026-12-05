@@ -29,7 +29,7 @@ import "@fontsource/ibm-plex-mono/400.css";
 import { version } from "../package.json";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
-import { Overview } from "./overview";
+import { Overview, summarizeOverview } from "./overview";
 import type { AutomationState, Edit as AutomationEdit } from "./automation";
 import { idleAutomation, MonitorSummary } from "./monitor-summary";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
@@ -146,6 +146,8 @@ function App() {
     settingLock = useRef(false);
   const scanning = scanPhase === "scanning";
   const [loadingSettings, setLoadingSettings] = useState(native);
+  const [breakdown, setBreakdown] = useState<"category" | "ecosystem">("category");
+  const overviewData = useMemo(() => summarizeOverview(report), [report]);
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [settingsError, setSettingsError] = useState(false);
   const busy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
@@ -585,7 +587,6 @@ function App() {
     </button>
   );
   const displayPath = useCallback((path: string) => locationPath(path, report?.scope), [report?.scope]);
-  const projectByPath = useMemo(() => new Map(report?.projects.map((project) => [project.path, project])), [report]);
   async function folderAction(path: string, action: "open" | "copy") {
     if (!requireDesktop()) return;
     try {
@@ -776,6 +777,9 @@ function App() {
             {screen === "Overview" && (
                 <Overview
                   report={report}
+                  data={overviewData}
+                  breakdown={breakdown}
+                  setBreakdown={setBreakdown}
                   scanning={scanning}
                   scanAction={scanAction}
                   roots={report?.scope?.roots.length ?? 0}
@@ -822,9 +826,9 @@ function App() {
               startProjectScan={startScanSetup}
               openShared={(tool) => openStorage(null, tool)}
               openHistory={(id) => { setHistoryTarget(id ?? null); navigate("History"); }}
-              hasProject={(path) => projectByPath.has(path)}
+              hasProject={(path) => !!report?.projects.some((project) => project.path === path)}
               openProject={(path, artifact, source) => {
-                const current = projectByPath.get(path);
+                const current = report?.projects.find((project) => project.path === path);
                 if (!current) return;
                 open(current, source);
                 setFocusedArtifact(artifact ?? null);

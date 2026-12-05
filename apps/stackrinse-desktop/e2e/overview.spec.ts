@@ -468,3 +468,49 @@ test("startup waits for settings and retries without exposing an internal path",
   await expect(notice).toHaveCount(0);
   expect(commands.filter((command) => command === "get_settings")).toHaveLength(2);
 });
+
+test("both themes keep readable controls at the minimum window size", async ({ page }) => {
+  await connectDesktop(page, fixture);
+  await page.setViewportSize({ width: 640, height: 480 });
+  await page.goto("/");
+  const navigation = page.getByRole("navigation", { name: "Workspace" });
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  for (const theme of ["dark", "light"]) {
+    await settings.click();
+    await page.getByRole("button", { name: theme, exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await navigation.getByRole("button", { name: "Overview", exact: true }).click();
+    const scan = page.getByRole("button", { name: "New scan", exact: true });
+    await scan.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(scan).toBeFocused();
+    const colors = await scan.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.color, style.backgroundColor, style.outlineWidth];
+    });
+    const luminance = (color: string) => {
+      const channels = color.match(/\d+/g)!.slice(0, 3).map((channel) => Number(channel) / 255);
+      return channels.map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)
+        .reduce((value, n, index) => value + n * [0.2126, 0.7152, 0.0722][index]!, 0);
+    };
+    const lumas = colors.slice(0, 2).map(luminance).sort((a, b) => b - a);
+    expect((lumas[0]! + 0.05) / (lumas[1]! + 0.05)).toBeGreaterThanOrEqual(4.5);
+    expect(parseFloat(colors[2]!)).toBeGreaterThanOrEqual(2);
+    await expect(page.getByRole("heading", { name: "Find your build artifacts" })).toBeVisible();
+    expect(await page.locator("main").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+});
+
+test("overview keeps its chart grouping across route changes", async ({ page }) => {
+  await connectDesktop(page, fixture);
+  await page.goto("/");
+  await startFolderScan(page);
+  const group = page.getByRole("combobox", { name: "Group storage map" });
+  await group.selectOption("ecosystem");
+  const workspace = page.getByRole("navigation", { name: "Workspace" });
+  await workspace.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Project explorer" })).toBeVisible();
+  await workspace.getByRole("button", { name: "Overview", exact: true }).click();
+  await expect(group).toHaveValue("ecosystem");
+});

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Focus first launch on scanning and restore the originating view, scroll and keyboard focus after scan setup or project details.
+- Defer secondary view code, avoid empty history database creation, and reuse one validated settings read at startup.
+- Request cancellation on native shutdown and pause interrupted profile schedules for explicit review.
+
 - Add scope-bound scan profiles and opt-in daily or weekly read-only schedules for the open desktop app.
 - Add in-app storage alerts with compatible history checks, acknowledgement, and cooldowns.
 - Add the versioned CLI size check and cross-instance serialization for inventory scans.

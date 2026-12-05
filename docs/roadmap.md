@@ -30,4 +30,4 @@ Qualify the portable build on Windows HDD and NVMe workloads, standard-user NTFS
 
 ### Automation qualification
 
-Qualify native foreground and opt-in tray lifecycle on Windows and macOS before adding local OS notifications or monitoring outside the open window. Expand portable capacity observation only with stable volume identity. Docker Desktop and persistent container trends require isolated desktop daemons and proof that identity distinguishes restart, replacement, and cloned data roots. [Automation](automation.md) · [Container storage](container-storage.md)
+Qualify opt-in tray lifecycle and actual notification delivery with an interactive desktop on each supported OS. Include permission denial, explicit exit, shell restart and standard-user registration and removal before considering launch at login. Expand portable capacity observation only with stable volume identity. Docker Desktop and persistent container trends require isolated desktop daemons and proof that identity distinguishes restart, replacement, and cloned data roots. [Automation](automation.md) · [Container storage](container-storage.md)

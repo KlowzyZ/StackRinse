@@ -43,6 +43,13 @@ fn restart_misses_old_windows_and_never_replays_claimed_work() {
     assert_eq!(state.events[0].status, Status::Interrupted);
     assert!(state.running.is_none());
     let resumed = first + Cadence::Daily.interval() * 10 + START_WINDOW_MS;
+    assert!(!state.profiles[0].schedule.unwrap().enabled);
+    assert!(!state.has_due(resumed));
+    let mut profile = state.profiles[0].clone();
+    profile.schedule = None;
+    state
+        .save(Some(1), profile, Some(scheduled()), first + 5)
+        .unwrap();
     assert!(state.claim(None, resumed, anchor).unwrap().is_none());
     assert_eq!(state.events[0].status, Status::Missed);
     assert!(state.profiles[0].schedule.unwrap().next_at_ms > resumed);
