@@ -30,3 +30,4 @@ test-results/
 playwright-report/
 .DS_Store
 apps/stackrinse-desktop/src-tauri/gen/schemas/
+/apps/stackrinse-desktop/src-tauri/distribution/

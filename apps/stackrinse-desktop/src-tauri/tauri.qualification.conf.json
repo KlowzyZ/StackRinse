@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "license": "MIT",
+    "licenseFile": "../../../LICENSE",
+    "resources": {
+      "../../../LICENSE": "LICENSE",
+      "distribution/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
+      "distribution/BUILD.txt": "BUILD.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "startMenuFolder": "StackRinse",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
+    }
+  }
+}
