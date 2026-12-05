@@ -86,3 +86,57 @@ The automation harness uses the real scheduler model, alert state and history st
 The disabled workbench showed zero automation run calls over a five-second browser trace. The renderer performed 5.4 ms of tasks at Stage 5 and 2.3 ms at Stage 6, with 7.71 MiB and 8.00 MiB of JavaScript heap respectively. This short trace measures Chromium renderer tasks and JavaScript heap. Whole-process desktop CPU and memory, long idle periods, and tray operation are outside its scope. Run from the app directory with `STACKRINSE_IDLE_PERF=/absolute/path/idle.json npm run test:e2e -- automation-performance.spec.ts`. Copy the test to the Stage 5 checkout for that baseline.
 
 The browser benchmark above measured 20,000 project records and 40 rendered rows in five alternating trials per revision. Stage 5 and Stage 6 medians were 104.5 and 93.7 ms for first-page delivery, 53.7 and 51.3 ms for name sorting, and 62.6 and 59.6 ms for search. The previously reported 47.9-to-60.0 ms sorting change did not reproduce as a regression in this paired run. An intermediate cached `Intl.Collator` measured slower on the synthetic names and was removed. The explorer now reuses matching rows across sort changes and skips filtering when there are no active criteria. Browser timing ranges overlap and include Playwright and renderer scheduling.
+
+## Stage 7 product performance
+
+The comparison baseline is Stage 6 `46171019346d638345897ee078c41a5198c8a04b`. CLI, history and Chromium samples ran in the same Codex Cloud Linux workspace. Native desktop measurements use the same GitHub-hosted Ubuntu job for both binaries.
+
+### Scanner, history and renderer
+
+| Measurement | Stage 6 | Stage 7 |
+| --- | ---: | ---: |
+| Warm CLI scan, 500 projects and 30,000 payload files | 124.1 ms | 116.0 ms |
+| CLI peak RSS | 15,888 KiB | 15,888 KiB |
+| SQLite comparison, 10,000 projects and 40,000 candidates per inventory | 10.89 ms | 11.09 ms |
+| Core insight derivation on the same inventory | 2.83 ms | 2.41 ms |
+| First Projects page, 20,000 projects and 60,000 candidates | 111.8 ms | 101.6 ms |
+| Name sorting on the same browser inventory | 73.0 ms | 57.8 ms |
+| Search on the same browser inventory | 70.4 ms | 76.6 ms |
+| Repeated Overview and Projects round trip | 124.1 ms | 125.2 ms |
+| Chromium JavaScript heap after six round trips | 38.54 MiB | 38.35 MiB |
+
+Nine paired release CLI scans returned identical JSON inventories with 501 visited directories and 30,748,000 observed logical bytes. Early SIGINT probes returned in about 1.1 ms in both builds. This does not bound cancellation while an OS storage call is stalled. The scanner and insight algorithms were unchanged. The paired history rerun reduced an initial 2 ms timing gap to about 0.2 ms. Each process performed 21 timed observations, and five pairs alternated which revision ran first.
+
+Five browser trials per revision used 60,000 synthetic candidate records, long Unicode paths, a very large logical result and 64 warning records. Each Projects page rendered 40 rows. The repeated route test preserved its filter and collected the heap after garbage collection. The name-sort samples improved in this run. Search was 6.2 ms slower at the median with overlapping ranges and an unchanged filtering algorithm. Repeated navigation was comparable. These browser samples include input, rendering and Playwright scheduling and do not measure Tauri serialization or whole-process memory.
+
+```sh
+python3 benchmarks/discovery.py target/release/stackrinse --baseline /path/to/stage6/stackrinse \
+  --projects 500 --files 60 --runs 9 --linux-resources
+python3 benchmarks/insights.py /path/to/stage6 /path/to/stage7 --target-dir target --pairs 5
+cd apps/stackrinse-desktop
+STACKRINSE_INVENTORY_PERF=/tmp/inventory.json npm run test:e2e -- inventory-performance.spec.ts
+```
+
+Copy the same optional inventory spec to the baseline checkout before running the browser comparison.
+
+### Native Linux desktop
+
+The benchmark launches both embedded applications with the same WebKitGTK and X11 virtual display. Fresh-profile runs start with isolated new WebKit and app data. Warm-profile runs reuse those data. The OS page cache is warm and is outside the fresh-profile definition. The benchmark times the WebDriver launch request, Linux process creation, WebKit navigation and contentful paint, and first observable interactive scan controls. The navigation boundary includes native and webview initialization. SQLite startup and settings load are not timed separately.
+
+RSS comes from the Rust host and its actual descendants. Shared pages can appear in more than one RSS value. CPU uses Linux process ticks, measured after a settling period. The enabled condition runs an opted-in recovery check during the sample. Windows and macOS whole-process timings are outside this benchmark. The paired workflow also sends a native X11 close request and verifies that the app and WebKit descendants exit. [Native benchmark workflow](../.github/workflows/native-benchmark.yml)
+
+| WebKitGTK median, three pairs per condition | Stage 6 | Stage 7 startup candidate |
+| --- | ---: | ---: |
+| Request to interactive scan controls, fresh profile | 966 ms | 963 ms |
+| Request to interactive scan controls, warm profile | 951 ms | 952 ms |
+| Process creation to WebKit navigation origin, fresh profile | 704 ms | 700 ms |
+| WebKit navigation to first contentful paint, fresh / warm profile | 153 / 111 ms | 151 / 104 ms |
+| Fresh idle RSS, Rust host / WebKit descendants | 190.9 / 437.2 MiB | 189.6 / 418.9 MiB |
+| Warm idle RSS, Rust host / WebKit descendants | 180.5 / 401.1 MiB | 182.0 / 411.5 MiB |
+| Monitoring enabled idle RSS, Rust host / WebKit descendants | 181.0 / 398.0 MiB | 180.4 / 392.6 MiB |
+| Warm idle CPU, host / WebKit descendants | 0.00% / 0.12% | 0.00% / 0.12% |
+| Monitoring enabled idle CPU, host / WebKit descendants | 0.00% / 0.37% | 0.00% / 0.25% |
+
+Process creation was below the Linux clock's 10 ms resolution in most samples. CPU is per one logical core over an eight-second window following six seconds of settling. The higher warm WebKit RSS is visible in the sample medians. Its ranges overlap at 400.7–417.2 MiB for Stage 6 and 399.0–412.1 MiB for Stage 7, and fresh and enabled samples moved in the other direction. There is no consistent native memory win across launch conditions. Interactivity stayed near one second, with no material warm startup change in this sample. All normal-close trials exited. [Paired native run for startup candidate](https://github.com/KlowzyZ/StackRinse/actions/runs/47532012428)
+
+Initial production JavaScript decreased from 111.89 kB to 99.52 kB compressed. Counting the secondary view chunks brings the Stage 7 aggregate to 117.68 kB. The smaller initial program trades a modest increase in total JavaScript for route-specific loading.

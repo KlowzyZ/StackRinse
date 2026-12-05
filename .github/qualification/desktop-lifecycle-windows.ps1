@@ -41,7 +41,7 @@ try {
 
     & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/../release/windows-scan-ui.ps1" `
         -Handle ($app.MainWindowHandle.ToInt64()) `
-        -Screenshot "$env:RUNNER_TEMP/native-windows-stage7.png"
+        -Screenshot "$env:RUNNER_TEMP/native-windows-stage7.png" -Maximize
     if ($LASTEXITCODE -eq 2) {
         'Windows UI Automation could not inspect WebView2 controls on this runner.' |
             Add-Content $env:GITHUB_STEP_SUMMARY

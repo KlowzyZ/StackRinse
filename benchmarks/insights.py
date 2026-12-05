@@ -83,7 +83,7 @@ fn main() {
 '''
 
 
-def measure(checkout, target):
+def build(checkout, target, binary):
     script_path = checkout / "apps/stackrinse-desktop/src-tauri/src/history.rs"
     core = checkout / "crates/stackrinse-core"
     with tempfile.TemporaryDirectory(prefix="stackrinse-insights-bench-") as temporary:
@@ -112,7 +112,11 @@ rusqlite = {{ version = "0.43", features = ["bundled", "limits"] }}
 """)
         subprocess.run(["cargo", "build", "--release", "--target-dir", str(target)],
                        cwd=root, check=True)
-    binary = str(target / "release/stackrinse-insight-perf")
+    shutil.copy2(target / "release/stackrinse-insight-perf", binary)
+
+
+def measure(binary):
+    binary = str(binary)
     with tempfile.TemporaryFile() as output:
         pid = os.posix_spawn(binary, [binary], os.environ,
                             file_actions=[(os.POSIX_SPAWN_DUP2, output.fileno(), 1)])
@@ -134,11 +138,22 @@ def main():
     parser.add_argument("baseline", type=Path)
     parser.add_argument("current", type=Path)
     parser.add_argument("--target-dir", required=True, type=Path)
+    parser.add_argument("--pairs", type=int, default=1)
     settings = parser.parse_args()
+    if settings.pairs < 1:
+        parser.error("--pairs must be positive")
     target = settings.target_dir.resolve()
-    baseline = measure(settings.baseline.resolve(strict=True), target)
-    current = measure(settings.current.resolve(strict=True), target)
-    print(json.dumps({"baseline": baseline, "current": current}, indent=2))
+    with tempfile.TemporaryDirectory(prefix="stackrinse-insight-binaries-") as directory:
+        binaries = {key: Path(directory) / key for key in ("baseline", "current")}
+        for key, binary in binaries.items():
+            build(getattr(settings, key).resolve(strict=True), target, binary)
+        results = {key: [] for key in binaries}
+        for index in range(settings.pairs):
+            order = list(binaries) if index % 2 == 0 else list(reversed(binaries))
+            for key in order:
+                results[key].append(measure(binaries[key]))
+    output = {key: runs[0] for key, runs in results.items()} if settings.pairs == 1 else results
+    print(json.dumps(output, indent=2))
 
 
 if __name__ == "__main__":

@@ -75,5 +75,11 @@ Browser captures use disposable test profiles through the desktop bridge and art
 | --- | --- | --- |
 | First launch | [Dark](stage7/before-dark-01-first-launch.png) · [Light](stage7/before-light-01-first-launch.png) | [Dark](stage7/after-dark-01-first-launch.png) · [Light](stage7/after-light-01-first-launch.png) |
 | New Scan | [Dark](stage7/before-dark-02-new-scan.png) · [Light](stage7/before-light-02-new-scan.png) | [Dark](stage7/after-dark-02-new-scan.png) · [Light](stage7/after-light-02-new-scan.png) |
+| All fixed drives | [Dark](stage7/before-dark-all-drives.png) | [Dark](stage7/after-dark-all-drives.png) |
+| Developer Storage | [Dark](stage7/before-dark-developer-storage.png) | [Dark](stage7/after-dark-developer-storage.png) |
+| Storage Insights | [Light](stage7/before-light-insights.png) | [Light](stage7/after-light-insights.png) |
+| Automation | [Dark](stage7/before-dark-automation.png) | [Dark](stage7/after-dark-automation.png) |
+
+Hosted Ubuntu captured the [native WebKitGTK Overview](stage7/native-linux-overview.png) from a real disposable scan.
 
 Captured with the same scripted viewport and CLI-backed disposable fixture on both revisions. Chromium exercises the real renderer through a test-only native bridge. [Product audit](../stage7-audit.md)

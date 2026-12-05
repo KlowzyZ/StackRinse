@@ -1,4 +1,4 @@
-param([long]$Handle, [string]$Screenshot)
+param([long]$Handle, [string]$Screenshot, [switch]$Maximize)
 
 $ErrorActionPreference = 'Stop'
 try {
@@ -7,6 +7,17 @@ try {
 } catch {
     Write-Warning "Windows UI Automation could not attach to this desktop: $_"
     exit 2
+}
+
+if ($Maximize) {
+    try {
+        $pattern = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+        if ($pattern.Current.CanMaximize) {
+            $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
+        }
+    } catch {
+        Write-Warning 'Window maximization was unavailable. Continuing the UI Automation probe.'
+    }
 }
 
 function Find-Control([string]$Name) {

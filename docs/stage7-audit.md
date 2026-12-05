@@ -13,6 +13,8 @@ The Stage 6 baseline is `4617101`. Repeatable Chromium captures use the real Rea
 | 7. History, profiles and alerts | Comparison explains compatible logical change. Profiles expose exact scope, next run and recent status. These flows had operational context worth preserving. | Existing history and monitoring workflow stays available from the grouped rail. Startup and lifecycle verification are reported separately. |
 | 8. Settings, warnings and cancellation | Settings grouped appearance, exclusions and retention. During a scan, the changing active root lived inside a polite live region. | Visible progress keeps the current root and counts. The live region announces the phase and cancellation so progress events do not continually change its text. Focus styling covers links and programmatically focused headings. |
 
+The first hosted Windows screenshot exposed centered, two-line navigation labels at a medium window width. Stage 7 increases the rail width in that range, left-aligns wrapped labels and allows the rail to scroll at small heights. The compact icon rail retains accessible control names.
+
 Keyboard checks cover the skip link, visible focus, entering and leaving New Scan, restoring rows and scroll, and accessible chart controls. Reflow checks use 640 × 480 and 800 × 600. Browser accessibility semantics and keyboard interaction were inspected without a human screen-reader narration pass. See the gallery for the paired states and their provenance.
 
 [Stage 7 screenshot gallery](screenshots/README.md#stage-7-product-experience)
