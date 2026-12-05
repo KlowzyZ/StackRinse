@@ -110,7 +110,7 @@ def measure(binary, profile, enabled):
     if enabled:
         config["automation"] = {
             "version": 1, "profiles": [], "events": [], "running": None, "alerts": [],
-            "alertPrefs": {"recovery": True}, "nextCheckAtMs": int(time.time() * 1000) + 3500,
+            "alertPrefs": {"recovery": True}, "nextCheckAtMs": int(time.time() * 1000) + 10_000,
             "monitorNotice": None, "nextProfileId": 1, "nextAlertId": 1,
         }
     settings.write_text(json.dumps(config))
@@ -149,13 +149,17 @@ def measure(binary, profile, enabled):
         pid = app[0]
         process_ms = 1000 * (table[pid][2] / TICKS - boot_at_start)
         started_epoch = time.time() * 1000 - (time.perf_counter() - started) * 1000
+        # Let newly initialized WebKit processes settle before the idle window.
+        time.sleep(6)
         initial = resources(pid)
         idle_start = time.perf_counter()
-        time.sleep(5)
+        time.sleep(8)
         final = resources(pid)
         idle_s = time.perf_counter() - idle_start
-        cpu = sum(max(0, ticks - initial["cpu_ticks"].get(key, 0))
-                  for key, ticks in final["cpu_ticks"].items())
+        cpu_delta = {key: max(0, ticks - initial["cpu_ticks"].get(key, 0))
+                     for key, ticks in final["cpu_ticks"].items()}
+        host_cpu = cpu_delta.get(f"{pid}:{table[pid][2]}", 0)
+        child_cpu = sum(cpu_delta.values()) - host_cpu
         next_check = json.loads(settings.read_text()).get("automation", {}).get("nextCheckAtMs", 0)
         if enabled and next_check < int(time.time() * 1000) + 60_000:
             raise RuntimeError("The opted-in foreground recovery check did not run")
@@ -163,13 +167,14 @@ def measure(binary, profile, enabled):
         observed = set(final["processes"])
         native.wait_for(lambda: not observed.intersection(processes()), "Native host or webview survived normal close")
         return {
-            "request_to_process_ms": process_ms,
+            "request_to_process_ms": max(0, process_ms),
             "process_to_navigation_origin_ms": timing["origin"] - started_epoch - process_ms,
             "navigation_to_contentful_paint_ms": timing["paint"],
             "request_to_interactive_ms": (ready - started) * 1000,
             "host_idle_rss_kib": final["host_rss_kib"],
             "webview_tree_idle_rss_kib": final["webview_tree_rss_kib"],
-            "idle_cpu_percent_of_one_core": 100 * cpu / TICKS / idle_s,
+            "host_idle_cpu_percent_of_one_core": 100 * host_cpu / TICKS / idle_s,
+            "webview_idle_cpu_percent_of_one_core": 100 * child_cpu / TICKS / idle_s,
             "idle_seconds": idle_s,
             "normal_close_exited": True,
         }
