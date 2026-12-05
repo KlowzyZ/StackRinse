@@ -21,11 +21,11 @@ The app window drives the scheduler from a single timer. It checks wall time at 
 | Observation | Method |
 | --- | --- |
 | Low available space | Opt-in Windows fixed-drive capacity readings, at most once every five minutes. Available space can trigger below a configurable absolute or percentage floor. Unknown readings stay unknown. |
-| Project or shared storage growth | A complete, saved profile measurement compared with the most recent earlier complete inventory in the same domain with matching scope and rule versions, exclusions and protection policy. Thresholds apply to observed logical growth across the profile scope. |
+| Project or shared storage growth | A complete, saved profile measurement compared with the most recent earlier complete profile inventory in the same domain with matching scope, directory and volume bindings, rule versions, exclusions and protection policy. Manually scanned history still has its own comparisons. Replacing a directory at the same path and resaving its scope starts a new baseline. Thresholds apply to observed logical growth across the profile scope. |
 | Scheduled failures | Incomplete, failed or unavailable scheduled measurements. Missed and interrupted occurrences appear in recent run records. |
 | Recovery records | Optional observation of the existing read-only recovery journal. The alert links to Recovery Center. |
 
-An active condition produces one alert episode. Repeated samples update its evidence. Dismissal applies throughout that episode. Once the condition is observed to resolve, a later breach can alert again after a 30-minute cooldown. All alerts are in-app. They have no external delivery or lock-screen text. Rhythm and missed status are local facts. Changes in observed bytes carry no claim about physical recovery.
+An active condition produces one alert episode. Repeated samples update its evidence. Dismissal applies throughout that episode. A later breach can alert again after the previous condition has resolved and the configured interval since the previous alert has elapsed. Choose 30 minutes, 2 hours, or 24 hours. All alerts are in-app, with no external delivery or lock-screen text. Changes in observed bytes carry no claim about physical recovery.
 
 Settings use atomic replacement and a cross-instance lock. Old settings start with no profiles or schedules. The versioned section holds up to 32 profiles, 96 run events and 96 alerts. Inventory retention still applies to optional profile measurements saved in History. Recovery journal retention is independent.
 

@@ -65,5 +65,6 @@ Chromium ran the real renderer through the test desktop bridge. The fixture prod
 | --- | --- |
 | Before Stage 6, Chromium | [Project overview](automation/browser-before-overview.png) |
 | Stage 6, Chromium | [Dark appearance](automation/browser-dark-automation.png) · [Light appearance](automation/browser-light-automation.png) |
+| Stage 6, native Linux WebKitGTK | [Scheduled profile and growth evidence](automation/native-linux-automation.png) |
 
-Browser captures use disposable test profiles through the desktop bridge and artifact sizes from the real CLI fixture. The hosted Linux workflow verifies a due native profile and compatible growth through the embedded WebKitGTK application and uploads its own screenshot.
+Browser captures use disposable test profiles through the desktop bridge and artifact sizes from the real CLI fixture. The hosted Linux workflow captured a due native profile and an alert for 112 bytes of growth in the disposable fixture through the embedded WebKitGTK application. [Hosted capture run](https://github.com/KlowzyZ/StackRinse/actions/runs/47519052946)

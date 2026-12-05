@@ -153,7 +153,7 @@ struct ScanOutcome {
     insights: stackrinse_core::insights::ProjectInsights,
 }
 
-fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, ScanLease)> {
+fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, Arc<ScanLease>)> {
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut slot = lock(&session.scan)?;
@@ -167,7 +167,7 @@ fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, 
             cancelled: cancelled.clone(),
             accepting_cancel: true,
         });
-        Ok((cancelled, ScanLease(session.scan.clone(), file)))
+        Ok((cancelled, Arc::new(ScanLease(session.scan.clone(), file))))
     }
 }
 
@@ -188,8 +188,11 @@ async fn scan(
     let (settings, current_scope) = input?;
     let scan_settings = settings.clone();
     let scan_slot = session.scan.clone();
+    // Keep both locks held if the invoking window disappears while I/O is pending.
+    let worker_lease = lease.clone();
     let (result, timing, history_notice, recent_scans, insights) =
         tauri::async_runtime::spawn_blocking(move || {
+            let _lease = worker_lease;
             let started = Instant::now();
             let options = ScanOptions {
                 exclusions: settings
@@ -280,10 +283,13 @@ async fn measure_containers(
 ) -> Result<stackrinse_core::containers::ContainerReport> {
     let (cancel, lease) = reserve_scan(&app, &session)?;
     let flag = cancel.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || stackrinse_core::containers::measure(&flag))
-            .await
-            .map_err(|error| error.to_string())?;
+    let worker_lease = lease.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _lease = worker_lease;
+        stackrinse_core::containers::measure(&flag)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     if let Some(active) = lock(&session.scan)?.as_mut() {
         active.accepting_cancel = false;
     }

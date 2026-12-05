@@ -70,3 +70,19 @@ On Linux, run `python3 benchmarks/insights.py <stage-4-checkout> <stage-5-checko
 For browser interaction coverage, from the desktop app directory set `STACKRINSE_INVENTORY_PERF=/absolute/path/results.json` and run `npm run test:e2e -- inventory-performance.spec.ts`. The test projects a disposable CLI fixture to 20,000 synthetic rows through the desktop bridge and checks that the explorer mounts only 40 rows at a time. Reported interaction times include Chromium and Playwright scheduling. Running the same test against Stage 4 requires copying this test file to that checkout.
 
 The Cloud Linux runs measured 181.8 ms at Stage 4 and 177.3 ms at Stage 5 for a warm 500-project scan with 30,000 payload files. Both peaked at 15.5 MiB RSS. SQLite comparison took 9.89 ms at Stage 4 and 10.37 ms at Stage 5. Insight derivation took 2.35 ms, with the complete history and insight harness peaking at 41.7 MiB. The browser workload rendered a 40-row first page at both stages. The preliminary browser samples include variable scheduler overhead and are not performance thresholds.
+
+## Automation
+
+Stage 6 was measured against Stage 5 at `fbf1394` on Codex Cloud Linux x86-64 with three visible AMD EPYC 9V74 vCPUs, overlayfs, Rust 1.100.1 and Chromium 156. Nine paired warm release CLI scans used 500 Node projects and 30,000 generated files. Both produced identical inventories with 501 visited directories, 500 candidates and 30,748,000 logical bytes. Median elapsed time was 95.0 ms at Stage 5 and 95.7 ms at Stage 6, with 15,880 KiB peak RSS at both. Stage 6 exited 1.1–1.2 ms after SIGINT at first progress. Blocking filesystem calls were outside this measurement.
+
+```sh
+python3 benchmarks/discovery.py target/release/stackrinse \
+  --baseline /path/to/stage5/stackrinse --projects 500 --files 60 --runs 9 --linux-resources
+python3 benchmarks/automation.py . --target-dir target
+```
+
+The automation harness uses the real scheduler model, alert state and history store on disposable fixtures. It holds 32 profiles and 96 alerts. It measured about 17 ns per pending check across 32 profiles, 1.1 µs median to advance 32 expired schedules without replay, and 87 ns per repeat of an unchanged alert. Those are in-memory operations with settings and IPC excluded. In 31 alternating SQLite writes per condition, the median was 1.33 ms without a baseline lookup and 1.32 ms with an immediately matching baseline. This sample did not resolve a cost difference. The complete harness peaked at 12,544 KiB RSS, including SQLite and fixtures.
+
+The disabled workbench showed zero automation run calls over a five-second browser trace. The renderer performed 5.4 ms of tasks at Stage 5 and 2.3 ms at Stage 6, with 7.71 MiB and 8.00 MiB of JavaScript heap respectively. This short trace measures Chromium renderer tasks and JavaScript heap. Whole-process desktop CPU and memory, long idle periods, and tray operation are outside its scope. Run from the app directory with `STACKRINSE_IDLE_PERF=/absolute/path/idle.json npm run test:e2e -- automation-performance.spec.ts`. Copy the test to the Stage 5 checkout for that baseline.
+
+The browser benchmark above measured 20,000 project records and 40 rendered rows in five alternating trials per revision. Stage 5 and Stage 6 medians were 104.5 and 93.7 ms for first-page delivery, 53.7 and 51.3 ms for name sorting, and 62.6 and 59.6 ms for search. The previously reported 47.9-to-60.0 ms sorting change did not reproduce as a regression in this paired run. An intermediate cached `Intl.Collator` measured slower on the synthetic names and was removed. The explorer now reuses matching rows across sort changes and skips filtering when there are no active criteria. Browser timing ranges overlap and include Playwright and renderer scheduling.

@@ -1,6 +1,6 @@
 use super::*;
-use model::{Schedule, ScheduleSpec};
-use stackrinse_core::monitoring::{Cadence, FreeSpace, START_WINDOW_MS};
+use model::{AlertCooldown, Schedule, ScheduleSpec};
+use stackrinse_core::monitoring::{Cadence, FreeSpace, MINUTE_MS, START_WINDOW_MS};
 use std::fs;
 
 fn fixture(root: &std::path::Path) -> Profile {
@@ -151,7 +151,18 @@ fn alert_episodes_deduplicate_across_dismissal_and_cooldown() {
     state.alert(alert(4_000_000), true);
     assert!(state.alerts[0].active && !state.alerts[0].dismissed);
     assert_eq!(state.alerts[0].id, 2);
-    state.set_alert_preferences(AlertPrefs::default(), 4_000_001);
+    let configured = AlertPrefs {
+        cooldown: AlertCooldown::TwoHours,
+        ..prefs
+    };
+    state.set_alert_preferences(configured, 4_000_001);
+    state.alert(alert(4_000_002), false);
+    state.alert(alert(4_000_000 + 60 * MINUTE_MS), true);
+    assert!(!state.alerts[0].active);
+    state.alert(alert(4_000_000 + 120 * MINUTE_MS), true);
+    assert!(state.alerts[0].active);
+    assert_eq!(state.alerts[0].id, 3);
+    state.set_alert_preferences(AlertPrefs::default(), 4_000_001 + 120 * MINUTE_MS);
     assert!(!state.alerts[0].active);
 }
 
@@ -181,4 +192,25 @@ fn legacy_settings_enable_nothing_and_conflicting_instances_cannot_open_the_slot
     .unwrap();
     assert!(config.read().is_err());
     assert!(config.update(|_| ()).is_err());
+}
+
+#[test]
+fn an_abandoned_invocation_cannot_release_a_live_workers_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Store(dir.path().to_owned());
+    let slot = Arc::new(std::sync::Mutex::new(Some(crate::ActiveScan {
+        cancelled: Arc::new(AtomicBool::new(false)),
+        accepting_cancel: true,
+    })));
+    let request = Arc::new(crate::ScanLease(
+        slot.clone(),
+        config.inventory_lock().unwrap().unwrap(),
+    ));
+    let worker = request.clone();
+    drop(request);
+    assert!(slot.lock().unwrap().is_some());
+    assert!(config.inventory_lock().unwrap().is_none());
+    drop(worker);
+    assert!(slot.lock().unwrap().is_none());
+    assert!(config.inventory_lock().unwrap().is_some());
 }

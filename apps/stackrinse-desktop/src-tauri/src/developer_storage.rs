@@ -54,7 +54,9 @@ pub(crate) async fn scan_developer_storage(
     *lock(&session.storage_scan)? = None;
     let settings = get_settings(app.clone())?;
     let slot = session.scan.clone();
+    let worker_lease = lease.clone();
     let (report, timing, history_notice) = tauri::async_runtime::spawn_blocking(move || {
+        let _lease = worker_lease;
         let started = Instant::now();
         let options = ScanOptions {
             exclusions: settings

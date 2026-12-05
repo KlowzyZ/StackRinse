@@ -72,7 +72,7 @@ test("the open window dispatches a due profile and acknowledges alerts", async (
         }],
         events: [], running: null, nextCheckAtMs: 0, monitorNotice: null,
         alerts: [{ id: 1, kind: "failure", subject: "profile:1", atMs: start, active: true, dismissed: false, value: null, detail: "Fixture condition", historyId: null }],
-        alertPrefs: { freeSpace: null, projectGrowth: null, storageGrowth: null, failures: true, recovery: false },
+        alertPrefs: { freeSpace: null, projectGrowth: null, storageGrowth: null, failures: true, recovery: false, cooldown: "half_hour" },
       },
     });
     await page.goto("/");
@@ -80,6 +80,14 @@ test("the open window dispatches a due profile and acknowledges alerts", async (
     await expect(page.getByText("Scheduled scan needs attention")).toBeVisible();
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
     await expect(page.getByText("No active alerts to review.")).toBeVisible();
+    await page.getByText("Alert preferences", { exact: true }).click();
+    const cooldown = page.getByRole("combobox", { name: "Minimum time before a resolved alert can recur" });
+    await expect(cooldown).toHaveValue("half_hour");
+    await cooldown.selectOption("two_hours");
+    await page.getByRole("button", { name: "Save alert preferences" }).click();
+    await expect(cooldown).not.toBeVisible();
+    await page.getByText("Alert preferences", { exact: true }).click();
+    await expect(cooldown).toHaveValue("two_hours");
     expect(commands).not.toContain("automation_run");
     await page.clock.fastForward(50_000);
     await expect(page.getByRole("region", { name: "Recent profile runs" }).getByText("Complete")).toBeVisible();

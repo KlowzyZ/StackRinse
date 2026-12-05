@@ -17,7 +17,6 @@ const MAX_EVENTS: usize = 96;
 const MAX_ALERTS: usize = 96;
 const ROOTS: usize = 32;
 pub const ALERT_INTERVAL: i64 = 5 * MINUTE_MS;
-const ALERT_COOLDOWN: i64 = 30 * MINUTE_MS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -243,6 +242,25 @@ pub struct Running {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertCooldown {
+    #[default]
+    HalfHour,
+    TwoHours,
+    Day,
+}
+
+impl AlertCooldown {
+    fn millis(self) -> i64 {
+        match self {
+            Self::HalfHour => 30 * MINUTE_MS,
+            Self::TwoHours => 120 * MINUTE_MS,
+            Self::Day => Cadence::Daily.interval(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AlertPrefs {
     pub free_space: Option<FreeSpace>,
@@ -250,6 +268,7 @@ pub struct AlertPrefs {
     pub storage_growth: Option<u64>,
     pub failures: bool,
     pub recovery: bool,
+    pub cooldown: AlertCooldown,
 }
 
 impl AlertPrefs {
@@ -544,7 +563,7 @@ impl Automation {
                 previous.history_id = sample.history_id;
                 return;
             }
-            if sample.at_ms.saturating_sub(previous.at_ms) < ALERT_COOLDOWN {
+            if sample.at_ms.saturating_sub(previous.at_ms) < self.alert_prefs.cooldown.millis() {
                 return;
             }
         }

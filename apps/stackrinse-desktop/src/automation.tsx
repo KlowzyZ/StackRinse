@@ -35,6 +35,7 @@ type Alert = {
 export type AlertPreferences = {
   freeSpace: { minimumBytes: number | null; minimumPercent: number | null } | null;
   projectGrowth: number | null; storageGrowth: number | null; failures: boolean; recovery: boolean;
+  cooldown: "half_hour" | "two_hours" | "day";
 };
 export type AutomationState = {
   profiles: Profile[]; events: RunEvent[];
@@ -223,6 +224,7 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
   const [storage, setStorage] = useState(field(prefs.storageGrowth));
   const [failures, setFailures] = useState(prefs.failures);
   const [recovery, setRecovery] = useState(prefs.recovery);
+  const [cooldown, setCooldown] = useState(prefs.cooldown);
   const [error, setError] = useState("");
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -237,7 +239,7 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
     setError("");
     save({
       freeSpace: sizes[0] || floor ? { minimumBytes: sizes[0], minimumPercent: floor } : null,
-      projectGrowth: sizes[1], storageGrowth: sizes[2], failures, recovery,
+      projectGrowth: sizes[1], storageGrowth: sizes[2], failures, recovery, cooldown,
     });
   }
   return <details className="panel automationPrefs">
@@ -252,6 +254,13 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
         <label>Shared storage growth from compatible history (GiB)<input type="number" step="any" min={0} value={storage} onChange={(e) => setStorage(e.target.value)} placeholder="Off" /></label>
         <label className="profileCheck"><input type="checkbox" checked={failures} onChange={(event) => setFailures(event.target.checked)} /> Scheduled scan failures</label>
         <label className="profileCheck"><input type="checkbox" checked={recovery} onChange={(event) => setRecovery(event.target.checked)} /> Recovery records needing attention</label>
+        <label>Minimum time before a resolved alert can recur
+          <select value={cooldown} onChange={(event) => setCooldown(event.target.value as AlertPreferences["cooldown"])}>
+            <option value="half_hour">30 minutes</option>
+            <option value="two_hours">2 hours</option>
+            <option value="day">24 hours</option>
+          </select>
+        </label>
       </fieldset>
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>Save alert preferences</button>
