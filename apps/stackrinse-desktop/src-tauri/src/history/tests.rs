@@ -660,3 +660,43 @@ fn compatible_project_changes_report_decreases_and_concentration() {
         ["Cargo.lock"]
     );
 }
+
+#[test]
+fn monitoring_baseline_requires_complete_compatible_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let project = project(&root, "sample", 100);
+    let history = HistoryStore(directory.path().join("history"));
+    let options = ScanOptions::default();
+    assert_eq!(
+        history
+            .record_observation(captured(&root, &options, 1), true)
+            .unwrap(),
+        (1, None)
+    );
+    fs::write(project.join("target/compiled"), [0; 200]).unwrap();
+    let changed = ScanOptions {
+        exclusions: vec!["other".into()],
+        ..ScanOptions::default()
+    };
+    assert_eq!(
+        history
+            .record_observation(captured(&root, &changed, 2), true)
+            .unwrap(),
+        (2, None)
+    );
+    let mut incomplete = captured(&root, &options, 3);
+    incomplete.summary.complete = false;
+    assert_eq!(
+        history.record_observation(incomplete, true).unwrap(),
+        (3, None)
+    );
+    assert_eq!(
+        history
+            .record_observation(captured(&root, &options, 4), true)
+            .unwrap(),
+        (4, Some(102))
+    );
+}

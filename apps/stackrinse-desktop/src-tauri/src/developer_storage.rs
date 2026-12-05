@@ -50,7 +50,7 @@ pub(crate) async fn scan_developer_storage(
     selected: Vec<StorageKey>,
     remember: bool,
 ) -> Result<StorageOutcome> {
-    let (cancel, lease) = reserve_scan(&session)?;
+    let (cancel, lease) = reserve_scan(&app, &session)?;
     *lock(&session.storage_scan)? = None;
     let settings = get_settings(app.clone())?;
     let slot = session.scan.clone();

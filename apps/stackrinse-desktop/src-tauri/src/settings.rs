@@ -48,6 +48,8 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     pub next_workspace_id: u64,
     pub recent_scans: Vec<RecentScan>,
+    #[serde(skip_serializing_if = "crate::automation::model::Automation::is_default")]
+    pub(crate) automation: std::sync::Arc<crate::automation::model::Automation>,
 }
 
 impl Settings {
@@ -113,7 +115,7 @@ impl Settings {
         {
             return Err("Use single directory names for exclusions.".into());
         }
-        Ok(())
+        self.automation.validate()
     }
 }
 
@@ -156,6 +158,59 @@ impl Store {
     }
 
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
+        self.try_update(|settings| {
+            change(settings);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn inventory_lock(&self) -> Result<Option<File>> {
+        self.ensure_directory()?;
+        let path = self.0.join("inventory.lock");
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.file_type().is_file() => {
+                return Err("The inventory lock must be a regular file.".into())
+            }
+            Ok(_) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.to_string()),
+        }
+        let mut open = OpenOptions::new();
+        open.create(true).truncate(false).read(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            open.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let file = open.open(path).map_err(|e| e.to_string())?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.file_type().is_file() {
+            return Err("The inventory lock must be a regular file.".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err("The inventory lock cannot be a linked file.".into());
+            }
+        }
+        match FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Some(file)),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                Ok(None)
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn ensure_directory(&self) -> Result<()> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
@@ -163,7 +218,14 @@ impl Store {
             use std::os::unix::fs::DirBuilderExt;
             builder.mode(0o700);
         }
-        builder.create(&self.0).map_err(|e| e.to_string())?;
+        builder.create(&self.0).map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn try_update(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<()>,
+    ) -> Result<Settings> {
+        self.ensure_directory()?;
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -175,7 +237,7 @@ impl Store {
             .map_err(|_| "Settings are busy. Try again.".to_string())?;
         let mut settings = self.read()?;
         let previous = settings.clone();
-        change(&mut settings);
+        change(&mut settings)?;
         if previous.roots != settings.roots
             || previous.excluded_names != settings.excluded_names
             || previous.excluded_paths != settings.excluded_paths

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod automation;
 mod developer_storage;
 mod history;
 mod locations;
@@ -40,6 +41,7 @@ struct FreshScan {
 struct Session {
     scan: Slot,
     last_scan: Mutex<Option<FreshScan>>,
+    opened_at_ms: i64,
     storage_scan: Mutex<Option<developer_storage::FreshStorage>>,
 }
 
@@ -49,7 +51,7 @@ fn lock<T>(value: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
         .map_err(|_| "Application state unavailable. Restart StackRinse.".into())
 }
 
-struct ScanLease(Slot);
+struct ScanLease(Slot, #[allow(dead_code)] std::fs::File);
 impl Drop for ScanLease {
     fn drop(&mut self) {
         if let Ok(mut slot) = self.0.lock() {
@@ -151,20 +153,22 @@ struct ScanOutcome {
     insights: stackrinse_core::insights::ProjectInsights,
 }
 
-fn reserve_scan(session: &Session) -> Result<(Arc<AtomicBool>, ScanLease)> {
+fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, ScanLease)> {
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut slot = lock(&session.scan)?;
         if slot.is_some() {
             return Err("A scan is already running.".into());
         }
+        let file = store(app)?
+            .inventory_lock()?
+            .ok_or("A scan is already running.")?;
         *slot = Some(ActiveScan {
             cancelled: cancelled.clone(),
             accepting_cancel: true,
         });
+        Ok((cancelled, ScanLease(session.scan.clone(), file)))
     }
-    let lease = ScanLease(session.scan.clone());
-    Ok((cancelled, lease))
 }
 
 #[tauri::command]
@@ -173,7 +177,7 @@ async fn scan(
     session: State<'_, Session>,
     request: Option<ScanRequest>,
 ) -> Result<ScanOutcome> {
-    let (cancelled, lease) = reserve_scan(&session)?;
+    let (cancelled, lease) = reserve_scan(&app, &session)?;
     let remember = request
         .as_ref()
         .and_then(|request| request.remember)
@@ -271,9 +275,10 @@ async fn scan(
 
 #[tauri::command]
 async fn measure_containers(
+    app: AppHandle,
     session: State<'_, Session>,
 ) -> Result<stackrinse_core::containers::ContainerReport> {
-    let (cancel, lease) = reserve_scan(&session)?;
+    let (cancel, lease) = reserve_scan(&app, &session)?;
     let flag = cancel.clone();
     let result =
         tauri::async_runtime::spawn_blocking(move || stackrinse_core::containers::measure(&flag))
@@ -496,7 +501,10 @@ fn selected_plan(
 
 fn main() {
     tauri::Builder::default()
-        .manage(Session::default())
+        .manage(Session {
+            opened_at_ms: automation::now_ms(),
+            ..Session::default()
+        })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -516,6 +524,10 @@ fn main() {
             measure_containers,
             dry_run,
             recovery::recovery_journal,
+            automation::automation_state,
+            automation::automation_preview,
+            automation::automation_edit,
+            automation::automation_run,
             developer_storage::storage_catalog,
             developer_storage::scan_developer_storage,
             history_list,

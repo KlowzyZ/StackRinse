@@ -23,7 +23,7 @@ pub(crate) struct JournalView {
     total_items: usize,
     quarantined_bytes: u64,
     restored_bytes: u64,
-    attention: usize,
+    pub(crate) attention: usize,
 }
 
 #[derive(Serialize)]
@@ -56,7 +56,7 @@ pub(crate) async fn recovery_journal(app: AppHandle) -> Result<JournalView> {
         .map_err(|_| INVALID.to_owned())?
 }
 
-fn read(root: &Path) -> Result<JournalView> {
+pub(crate) fn read(root: &Path) -> Result<JournalView> {
     let path = root.join(FILE_NAME);
     let meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
