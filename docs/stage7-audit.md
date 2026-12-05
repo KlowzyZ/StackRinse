@@ -1,0 +1,18 @@
+# Stage 7 desktop audit
+
+The Stage 6 baseline is `4617101`. Repeatable Chromium captures use the real React application, fixture measurements from the CLI, and a test-only bridge for native controls and injected failures. The screenshots cover both appearance modes and a compact window. Filesystem and window lifecycle evidence comes from separate native checks.
+
+| Step | Observed in Stage 6 | Stage 7 result |
+| --- | --- | --- |
+| 1. First launch | The main scan action was visible. Empty Storage Insights and Developer Storage panels sent new users away before their first measurement. The scan introduction showed useful artifact examples. | The first-use page concentrates on scanning and retains saved data or enabled monitoring when available. The mint brand, local processing explanation and read-only review remain visible. |
+| 2. New Scan, folders, drives and workspaces | The four modes and exact scope preview distinguish one-time folders, saved workspaces and drive eligibility. Leaving New Scan relied on the rail and lost the point of origin. | Back returns to the invoking view and control. The current folder selection survives a return to scan setup. Drive selection and explicit whole-drive consent are preserved. |
+| 3. Overview and storage breakdown | The logical-byte distribution had a keyboard-operable list alternative. Current totals and capacity used different measures. The rail gave discovery, tracking and review the same visual emphasis. | Discovery, tracking and review have distinct spacing. The chart, logical totals and physical capacity labels retain their established meaning. |
+| 4. Projects and project details | Returning to a filtered Projects row worked because the hidden list stayed mounted. Opening a project from Overview directed users to Projects instead. | Return restores the initiating view, row, scroll position and existing filters where the row is available. The hidden project list can unmount. |
+| 5. Developer Storage and Insights | Shared and project measurements had separate totals. Evidence drill-down from Insights carried the selected artifact but could lose the user's position. | Insight links carry a stable return target. When supporting evidence is now unavailable, return focuses the destination heading. |
+| 6. Cleanup review and Recovery Center | Review disclosed incomplete or stale observations and blocked execution. The journal's empty state distinguished a missing record from a completed recovery. | Those read-only paths and existing domain boundaries are preserved. |
+| 7. History, profiles and alerts | Comparison explains compatible logical change. Profiles expose exact scope, next run and recent status. These flows had operational context worth preserving. | Existing history and monitoring workflow stays available from the grouped rail. Startup and lifecycle verification are reported separately. |
+| 8. Settings, warnings and cancellation | Settings grouped appearance, exclusions and retention. During a scan, the changing active root lived inside a polite live region. | Visible progress keeps the current root and counts. The live region announces the phase and cancellation so progress events do not continually change its text. Focus styling covers links and programmatically focused headings. |
+
+Keyboard checks cover the skip link, visible focus, entering and leaving New Scan, restoring rows and scroll, and accessible chart controls. Reflow checks use 640 × 480 and 800 × 600. Browser accessibility semantics and keyboard interaction were inspected without a human screen-reader narration pass. See the gallery for the paired states and their provenance.
+
+[Stage 7 screenshot gallery](screenshots/README.md#stage-7-product-experience)

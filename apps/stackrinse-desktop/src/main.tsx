@@ -56,11 +56,11 @@ import {
 const navigation = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Projects", icon: FolderOpen },
-  { name: "Storage Insights", icon: ChartNoAxesCombined },
   { name: "Developer Storage", icon: Database },
-  { name: "Cleanup review", icon: ClipboardCheck },
+  { name: "Storage Insights", icon: ChartNoAxesCombined },
   { name: "History", icon: History },
   { name: "Automation", icon: CalendarClock },
+  { name: "Cleanup review", icon: ClipboardCheck },
   { name: "Recovery Center", icon: Archive },
   { name: "Settings", icon: Settings2 },
 ] as const;
@@ -122,7 +122,8 @@ function App() {
   const lastPoll = useRef(-Infinity);
   const [focusedArtifact, setFocusedArtifact] = useState<string | null>(null);
   const [historyTarget, setHistoryTarget] = useState<number | null>(null);
-  const detailsOrigin = useRef<"Projects" | "Storage Insights">("Projects");
+  const detailsOrigin = useRef<"Overview" | "Projects" | "Storage Insights">("Projects");
+  const scanSetupOrigin = useRef<{ screen: Screen; top: number }>({ screen: "Overview", top: 0 });
   const catalogRefresh = useRef(0);
   const [actionNotice, setActionNotice] = useState("");
   const [explorer, setExplorer] = useState(initialExplorer);
@@ -136,7 +137,7 @@ function App() {
   const reviewPanel = useRef<HTMLElement>(null);
   const restoreReviewFocus = useRef(false);
   const main = useRef<HTMLElement>(null);
-  const projectReturn = useRef<{ button: HTMLElement; top: number } | null>(null);
+  const projectReturn = useRef<{ target?: string; top: number } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null),
     scanLock = useRef(false),
     settingLock = useRef(false);
@@ -213,34 +214,40 @@ function App() {
     );
     return false;
   };
-  const navigate = (s: Screen) => {
+  const navigate = (s: Screen, restore?: { target?: string; top: number } | null) => {
     setScreen(s);
     if (s === "History") void history.reload();
     if (s === "Automation") void refreshAutomation();
     requestAnimationFrame(() => {
-      heading.current?.focus();
-      main.current?.scrollTo(0, 0);
+      const target = restore?.target && main.current?.querySelector<HTMLButtonElement>(
+        `[data-return-target="${CSS.escape(restore.target)}"]`,
+      );
+      if (target && target.getClientRects().length && !target.disabled) {
+        main.current?.scrollTo(0, restore?.top ?? 0);
+        target.focus({ preventScroll: true });
+      } else {
+        main.current?.scrollTo(0, 0);
+        heading.current?.focus({ preventScroll: true });
+      }
     });
   };
   const open = (p: Project, source?: HTMLButtonElement) => {
-    projectReturn.current =
-      screen === "Projects" && source
-        ? { button: source, top: main.current?.scrollTop ?? 0 }
-        : null;
-    detailsOrigin.current = "Projects";
+    projectReturn.current = { target: source?.dataset.returnTarget, top: main.current?.scrollTop ?? 0 };
+    detailsOrigin.current = screen === "Overview" || screen === "Storage Insights" ? screen : "Projects";
     setFocusedArtifact(null);
     setDetail(p);
     navigate("Project details");
   };
-  const backToProjects = () => {
+  const backFromProject = () => {
     const previous = projectReturn.current;
     projectReturn.current = null;
-    navigate(detailsOrigin.current);
-    requestAnimationFrame(() => {
-      if (!previous?.button.isConnected) return;
-      main.current?.scrollTo(0, previous.top);
-      previous.button.focus({ preventScroll: true });
-    });
+    navigate(detailsOrigin.current, previous);
+  };
+  const startScanSetup = () => {
+    if (busy || !requireDesktop()) return;
+    scanSetupOrigin.current = { screen, top: main.current?.scrollTop ?? 0 };
+    setActionNotice("");
+    navigate("New scan");
   };
   const clearInventory = () => {
     setReport(null);
@@ -560,10 +567,7 @@ function App() {
   };
   const active = screen === "Project details" ? detailsOrigin.current : screen;
   const scanAction = (
-    <button className="primary" disabled={busy} onClick={() => {
-      setActionNotice("");
-      if (requireDesktop()) navigate("New scan");
-    }}>
+    <button className="primary" data-return-target="new-scan" disabled={busy} onClick={startScanSetup}>
       <ScanLine size={17} /> New scan
     </button>
   );
@@ -609,10 +613,11 @@ function App() {
               title={name}
               aria-label={name}
               aria-current={active === name ? "page" : undefined}
+              className={name === "History" || name === "Cleanup review" ? "navBreak" : undefined}
               onClick={() => change(name)}
             >
               <Icon />
-              {<span>{name}</span>}
+              <span>{name}</span>
               {name === "Cleanup review" && !!selected.size && (
                 <small aria-hidden="true">{selected.size}</small>
               )}
@@ -652,11 +657,17 @@ function App() {
                 {screen === "Project details" && (
                   <button
                     className="linkBtn back"
-                    onClick={backToProjects}
+                    onClick={backFromProject}
                   >
                     <ArrowLeft size={14} />
-                    {detailsOrigin.current}
+                    Back to {detailsOrigin.current}
                   </button>
+                )}
+                {screen === "New scan" && !scanning && (
+                  <button className="linkBtn back" onClick={() => {
+                    const origin = scanSetupOrigin.current;
+                    navigate(origin.screen, { target: "new-scan", top: origin.top });
+                  }}><ArrowLeft size={14} /> Back to {scanSetupOrigin.current.screen}</button>
                 )}
                 <h1 tabIndex={-1} ref={heading}>
                   {screen === "Project details" ? detail?.name : titles[screen]}
@@ -689,10 +700,8 @@ function App() {
             )}
             {scanning && (
               <section className="scanStatus liveScan" aria-label="Live scan progress">
-                <div role="status">
-                  <strong><Activity size={16} /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
-                  <p>{cancelling ? (scopeLabel === "Container storage" ? "Waiting for the Docker request to stop." : "Waiting for the current filesystem operation to return.") : progress?.activeRoot || (scopeLabel === "Container storage" ? "Requesting storage usage from the local Docker Engine…" : "Checking selected locations…")}</p>
-                </div>
+                <strong role="status"><Activity size={16} aria-hidden="true" /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
+                <p>{cancelling ? (scopeLabel === "Container storage" ? "Waiting for the Docker request to stop." : "Waiting for the current filesystem operation to return.") : progress?.activeRoot || (scopeLabel === "Container storage" ? "Requesting storage usage from the local Docker Engine…" : "Checking selected locations…")}</p>
                 <div className="scanPulse" role="progressbar" aria-label="Scan in progress"><span /></div>
                 <p className="mono" title={progress?.activeDirectory}>{progress?.activeDirectory}</p>
                 <dl>
@@ -749,9 +758,10 @@ function App() {
                   open={open}
                   explore={explore}
                   driveOverview={driveOverview}
+                  openDeveloperStorage={() => openStorage()}
                   insightsLink={<section className="panel overviewInsightLink"><div><ChartNoAxesCombined size={19} /><span><strong>Storage Insights</strong><small>See concentrations, compatible changes, and where to investigate.</small></span></div><button className="linkBtn" onClick={() => navigate("Storage Insights")}>Explore insights <ArrowRight size={14} /></button></section>}
                   automationLink={automation && <MonitorSummary state={automation} open={() => navigate("Automation")} />}
-                  storageOverview={<StorageOverview report={storageReport} open={() => openStorage()} />}
+                  storageOverview={(report || storageReport) && <StorageOverview report={storageReport} open={() => openStorage()} />}
                   lastScan={lastScan}
                   busy={busy}
                   savedScan={history.index && !history.error ? (
@@ -784,15 +794,14 @@ function App() {
               projectStale={reviewStale}
               sharedStale={storageStale}
               entries={history.index?.entries ?? []}
-              startProjectScan={() => navigate("New scan")}
+              startProjectScan={startScanSetup}
               openShared={(tool) => openStorage(null, tool)}
               openHistory={(id) => { setHistoryTarget(id ?? null); navigate("History"); }}
               hasProject={(path) => !!report?.projects.some((project) => project.path === path)}
-              openProject={(path, artifact) => {
+              openProject={(path, artifact, source) => {
                 const current = report?.projects.find((project) => project.path === path);
                 if (!current) return;
-                open(current);
-                detailsOrigin.current = "Storage Insights";
+                open(current, source);
                 setFocusedArtifact(artifact ?? null);
               }}
               explore={(field, value) => explore({ field, value })}
@@ -819,8 +828,7 @@ function App() {
             {screen === "Projects" && <div className="projectStorageLink">
               <button className="linkBtn" onClick={() => openStorage()}>Browse shared developer storage <ArrowRight size={14} /></button>
             </div>}
-            {(screen === "Projects" || screen === "Project details") && (
-              <div hidden={screen !== "Projects"}>
+            {screen === "Projects" && (
                 <Explorer
                   projects={report?.projects || []}
                   scanned={!!report}
@@ -831,7 +839,6 @@ function App() {
                   clearChart={() => setChartFilter(null)}
                   displayPath={displayPath}
                 />
-              </div>
             )}
             {screen === "Project details" && detail && (
               <ProjectDetails

@@ -284,7 +284,7 @@ test("repository protection and partial sizes stay visible while inspecting a fi
     );
     await page
       .locator("main")
-      .getByRole("button", { name: "Projects", exact: true })
+      .getByRole("button", { name: "Back to Projects", exact: true })
       .click();
     await expect(search).toHaveValue("relay");
     await expect(page.locator(".projectRow")).toHaveCount(1);
@@ -417,10 +417,36 @@ test("first launch has one scan action and keyboard detail return restores proje
   await project.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "signal-notebook" })).toBeFocused();
-  await page.locator("main").getByRole("button", { name: "Projects", exact: true }).click();
+  await page.locator("main").getByRole("button", { name: "Back to Projects", exact: true }).click();
   await expect(project).toBeFocused();
   await expect(page.getByRole("textbox", { name: "Search projects" })).toHaveValue("signal");
   expect(await page.locator("main").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(
     await page.locator("main").evaluate((el) => el.clientWidth),
   );
+});
+
+test("scan setup and overview details return to their invoking controls", async ({ page }) => {
+  await connectDesktop(page, fixture);
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const scan = page.getByRole("button", { name: "New scan", exact: true });
+  await expect(page.getByRole("heading", { name: "Find your build artifacts" })).toBeVisible();
+  await scan.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "New scan" })).toBeFocused();
+  await page.getByRole("button", { name: "Add folders" }).click();
+  await page.getByRole("button", { name: "Back to Overview" }).press("Enter");
+  await expect(scan).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Start scan" }).click();
+  await expect(page.getByText("Inventory measured")).toBeVisible();
+  const row = page.getByRole("button", { name: /^atlas-console/ }).first();
+  await row.scrollIntoViewIfNeeded();
+  const top = await page.locator("main").evaluate((main) => main.scrollTop);
+  await row.press("Enter");
+  await expect(page.getByRole("heading", { name: "atlas-console" })).toBeFocused();
+  await page.locator("main").getByRole("button", { name: "Back to Overview", exact: true }).press("Enter");
+  await expect(row).toBeFocused();
+  await expect.poll(() => page.locator("main").evaluate((main) => main.scrollTop)).toBe(top);
 });
