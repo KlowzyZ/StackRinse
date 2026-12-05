@@ -1543,6 +1543,7 @@ select,
   margin: 11px 0 21px;
   line-height: 1.65;
 }
+.introActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; }
 .introStatus {
   display: block;
   margin-top: 14px;
