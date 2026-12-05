@@ -58,3 +58,7 @@ The Insights model reads the current observation data and emits an explanation. 
 ## Automation
 
 Scheduled profiles require explicit configuration. Fixed-drive schedules require an additional confirmation and use only the verified selection. The host verifies saved identity before reading, rechecks scope and policy before writing history, and rejects an ambiguous or changed location. Automatic profiles share the native cancellation and inventory lock with manual scans. History and alert evidence cannot become interactive review authorization. Automation only writes private app state and read-only observations. Shutdown refuses new scan leases and requests cancellation of an accepted scan. An interrupted profile schedule pauses until the user reviews it. [Scheduling and alert policy](automation.md) · [Native lifecycle](native-lifecycle.md)
+
+## Distribution and diagnostics
+
+The About view can check the fixed official public GitHub release feed on request. Selection is platform- and channel-specific. Update installation is unavailable. The local diagnostic report contains build capabilities and supported schemas, with no scan, settings or recovery inputs. [Update architecture](updates.md) · [Diagnostic payload](diagnostics.md)

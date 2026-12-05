@@ -82,3 +82,7 @@ The renderer loads settings once for preferences and initial automation state. T
 Profiles bind requested workspace, directory, drive or catalog scopes to observed paths and native identities. The desktop renderer schedules wake-ups only when a run or an optional periodic observation is enabled. Native code owns validation, UTC deadline policy, durable claims and scan cancellation. Invocations share a process-local slot and an OS-held inventory lock across app instances. An interrupted claim stays recorded and its scheduled occurrence stays advanced.
 
 Automation is an additive, versioned section of the settings document. Updates use the existing private settings store and atomic replacement. Compatible history baseline selection and insertion share a SQLite transaction. Profile scope keys include verified root bindings so replacements at a familiar path start a new series. An automation observation may save history and display an alert. Interactive review state remains exclusive to an explicit interactive scan. [Automation guide](automation.md)
+
+## Distribution and diagnostics
+
+The About distribution module keeps release discovery and diagnostics outside startup. Rust owns the fixed HTTPS release endpoint, platform and channel matching, and the short-lived in-memory cache. Diagnostics serialize an allowlisted build payload and reuse the atomic no-overwrite inventory export writer after the native Save dialog. Neither path participates in inventory nor recovery authorization. [Release checks](updates.md) · [Diagnostic report](diagnostics.md)

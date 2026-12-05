@@ -44,6 +44,7 @@ export interface Report {
   insights?: ProjectInsights;
 }
 export interface Settings {
+  includePrereleaseUpdates?: boolean;
   roots: string[];
   appearance: "dark" | "light" | "system";
   excludedNames: string[];

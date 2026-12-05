@@ -22,7 +22,7 @@ Design recoverable cleanup with its own operation log and verified recovery inst
 
 ## Release candidate
 
-Measure traversal performance and memory on documented fixtures. Exercise packaged applications on Windows, macOS and Linux, including keyboard navigation, high-DPI and slow or inaccessible volumes. Validate dependency licenses, packaging, installation and upgrade behavior. Stable publication requires a maintainer decision.
+Measure traversal performance and memory on documented fixtures. Exercise packaged applications on Windows, macOS and Linux, including keyboard navigation, high-DPI and slow or inaccessible volumes. Validate dependency licenses, packaging, installation and upgrade behavior. Stage 8 adds internal package qualification and unsigned, read-only release discovery. Stage 9 should finish standard-user Windows upgrade and uninstall testing, authentic updater and OS signing qualification, and an independent review of narrowly scoped recovery before broader product qualification. Stable publication requires a maintainer decision. [Distribution](distribution.md) · [Update prerequisites](updates.md)
 
 ## After Scan Experience 2.0
 

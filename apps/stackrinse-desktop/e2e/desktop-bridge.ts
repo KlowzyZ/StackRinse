@@ -5,6 +5,7 @@ import type { scanFixture } from "./workspace";
 import type { HistoryDetail } from "../src/history-api";
 import type { StorageLocation, StorageReport } from "../src/developer-storage";
 import type { Report } from "../src/model";
+import type { ReleaseCheck } from "../src/distribution";
 import type { ScanRequest, RecentScan, VolumeInventory, Workspace } from "../src/scan-model";
 
 // Test-only adapter for the Tauri IPC transport. The page receives the actual
@@ -29,6 +30,8 @@ export async function connectDesktop(
     historyError?: () => boolean;
     recoveryError?: () => boolean;
     exportReport?: (args: Record<string, unknown>) => boolean;
+    releaseCheck?: (includePrerelease: boolean) => ReleaseCheck;
+    diagnostics?: { preview: string; saved: boolean };
   } = {},
 ) {
   let settings = {
@@ -39,6 +42,7 @@ export async function connectDesktop(
     appearance: "dark",
     excludedNames: [] as string[],
     protectedProjects: [] as string[],
+    includePrereleaseUpdates: false,
   };
   const commands: string[] = [];
   let automation: AutomationState = options.automation ?? {
@@ -126,6 +130,17 @@ export async function connectDesktop(
         case "get_settings":
           if (options.settingsError?.()) throw Error("Fixture settings could not be read.");
           return { ...settings, automation };
+        case "check_for_updates":
+          return options.releaseCheck?.(settings.includePrereleaseUpdates) ?? { installed: "0.2.0-alpha.1", status: "unsupported", latest: null };
+        case "set_update_channel":
+          settings = { ...settings, includePrereleaseUpdates: args.includePrerelease === true };
+          return settings;
+        case "open_release_page":
+          return null;
+        case "diagnostics_preview":
+          return options.diagnostics?.preview ?? "{}";
+        case "export_diagnostics":
+          return options.diagnostics?.saved ?? false;
         case "list_volumes":
           return (typeof options.volumes === "function" ? options.volumes() : options.volumes) ?? { supported: false, volumes: [] };
         case "measure_containers":
