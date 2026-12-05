@@ -2,9 +2,11 @@
 
 mod automation;
 mod developer_storage;
+mod distribution;
 mod history;
 mod locations;
 mod recovery;
+mod release_feed;
 mod settings;
 
 use history::{export, Comparison, Detail, HistoryIndex, HistoryStore, ScanTiming, Snapshot};
@@ -527,6 +529,7 @@ fn main() {
             ..Session::default()
         })
         .plugin(tauri_plugin_dialog::init())
+        .manage(distribution::ReleaseCache::default())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             locations::list_volumes,
@@ -557,7 +560,12 @@ fn main() {
             history_remove,
             history_clear,
             history_set_retention,
-            export_inventory
+            export_inventory,
+            distribution::check_for_updates,
+            distribution::set_update_channel,
+            distribution::open_release_page,
+            distribution::diagnostics_preview,
+            distribution::export_diagnostics
         ])
         .build(tauri::generate_context!())
         .expect("StackRinse could not start its desktop window")

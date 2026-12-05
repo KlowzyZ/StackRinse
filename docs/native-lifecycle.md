@@ -15,3 +15,5 @@ If an instance finds a previous running profile after acquiring the shared inven
 The hosted Linux X11 test does not provide a distribution desktop tray or OS notification server. Windows and macOS do not yet have a qualified interactive path covering tray registration, permission callbacks, notification delivery and explicit exit. Tray mode, OS notifications, and launch at login are unavailable. Foreground timers belong to the webview, whose delivery while hidden is platform-dependent. A tray implementation needs explicit process ownership and verification of the scan schedule while the window is hidden. Startup registration also needs isolated per-user install and removal verification.
 
 [Automation](automation.md) · [Safety](safety.md) · [Benchmarks](../benchmarks/README.md)
+
+Internal package tests exercise fresh profiles independently of development runs. Packaging cannot qualify scheduling with a hidden window, notification receipt or login registration. See the platform evidence and limitations in [distribution qualification](distribution.md).

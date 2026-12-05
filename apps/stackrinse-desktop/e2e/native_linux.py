@@ -119,6 +119,33 @@ def smoke(binary, screenshot):
                 assert command("recovery_journal", {}) == {
                     "items": [], "totalItems": 0, "quarantinedBytes": 0, "restoredBytes": 0, "attention": 0
                 }
+                js('document.querySelector(\'nav button[title="Settings"]\').click()')
+                wait_for(lambda: js('return document.body.innerText.includes("About StackRinse")'),
+                         "Native About view did not appear")
+                js('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Preview diagnostics").click()')
+                wait_for(lambda: js('return !!document.querySelector(\'pre[aria-label="Diagnostic report preview"]\')'),
+                         "Native diagnostic preview did not render")
+                preview = command("diagnostics_preview", {})
+                assert js('return document.querySelector(\'pre[aria-label="Diagnostic report preview"]\').textContent') == preview
+                assert str(tmp) not in preview and "sample-crate" not in preview
+                assert json.loads(preview)["webview_family"] == "WebKitGTK"
+                assert command("check_for_updates", {})["status"] == "unsupported"
+                js('document.querySelector(\'pre[aria-label="Diagnostic report preview"]\').scrollIntoView({block: "nearest"})')
+                screenshot.with_name("native-diagnostics.png").write_bytes(
+                    base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
+                if shutil.which("xdotool"):
+                    js('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "Save JSON…").click()')
+                    def save_dialog():
+                        return subprocess.run(
+                            ["xdotool", "search", "--onlyvisible", "--name", "^Save StackRinse diagnostics$"],
+                            text=True, capture_output=True, timeout=3,
+                        ).stdout.split()
+                    wait_for(save_dialog, "Native diagnostics Save dialog did not open")
+                    subprocess.run(["xdotool", "windowfocus", save_dialog()[0], "key", "Escape"],
+                                   check=True, timeout=3)
+                    wait_for(lambda: js('return document.body.innerText.includes("Save cancelled.")'),
+                             "Native diagnostics Save did not acknowledge cancellation")
+                    assert not list(Path(tmp).rglob("stackrinse-diagnostics.json"))
                 js('document.querySelector(\'nav button[title="Overview"]\').click()')
                 wait_for(lambda: js('return !!document.querySelector("button.primary:enabled")'),
                          "Desktop scan control did not appear")

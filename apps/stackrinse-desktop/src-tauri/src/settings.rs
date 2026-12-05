@@ -8,6 +8,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
+pub(crate) const LOCATION_SCHEMA: u32 = 1;
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -48,6 +49,7 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     pub next_workspace_id: u64,
     pub recent_scans: Vec<RecentScan>,
+    pub include_prerelease_updates: bool,
     #[serde(skip_serializing_if = "crate::automation::model::Automation::is_default")]
     pub(crate) automation: std::sync::Arc<crate::automation::model::Automation>,
 }
@@ -55,7 +57,7 @@ pub struct Settings {
 impl Settings {
     fn migrate_locations(&mut self) {
         if self.location_schema == 0 {
-            self.location_schema = 1;
+            self.location_schema = LOCATION_SCHEMA;
             self.next_workspace_id = 2;
             if !self.roots.is_empty() {
                 self.workspaces.push(Workspace {
@@ -71,7 +73,7 @@ impl Settings {
         if self.roots.len() > 64 || self.protected_projects.len() > 16_384 {
             return Err("Too many saved locations.".into());
         }
-        if self.location_schema > 1
+        if self.location_schema > LOCATION_SCHEMA
             || self.workspaces.len() > 64
             || self.recent_scans.len() > 8
             || self.excluded_paths.len() > 512

@@ -1913,3 +1913,16 @@ button.insightRow:hover { color: var(--accent); background: transparent; }
 @media (max-width: 590px) {
   .automationFields, .runEvents li, .profileRow dl { grid-template-columns: minmax(0, 1fr); }
 }
+.distributionPreferences { display: grid; gap: 18px; padding: 16px 20px; }
+.distributionPreferences section { min-width: 0; }
+.distributionPreferences section + section { padding-top: 15px; border-top: 1px solid var(--line); }
+.distributionPreferences h3 { margin-bottom: 4px; font-size: 14px; font-weight: 650; }
+.distributionPreferences p { margin-top: 4px; color: var(--muted); }
+.distributionPreferences section > button, .distributionActions { margin-top: 10px; }
+.distributionActions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.distributionActions label { display: grid; gap: 4px; font-size: 12px; }
+.releaseResult { margin-top: 12px; }
+.releaseResult summary { width: fit-content; margin-top: 6px; cursor: pointer; }
+.releaseNotes { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 78ch; }
+.distributionPreferences .distributionError { color: var(--bad); }
+.distributionPreferences pre { margin-top: 8px; padding: 12px; border-radius: 6px; background: var(--inset); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

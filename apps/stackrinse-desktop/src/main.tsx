@@ -1003,6 +1003,7 @@ function App() {
             )}
             {screen === "Settings" && (
               <Preferences
+                native={native}
                 settings={settings}
                 busy={busy}
                 removeExclusion={(path) => void update("remove_location_exclusion", { path })}
@@ -1016,6 +1017,7 @@ function App() {
                 save={(appearance, excludedNames) =>
                   update("set_preferences", { appearance, excludedNames })
                 }
+                saveReleaseChannel={(includePrerelease) => update("set_update_channel", { includePrerelease })}
               />
             )}
             </Suspense>

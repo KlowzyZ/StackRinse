@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add on-demand official Windows x64 release checks with stable and opt-in prerelease channels, bounded plain-text notes, and manual release-page navigation.
+- Add a local, previewable diagnostics report with a native Save dialog and a fixed payload that omits paths, preferences and credentials.
+- Add internal packaging qualification for Windows x64 portable and per-user NSIS, Debian x64 and macOS arm64 bundles. Measure comparable optimized Linux builds with proportional and private memory accounting.
+
 - Focus first launch on scanning and restore the originating view, scroll and keyboard focus after scan setup or project details.
 - Defer secondary view code, avoid empty history database creation, and reuse one validated settings read at startup.
 - Request cancellation on native shutdown and pause interrupted profile schedules for explicit review.

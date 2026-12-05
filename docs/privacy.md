@@ -4,6 +4,8 @@ StackRinse performs project scans and storage analysis locally. Saved settings c
 
 Project, Developer Storage, drive and container observations retain their own accounting boundaries. The opt-in Linux Docker integration makes a bounded read-only request to a qualified local engine. Container observations are session-only by default. The desktop app has no telemetry or upload flow.
 
-Inventory export requires a user action and may include absolute paths and project names. A general diagnostic export is deferred until its payload can be bounded, previewed and tested for path, credential and environment redaction. Issue reports can include the app version, OS and a disposable sample. Review any inventory or screenshots for personal paths before sharing.
+Inventory export requires a user action and may include absolute paths and project names. The separate diagnostics preview and export contain a fixed set of build and capability fields. They read no personal settings, inventories, files or environment variables. Review the preview before sharing a saved report. [Diagnostic fields](diagnostics.md)
+
+Explicit release checks use anonymous HTTPS to the official public GitHub API. No local inventory, paths, project names, installation identifiers or authentication data are sent. The operating system opens the official release page only when requested. [Release check privacy and limits](updates.md)
 
 [Safety](safety.md) · [Automation](automation.md) · [Container endpoint policy](container-storage.md)

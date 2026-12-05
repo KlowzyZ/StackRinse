@@ -83,3 +83,12 @@ Browser captures use disposable test profiles through the desktop bridge and art
 Hosted Ubuntu captured the [native WebKitGTK Overview](stage7/native-linux-overview.png) from a real disposable scan. Hosted Windows captured [native WebView2 New Scan](stage7/native-windows-new-scan.png) after UI Automation opened it and enumerated all four modes.
 
 Captured with the same scripted viewport and CLI-backed disposable fixture on both revisions. Chromium exercises the real renderer through a test-only native bridge. [Product audit](../stage7-audit.md)
+
+## Release information and local diagnostics
+
+Cloud Chromium rendered the production React interface through the browser test transport. Release information and the diagnostic payload in these examples are deterministic fixtures. The screenshots demonstrate presentation in each theme.
+
+| Surface | Capture |
+| --- | --- |
+| Updates with a prerelease result | [Chromium, dark](stage8/chromium-updates-dark.png) |
+| Local diagnostic preview | [Chromium, light](stage8/chromium-diagnostics-light.png) |

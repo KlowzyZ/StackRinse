@@ -32,24 +32,32 @@ pub enum Source {
 }
 
 pub fn save(path: &Path, format: Format, source: Source, snapshot: &Snapshot) -> Result<()> {
+    publish(path, format.extension(), |output| match format {
+        Format::Json => write_json(output, source, snapshot),
+        Format::Csv => write_csv(output, source, snapshot).map_err(export_error),
+    })
+}
+
+pub(crate) fn publish(
+    path: &Path,
+    extension: &str,
+    write: impl FnOnce(&mut BufWriter<&mut std::fs::File>) -> Result<()>,
+) -> Result<()> {
     if !path.is_absolute()
         || !path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
     {
         return Err(format!(
             "Choose an absolute destination ending in .{}.",
-            format.extension()
+            extension
         ));
     }
     let parent = path.parent().ok_or("Choose a destination folder.")?;
     let mut temp = NamedTempFile::new_in(parent).map_err(export_error)?;
     {
         let mut output = BufWriter::new(temp.as_file_mut());
-        match format {
-            Format::Json => write_json(&mut output, source, snapshot)?,
-            Format::Csv => write_csv(&mut output, source, snapshot).map_err(export_error)?,
-        }
+        write(&mut output)?;
         output.flush().map_err(export_error)?;
     }
     temp.as_file().sync_all().map_err(export_error)?;
@@ -64,7 +72,7 @@ pub fn save(path: &Path, format: Format, source: Source, snapshot: &Snapshot) ->
 }
 
 fn export_error(error: io::Error) -> String {
-    format!("Could not export the inventory: {error}")
+    format!("Could not save the report: {error}")
 }
 
 fn write_json(output: impl Write, source: Source, snapshot: &Snapshot) -> Result<()> {
