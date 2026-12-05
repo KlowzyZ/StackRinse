@@ -426,7 +426,8 @@ test("first launch has one scan action and keyboard detail return restores proje
 });
 
 test("scan setup and overview details return to their invoking controls", async ({ page }) => {
-  await connectDesktop(page, fixture);
+  let remember: boolean | undefined;
+  await connectDesktop(page, fixture, { onScan: (request) => { remember = request.remember; } });
   await page.setViewportSize({ width: 800, height: 600 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
@@ -436,11 +437,15 @@ test("scan setup and overview details return to their invoking controls", async 
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "New scan" })).toBeFocused();
   await page.getByRole("button", { name: "Add folders" }).click();
+  const keepHistory = page.getByRole("checkbox", { name: "Keep in recent locations and history" });
+  await keepHistory.uncheck();
   await page.getByRole("button", { name: "Back to Overview" }).press("Enter");
   await expect(scan).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(keepHistory).not.toBeChecked();
   await page.getByRole("button", { name: "Start scan" }).click();
   await expect(page.getByText("Inventory measured")).toBeVisible();
+  expect(remember).toBe(false);
   const row = page.getByRole("button", { name: /^atlas-console/ }).first();
   await row.scrollIntoViewIfNeeded();
   const top = await page.locator("main").evaluate((main) => main.scrollTop);
