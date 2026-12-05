@@ -157,3 +157,9 @@ The same harness measures a scan from the native workspace controls after the wa
 | Enabled idle WebKit descendant RSS | 421.7 MiB | 398.8 MiB |
 
 Three paired measurements used the same hosted WebKitGTK configuration. Median Rust host idle CPU was below the 10 ms sampling resolution in every condition. The WebKit process tree recorded a median 0.12% of one core with the warm app idle and 0.37% with the recovery check enabled in both revisions. Native startup was near one second in both builds. The earlier candidate run had a higher warm WebKit RSS median, so the two runs together do not establish a consistent warm memory improvement. Each sample passed normal process exit. [Final paired run and raw observations](https://github.com/KlowzyZ/StackRinse/actions/runs/47533527102)
+
+## Optimized desktop resource comparison
+
+The native workflow builds the Stage 7 baseline (`848b7a6`) and the candidate on the same hosted Linux runner with Cargo's optimized release profile and embedded production assets. It records Linux RSS, PSS and resident private pages separately for the Rust host and its observed descendants. RSS can count shared pages in multiple processes. PSS divides the cost of a shared resident page among its mappings. Private memory is the sum of private clean, dirty and hugetlb pages in `smaps_rollup`. A phase with unreadable fields reports the affected aggregate as unavailable.
+
+The warm sample records active scan RSS and CPU, then repeats route navigation and workspace scans before measuring settled memory again. CPU deltas include process identities that are observed at both ends of the sample and can miss short-lived processes. Active RSS is sampled independently of smaps reads. Enabled idle runs a real opted-in recovery observation. The launch profile is isolated and the OS page cache remains warm. [Workflow](../.github/workflows/native-benchmark.yml)
