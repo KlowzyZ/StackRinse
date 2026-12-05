@@ -179,3 +179,20 @@ fn recovery_is_unavailable_at_production_entry_points() {
         ]
     );
 }
+
+#[test]
+fn threshold_check_has_a_versioned_result_and_keeps_observations_read_only() {
+    let fixture = fixture();
+    for (limit, status, code) in [("1B", "exceeded", 4), ("1MiB", "within_limit", 0)] {
+        let output = run("check", fixture.path(), &["--above", limit, "--json"]);
+        assert_eq!(output.status.code(), Some(code), "{:?}", output);
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["format_version"], 1);
+        assert_eq!(result["status"], status);
+        assert!(result["observed_logical_bytes"].as_u64().unwrap() > 1);
+    }
+    assert!(fixture
+        .path()
+        .join("sample app/node_modules/.package-lock.json")
+        .is_file());
+}

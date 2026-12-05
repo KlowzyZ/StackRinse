@@ -1,6 +1,7 @@
 //! Read-only artifact inventory. Plans are snapshots, never deletion capabilities.
 pub mod containers;
 pub mod insights;
+pub mod monitoring;
 mod policy;
 pub mod recovery;
 mod rules;
