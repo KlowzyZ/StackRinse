@@ -481,8 +481,7 @@ test("both themes keep readable controls at the minimum window size", async ({ p
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await navigation.getByRole("button", { name: "Overview", exact: true }).click();
     const scan = page.getByRole("button", { name: "New scan", exact: true });
-    await scan.focus();
-    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("heading", { name: "Storage overview" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(scan).toBeFocused();
     const colors = await scan.evaluate((element) => {
