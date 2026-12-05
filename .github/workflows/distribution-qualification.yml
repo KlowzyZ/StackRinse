@@ -1,0 +1,186 @@
+name: Internal distribution qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/distribution-qualification.yml'
+      - '.github/qualification/package-*'
+      - '.github/release/**'
+      - 'apps/stackrinse-desktop/src-tauri/tauri*.json'
+      - 'Cargo.lock'
+  workflow_dispatch:
+    inputs:
+      live_release_check:
+        description: Run the Windows HTTPS probe against the official public release feed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribution-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package qualification (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            format: deb
+            notice_target: x86_64-unknown-linux-musl
+            notice_hash: 3d0a79ce63391a9aa49504d347af03cb716ce9abe6a12673d005ccdf3d9a03f6
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            format: nsis
+            notice_target: x86_64-pc-windows-msvc
+            notice_hash: 15aa6e7b7475e6aeb7498fffdb0034fc322b2023beac14b123c36c5a641a8826
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            format: app
+            notice_target: aarch64-apple-darwin
+            notice_hash: b6f84a64e8be177b7ae61251388cee50349cfb195acb493b37d036a2525f4dd0
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TARGET: ${{ matrix.target }}
+      FORMAT: ${{ matrix.format }}
+      NOTICE_TARGET: ${{ matrix.notice_target }}
+      NOTICE_HASH: ${{ matrix.notice_hash }}
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: apps/stackrinse-desktop/package-lock.json
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+        shell: bash
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: qualified-release-${{ matrix.target }}
+      - name: Install Linux package and WebKit test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth fakeroot
+      - name: Resolve locked frontend dependencies
+        run: npm ci --prefix apps/stackrinse-desktop
+      - name: Verify notice tooling and prepare package metadata
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/cargo-about.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/0.8.2/cargo-about-0.8.2-$NOTICE_TARGET.tar.gz" \
+            --output "$archive"
+          python3 - "$archive" "$NOTICE_HASH" "$RUNNER_TEMP" <<'PY'
+          import hashlib, pathlib, sys, tarfile
+          assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2]
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              archive.extractall(sys.argv[3], filter='data')
+          PY
+          tool="$RUNNER_TEMP/cargo-about-0.8.2-$NOTICE_TARGET/cargo-about"
+          if [[ "$RUNNER_OS" == Windows ]]; then tool="$tool.exe"; fi
+          "$tool" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml \
+            --features custom-protocol --target "$TARGET" --locked --fail \
+            --config .github/release/about.toml .github/release/rust-notices.hbs \
+            -o "$RUNNER_TEMP/stackrinse-rust-notices.txt"
+          node .github/release/prepare-bundle.mjs "$RUNNER_TEMP/stackrinse-rust-notices.txt" "$TARGET"
+      - name: Bundle the locked optimized application
+        working-directory: apps/stackrinse-desktop
+        shell: bash
+        run: npm run tauri -- build --target "$TARGET" --bundles "$FORMAT" --config src-tauri/tauri.qualification.conf.json -- --locked
+      - name: Verify packaged Windows binaries, portable ZIP and installer lifecycle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          node .github/release/verify-embedded.mjs target/$env:TARGET/release apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
+          $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
+          if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0].FullName).Status -ne 'NotSigned') { throw 'Expected one unsigned installer.' }
+          (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
+          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName
+          .github/release/smoke-windows.ps1
+      - name: Verify Debian package contents, installed native app and removal
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(target/"$TARGET"/release/bundle/deb/*.deb)
+          [[ ${#packages[@]} == 1 ]]
+          package="${packages[0]}"
+          dpkg-deb --info "$package"
+          [[ "$(dpkg-deb -f "$package" Architecture)" == amd64 ]]
+          name=$(dpkg-deb -f "$package" Package)
+          sha256sum "$package" >> "$GITHUB_STEP_SUMMARY"
+          sudo dpkg -i "$package"
+          trap 'sudo dpkg -r "$name"' EXIT
+          dpkg -L "$name" > "$RUNNER_TEMP/stackrinse-package-files.txt"
+          for entry in 'stackrinse-desktop' '\.desktop' '\.png' 'THIRD-PARTY-NOTICES.txt' 'BUILD.txt' 'LICENSE'; do
+            grep -Eq "$entry$" "$RUNNER_TEMP/stackrinse-package-files.txt"
+          done
+          binary=$(grep -E '/usr/bin/(stackrinse-desktop|stack-rinse|stackrinse)$' "$RUNNER_TEMP/stackrinse-package-files.txt")
+          ldd "$binary" > "$RUNNER_TEMP/stackrinse-package-libraries.txt"
+          ! grep -q 'not found' "$RUNNER_TEMP/stackrinse-package-libraries.txt"
+          xvfb-run -a dbus-run-session -- python3 apps/stackrinse-desktop/e2e/native_linux.py "$binary" "$RUNNER_TEMP/native-linux-package.png"
+          sudo dpkg -r "$name"
+          [[ ! -e "$binary" ]]
+          trap - EXIT
+      - name: Verify live official release discovery on Windows
+        if: runner.os == 'Windows' && inputs.live_release_check
+        shell: bash
+        run: |
+          output="$RUNNER_TEMP/release-feed-test.txt"
+          cargo test --locked --release --target "$TARGET" -p stackrinse-desktop --features custom-protocol \
+            release_feed::tests::reads_the_real_public_release_without_credentials -- --ignored | tee "$output"
+          grep -F 'test release_feed::tests::reads_the_real_public_release_without_credentials ... ok' "$output"
+      - name: Verify macOS application bundle and read-only disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=target/"$TARGET"/release/bundle/macos/StackRinse.app
+          version=$(node -p "require('./apps/stackrinse-desktop/package.json').version")
+          python3 - "$app/Contents/Info.plist" "$version" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], 'rb') as source:
+              info = plistlib.load(source)
+          assert info['CFBundleIdentifier'] == 'dev.klowzy.stackrinse'
+          assert info['CFBundleShortVersionString'] == sys.argv[2]
+          PY
+          name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          [[ "$(lipo -archs "$app/Contents/MacOS/$name")" == arm64 ]]
+          for entry in 'THIRD-PARTY-NOTICES.txt' 'BUILD.txt' 'LICENSE'; do
+            test -f "$app/Contents/Resources/$entry"
+          done
+          codesign -dv --verbose=2 "$app" || true
+          stage="$RUNNER_TEMP/stackrinse-app-stage"
+          mount="$RUNNER_TEMP/stackrinse-dmg-mount"
+          mkdir -p "$stage" "$mount"
+          ditto "$app" "$stage/StackRinse.app"
+          image="$RUNNER_TEMP/StackRinse-v$version-macOS-arm64.dmg"
+          hdiutil create -format UDZO -srcfolder "$stage" -volname StackRinse "$image"
+          hdiutil verify "$image"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          cmp "$app/Contents/MacOS/$name" "$mount/StackRinse.app/Contents/MacOS/$name"
+          shasum -a 256 "$image" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distribution-evidence-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/native-linux-package.png
+            ${{ runner.temp }}/stackrinse-windows-native.png
+            ${{ runner.temp }}/native-windows-stage7.png
+            ${{ runner.temp }}/stackrinse-release/SHA256SUMS.txt
+            apps/stackrinse-desktop/src-tauri/distribution/BUILD.txt
+          retention-days: 7

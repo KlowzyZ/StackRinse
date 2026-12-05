@@ -3,8 +3,19 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
 
-const [releaseDir, dist, icon] = process.argv.slice(2);
-const exe = readFileSync(join(releaseDir, "stackrinse-desktop.exe"));
+const [releaseDir, dist, icon, nsisInstalledBinary] = process.argv.slice(2);
+const original = readFileSync(join(releaseDir, "stackrinse-desktop.exe"));
+const exe = nsisInstalledBinary ? readFileSync(nsisInstalledBinary) : original;
+if (nsisInstalledBinary) {
+  // Tauri 2.12.6 patches the package-type marker for NSIS, then restores the source binary.
+  const portableMarker = "__TAURI_BUNDLE_TYPE_VAR_UNK";
+  const nsisMarker = "__TAURI_BUNDLE_TYPE_VAR_NSS";
+  const position = original.indexOf(portableMarker, 0, "ascii");
+  assert(position >= 0, "The source executable must contain the Tauri package marker");
+  const expected = Buffer.from(original);
+  expected.write(nsisMarker, position, "ascii");
+  assert(exe.equals(expected), "The installed executable differs beyond the Tauri NSIS marker");
+}
 const pe = exe.readUInt32LE(0x3c);
 assert.equal(exe.toString("ascii", 0, 2), "MZ");
 assert.equal(exe.toString("ascii", pe, pe + 4), "PE\0\0");

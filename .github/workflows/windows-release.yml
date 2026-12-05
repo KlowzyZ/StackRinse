@@ -21,7 +21,7 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Validate public recipient certificate
@@ -35,7 +35,7 @@ jobs:
               throw 'Supply a public RSA certificate with a key of at least 3072 bits.'
           }
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer", $certificate.RawData)
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -70,6 +70,13 @@ jobs:
       - name: Package and verify the ZIP and executable metadata
         run: |
           .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
+      - name: Smoke-test the extracted app in native Windows
+        id: smoke
+        run: |
+          .github/release/smoke-windows.ps1
+          if (Test-Path "$env:RUNNER_TEMP/stackrinse-windows-native.png") {
+            'capture=true' | Add-Content $env:GITHUB_OUTPUT
+          }
       - name: Encrypt release files for the maintainer
         run: |
           Add-Type -AssemblyName System.Security.Cryptography.Pkcs
@@ -84,22 +91,15 @@ jobs:
           $envelope = [System.Security.Cryptography.Pkcs.EnvelopedCms]::new($content, $cipher)
           $envelope.Encrypt($recipient)
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/StackRinse-Windows-x64.cms", $envelope.Encode())
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: StackRinse-Windows-x64-encrypted
           path: ${{ runner.temp }}/StackRinse-Windows-x64.cms
           if-no-files-found: error
           retention-days: 14
-      - name: Smoke-test the extracted app in native Windows
-        id: smoke
-        run: |
-          .github/release/smoke-windows.ps1
-          if (Test-Path "$env:RUNNER_TEMP/stackrinse-windows-native.png") {
-            'capture=true' | Add-Content $env:GITHUB_OUTPUT
-          }
       - name: Retain verified native scan screen capture
         if: steps.smoke.outputs.capture == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: StackRinse-Windows-native-scan-screen
           path: ${{ runner.temp }}/stackrinse-windows-native.png

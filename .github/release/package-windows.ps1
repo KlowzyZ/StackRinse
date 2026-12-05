@@ -41,22 +41,9 @@ Copy-Item $exe "$stage/StackRinse.exe"
 Copy-Item LICENSE "$stage/LICENSE"
 Copy-Item docs/releases/windows-launch.txt "$stage/START-HERE.txt"
 
-$notices = [System.Collections.Generic.List[string]]::new()
-$notices.Add((Get-Content $RustNotices -Raw))
-$notices.Add("Bundled SQLite is in the public domain. https://www.sqlite.org/copyright.html`n")
-foreach ($package in @('react', 'react-dom', 'scheduler', 'lucide-react', '@tauri-apps/api',
-                       '@fontsource-variable/inter', '@fontsource/ibm-plex-mono', 'tailwindcss')) {
-    $path = "$desktop/node_modules/$package"
-    $manifest = Get-Content "$path/package.json" -Raw | ConvertFrom-Json
-    $licenseFiles = @(Get-ChildItem $path -File -Filter 'LICENSE*')
-    if ($licenseFiles.Count -eq 0) { throw "Missing license for $package" }
-    $notices.Add("`n$package $($manifest.version) — $($manifest.license)`n")
-    foreach ($license in $licenseFiles) {
-        $notices.Add((Get-Content $license.FullName -Raw))
-    }
-}
-$notices.Add((Get-Content .github/release/feather-license.txt -Raw))
-$notices | Set-Content "$stage/THIRD-PARTY-NOTICES.txt"
+node .github/release/prepare-bundle.mjs $RustNotices $target
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+Copy-Item "$desktop/src-tauri/distribution/THIRD-PARTY-NOTICES.txt" "$stage/THIRD-PARTY-NOTICES.txt"
 
 $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 @(
