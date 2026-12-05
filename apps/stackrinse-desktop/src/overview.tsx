@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ExportControl } from "./export-control";
 import {
   ArrowRight,
@@ -141,8 +141,64 @@ function Distribution({
     </div>
   );
 }
+function rankProject(target: Project[], project: Project, limit: number, score: (p: Project) => number) {
+  const value = score(project);
+  if (target.length === limit && score(target[limit - 1]!) >= value) return;
+  const next = target.findIndex((ranked) => score(ranked) < value);
+  if (next === -1) target.push(project);
+  else target.splice(next, 0, project);
+  if (target.length > limit) target.pop();
+}
+
+export function summarizeOverview(report: Report | null) {
+  const projects = report?.projects || [];
+  const groups = {
+    category: new Map<string, number>(),
+    ecosystem: new Map<string, number>(),
+  };
+  const counts: Record<Risk, number> = {
+    rebuildable: 0,
+    review_required: 0,
+    protected: 0,
+  };
+  const sizes = { ...counts };
+  let count = 0,
+    incomplete = 0;
+  const top: Project[] = [];
+  const recent: Project[] = [];
+  for (const p of projects) {
+    rankProject(top, p, 5, (project) => project.logical_bytes);
+    if (p.last_activity != null) rankProject(recent, p, 3, (project) => project.last_activity!);
+    for (const c of p.candidates) {
+      count++;
+      if (!c.size_complete) incomplete++;
+      counts[c.classification]++;
+      sizes[c.classification] += c.logical_bytes;
+      for (const kind of ["category", "ecosystem"] as const) {
+        const group = groups[kind];
+        group.set(c[kind], (group.get(c[kind]) || 0) + c.logical_bytes);
+      }
+    }
+  }
+  return {
+    count,
+    counts,
+    incomplete,
+    sizes,
+    entries: {
+      category: [...groups.category].sort((a, b) => b[1] - a[1]),
+      ecosystem: [...groups.ecosystem].sort((a, b) => b[1] - a[1]),
+    },
+    top,
+    recent,
+  };
+}
+
 export function Overview({
   report,
+  data,
+  breakdown,
+  setBreakdown,
   roots,
   scanning,
   scanAction,
@@ -158,6 +214,9 @@ export function Overview({
   automationLink,
 }: {
   report: Report | null;
+  data: ReturnType<typeof summarizeOverview>;
+  breakdown: Breakdown;
+  setBreakdown: (value: Breakdown) => void;
   roots: number;
   scanning: boolean;
   scanAction: ReactNode;
@@ -172,50 +231,6 @@ export function Overview({
   busy: boolean;
   savedScan: ReactNode;
 }) {
-  const [breakdown, setBreakdown] = useState<Breakdown>("category");
-  const data = useMemo(() => {
-    const projects = report?.projects || [];
-    const groups = {
-      category: new Map<string, number>(),
-      ecosystem: new Map<string, number>(),
-    };
-    const counts: Record<Risk, number> = {
-      rebuildable: 0,
-      review_required: 0,
-      protected: 0,
-    };
-    const sizes = { ...counts };
-    let count = 0,
-      incomplete = 0;
-    for (const p of projects)
-      for (const c of p.candidates) {
-        count++;
-        if (!c.size_complete) incomplete++;
-        counts[c.classification]++;
-        sizes[c.classification] += c.logical_bytes;
-        for (const kind of ["category", "ecosystem"] as const) {
-          const group = groups[kind];
-          group.set(c[kind], (group.get(c[kind]) || 0) + c.logical_bytes);
-        }
-      }
-    return {
-      count,
-      counts,
-      incomplete,
-      sizes,
-      entries: {
-        category: [...groups.category].sort((a, b) => b[1] - a[1]),
-        ecosystem: [...groups.ecosystem].sort((a, b) => b[1] - a[1]),
-      },
-      top: [...projects]
-        .sort((a, b) => b.logical_bytes - a.logical_bytes)
-        .slice(0, 5),
-      recent: [...projects]
-        .filter((p) => p.last_activity !== null)
-        .sort((a, b) => b.last_activity! - a.last_activity!)
-        .slice(0, 3),
-    };
-  }, [report]);
   const partial =
     data.incomplete > 0 || !!report?.cancelled || !!report?.warnings.length;
   if (!report) {

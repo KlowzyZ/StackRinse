@@ -100,6 +100,17 @@ jobs:
         run: bash .github/qualification/container-storage.sh --ci-fixture
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
+      - name: Verify Windows native window and normal close
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/qualification/desktop-lifecycle-windows.ps1 -Executable target/debug/stackrinse-desktop.exe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-native-stage7
+          path: ${{ runner.temp }}/native-windows-stage7.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Install Chromium for interaction tests
         if: runner.os == 'Linux'
         working-directory: apps/stackrinse-desktop

@@ -1,4 +1,4 @@
-param([long]$Handle, [string]$Screenshot)
+param([long]$Handle, [string]$Screenshot, [switch]$Maximize)
 
 $ErrorActionPreference = 'Stop'
 try {
@@ -9,6 +9,17 @@ try {
     exit 2
 }
 
+if ($Maximize) {
+    try {
+        $pattern = $window.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+        if ($pattern.Current.CanMaximize) {
+            $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
+        }
+    } catch {
+        Write-Warning 'Window maximization was unavailable. Continuing the UI Automation probe.'
+    }
+}
+
 function Find-Control([string]$Name) {
     $condition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
@@ -16,30 +27,43 @@ function Find-Control([string]$Name) {
 }
 
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
     do {
         $action = Find-Control 'New scan'
-        if ($action) { break }
-        Start-Sleep -Milliseconds 400
+        if ($action -and $action.Current.IsEnabled) { break }
+        Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not $action) {
         Write-Warning 'The runner did not expose WebView2 renderer controls to UI Automation.'
         exit 2
     }
-    $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $invoke.Invoke()
 } catch {
-    Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
+    Write-Warning "Windows UI Automation could not read the renderer control: $_"
     exit 2
 }
+if (-not $action.Current.IsEnabled) { throw 'New scan stayed disabled after settings initialization.' }
 
-$deadline = [DateTime]::UtcNow.AddSeconds(8)
-do {
-    $missing = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces') |
-        Where-Object { -not (Find-Control $_) }
-    if (-not $missing) { break }
-    Start-Sleep -Milliseconds 300
-} while ([DateTime]::UtcNow -lt $deadline)
+$modes = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces')
+$missing = $modes
+for ($attempt = 0; $attempt -lt 2 -and $missing; $attempt++) {
+    $action = Find-Control 'New scan'
+    if ($action -and $action.Current.IsEnabled -and
+        $action.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+        try {
+            $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $invoke.Invoke()
+        } catch {
+            Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
+            exit 2
+        }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $missing = $modes | Where-Object { -not (Find-Control $_) }
+        if (-not $missing) { break }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+}
 if ($missing) { throw "Missing scan mode controls: $($missing -join ', ')" }
 
 try {

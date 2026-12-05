@@ -460,15 +460,24 @@ impl Automation {
         // The caller holds the inventory lock, so an existing durable running
         // record cannot belong to a live instance.
         if let Some(previous) = self.running.take() {
+            let schedule = self.profile_mut(previous.profile_id)?.schedule.as_mut();
+            let paused = schedule.is_some_and(|schedule| std::mem::take(&mut schedule.enabled));
             self.event(Event {
                 profile_id: previous.profile_id,
                 at_ms: now,
                 scheduled: previous.scheduled,
                 status: Status::Interrupted,
-                detail: Some("The app closed before this run completed.".into()),
+                detail: Some(if paused {
+                    "The app closed before this run completed. Review the scope and resume its schedule when ready."
+                } else {
+                    "The app closed before this run completed."
+                }.into()),
                 logical_bytes: None,
                 history_id: None,
             });
+            if manual.is_none() {
+                return Ok(None);
+            }
         }
         let id = if let Some(id) = manual {
             self.profile(id)?;

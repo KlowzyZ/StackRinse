@@ -73,6 +73,10 @@ The core reduces a current inventory to bounded rankings, concentration and unce
 
 History applies its existing scope checks before deriving decreases, increases, top-three concentration or shared-store changes. Observed lockfile names and manifest times are additive JSON payload fields. Older snapshots omit them. Derived ranks are never required to deserialize history and are not stored by the desktop.
 
+## Desktop startup and navigation
+
+The renderer loads settings once for preferences and initial automation state. The first History read checks for a database before opening SQLite. History, Automation, Storage Insights, Recovery Center and Settings load their renderer modules on navigation. Overview retains a bounded ranking and summary for the current report across route changes. [Native lifecycle](native-lifecycle.md)
+
 ## Automation
 
 Profiles bind requested workspace, directory, drive or catalog scopes to observed paths and native identities. The desktop renderer schedules wake-ups only when a run or an optional periodic observation is enabled. Native code owns validation, UTC deadline policy, durable claims and scan cancellation. Invocations share a process-local slot and an OS-held inventory lock across app instances. An interrupted claim stays recorded and its scheduled occurrence stays advanced.

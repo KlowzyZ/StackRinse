@@ -11,19 +11,25 @@ test("measure the first page and filters over a large synthetic inventory", asyn
     const base = fixture.report.projects[0]!;
     const projects = Array.from({ length: 20_000 }, (_, index) => {
       const name = "synthetic-" + index.toString().padStart(5, "0");
-      const path = fixture.root + "/" + name;
+      const path = fixture.root + "/" + "naïve-開発-".repeat(10) + "/" + name;
+      const logical_bytes = index === 19_999 ? 9_012_345_678_901 : (index + 1) * 3;
       return {
-        ...base, path, name, logical_bytes: index + 1,
-        candidates: [{ ...base.candidates[0]!, path: path + "/node_modules", logical_bytes: index + 1 }],
+        ...base, path, name, logical_bytes,
+        candidates: ["node_modules", "target", "cache"].map((folder, i) => ({
+          ...base.candidates[0]!, path: path + "/" + folder,
+          logical_bytes: Math.floor(logical_bytes / 3) + (i === 0 ? logical_bytes % 3 : 0),
+        })),
       };
     });
+    const total = projects.reduce((bytes, project) => bytes + project.logical_bytes, 0);
     await connectDesktop(page, fixture, { scanReport: () => ({
       ...fixture.report, insights: undefined, projects,
-      totals: { logical_bytes: 200010000, reviewable_bytes: 200010000, protected_bytes: 0 },
+      warnings: Array.from({ length: 64 }, (_, i) => `Synthetic incomplete location ${i}`),
+      totals: { logical_bytes: total, reviewable_bytes: total, protected_bytes: 0 },
     }) });
     await page.goto("/");
     await startFolderScan(page);
-    await expect(page.getByText("Inventory measured")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText("Partial inventory", { exact: true })).toBeVisible({ timeout: 15000 });
 
     const rows = page.locator(".projectRow");
     const start = performance.now();
@@ -44,7 +50,27 @@ test("measure the first page and filters over a large synthetic inventory", asyn
     await expect(rows.first()).toContainText("synthetic-14000");
     const filter_ms = performance.now() - filterStarted;
 
-    writeFileSync(output!, JSON.stringify({ input_projects: projects.length, rendered_page_rows: 40, first_page_ms, sort_ms, filter_ms }, null, 2));
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send("Performance.enable");
+    async function heapKib() {
+      await devtools.send("HeapProfiler.collectGarbage");
+      const { metrics } = await devtools.send("Performance.getMetrics");
+      return (metrics.find(({ name }) => name === "JSHeapUsedSize")?.value ?? 0) / 1024;
+    }
+    const heap_before_kib = await heapKib();
+    const repeat_navigation_ms: number[] = [];
+    const workspace = page.getByRole("navigation", { name: "Workspace" });
+    for (let i = 0; i < 6; i++) {
+      const start = performance.now();
+      await workspace.getByRole("button", { name: "Overview", exact: true }).click();
+      await expect(page.getByText("Partial inventory", { exact: true })).toBeVisible();
+      await workspace.getByRole("button", { name: "Projects", exact: true }).click();
+      await expect(rows.first()).toContainText("synthetic-14000");
+      repeat_navigation_ms.push(performance.now() - start);
+    }
+    const heap_after_kib = await heapKib();
+    writeFileSync(output!, JSON.stringify({ input_projects: projects.length, input_candidates: projects.length * 3,
+      rendered_page_rows: 40, first_page_ms, sort_ms, filter_ms, repeat_navigation_ms, heap_before_kib, heap_after_kib }, null, 2));
   } finally {
     fixture.dispose();
   }

@@ -46,6 +46,8 @@ The portable build is unsigned and does not need an installer or a development s
 | [Container storage](docs/container-storage.md) | Inspect images, writable layers, BuildKit cache, and volumes on a supported local Docker Engine on Linux. |
 | [Automation](docs/automation.md) | Save scan profiles and opt into daily or weekly read-only measurements and local alerts while the desktop app is open. |
 
+The current workbench also includes clearer return navigation, a smaller startup bundle and verified native close behavior on Linux. [Desktop lifecycle](docs/native-lifecycle.md) · [Accessibility audit](docs/stage7-audit.md) · [Privacy](docs/privacy.md)
+
 These development features are not part of the public Windows alpha above. See the [changelog](CHANGELOG.md) for details.
 
 ## Safety and privacy
