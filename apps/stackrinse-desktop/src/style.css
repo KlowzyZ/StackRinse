@@ -97,10 +97,7 @@ button:disabled {
   cursor: default;
   opacity: 0.51;
 }
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-summary:focus-visible {
+:where(a, button, input, select, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -208,6 +205,7 @@ nav button[aria-current] {
   background: var(--tint);
   border-color: color-mix(in srgb, var(--accent) 15%, transparent);
 }
+nav button.navBreak { margin-top: 8px; }
 nav small {
   margin-left: auto;
   color: var(--accent);
@@ -1534,7 +1532,7 @@ select,
   margin-bottom: 17px;
 }
 .introMain h2 {
-  font-size: clamp(24px, 3vw, 37px);
+  font-size: clamp(23px, 2.5vw, 32px);
   font-weight: 630;
   letter-spacing: -0.045em;
   line-height: 1.16;

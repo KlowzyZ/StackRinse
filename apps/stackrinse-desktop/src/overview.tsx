@@ -160,7 +160,7 @@ export function Overview({
   roots: number;
   scanning: boolean;
   scanAction: ReactNode;
-  open: (p: Project) => void;
+  open: (p: Project, source?: HTMLButtonElement) => void;
   explore: (filter?: ChartFilter) => void;
   driveOverview: ReactNode;
   storageOverview: ReactNode;
@@ -227,7 +227,7 @@ export function Overview({
             <h2 id="scan-intro-title">
               {scanning
                 ? "Discovering your projects"
-                : "Clean builds. Keep code."}
+                : "Find your build artifacts"}
             </h2>
             <p>
               {scanning
@@ -268,7 +268,6 @@ export function Overview({
           </div>
         </section>
         {driveOverview}
-        {insightsLink}
         {automationLink}
         {storageOverview}
         {savedScan}

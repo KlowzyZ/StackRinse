@@ -7,6 +7,7 @@ import { Empty } from "./shared";
 
 type Ranked = { label: string; logical_bytes: number };
 type Domain = "projects" | "developer_storage";
+type OpenProject = (path: string, artifact?: string, source?: HTMLButtonElement) => void;
 
 export interface ProjectInsights {
   version: number;
@@ -69,7 +70,7 @@ function SavedChanges({ entries, domain, openHistory, openProject, hasProject, f
   entries: HistoryEntry[];
   domain: Domain;
   openHistory: (id?: number) => void;
-  openProject: (path: string) => void;
+  openProject: OpenProject;
   hasProject: (path: string) => boolean;
   focusTool: (label: string) => void;
 }) {
@@ -115,7 +116,7 @@ function SavedChanges({ entries, domain, openHistory, openProject, hasProject, f
                       {rows.slice(0, 4).map((row) => {
                         const content = <><span title={row.path}>{basename(row.path)}</span><b className="mono">{signedBytes((row.after ?? 0) - (row.before ?? 0))}</b></>;
                         return <li key={row.path}>{hasProject(row.path)
-                          ? <button className="insightRow" onClick={() => openProject(row.path)}>{content}<ArrowRight size={14}/></button>
+                          ? <button className="insightRow" data-return-target={`change:${label}:${row.path}`} onClick={(event) => openProject(row.path, undefined, event.currentTarget)}>{content}<ArrowRight size={14}/></button>
                           : <div className="insightRow">{content}</div>}</li>;
                       })}
                     </ul>
@@ -145,7 +146,7 @@ export function StorageInsights({
   startProjectScan: () => void;
   openShared: (query?: string) => void;
   openHistory: (id?: number) => void;
-  openProject: (path: string, artifact?: string) => void;
+  openProject: OpenProject;
   hasProject: (path: string) => boolean;
   explore: (field: "category" | "ecosystem", label: string) => void;
 }) {
@@ -162,7 +163,7 @@ export function StorageInsights({
       <Empty Icon={ChartNoAxesCombined} title="Measure projects to see current insights">
         Rankings and investigation priorities are derived from the current project inventory.
       </Empty>
-      <button className="linkBtn insightCta" onClick={startProjectScan}>Choose a scan scope <ArrowRight size={14} /></button>
+      <button className="linkBtn insightCta" data-return-target="new-scan" onClick={startProjectScan}>Choose a scan scope <ArrowRight size={14} /></button>
     </section> : <>
       {projectStale && <p className="insightWarning" role="status"><CircleAlert size={17} /> Preferences changed. Run a new scan to refresh the observations and priorities.</p>}
       {!project.complete && <p className="insightWarning" role="status"><CircleAlert size={17} />
@@ -173,7 +174,7 @@ export function StorageInsights({
           <header className="sectionHead"><div><FolderOpen /><h2 id="insight-largest">Largest projects</h2></div><span className="eyelabel">Logical bytes</span></header>
           <ul className="insightRows">
             {project.largest.map((row) => <li key={row.path}>
-              <button className="insightRow" onClick={() => openProject(row.path)}>
+              <button className="insightRow" data-return-target={`largest:${row.path}`} onClick={(event) => openProject(row.path, undefined, event.currentTarget)}>
                 <span><strong>{row.name}</strong><small>{row.incomplete_candidates ? "Partial measurement" : ""}{row.incomplete_candidates && row.protected_bytes ? " · " : ""}{row.protected_bytes > 0 ? bytes(row.protected_bytes) + " protected" : ""}</small></span>
                 <b className="mono">{bytes(row.logical_bytes)}</b><ArrowRight size={14} />
               </button>
@@ -201,7 +202,7 @@ export function StorageInsights({
         {priorities && <><p className="insightContext">Largest complete candidates with recorded artifact evidence. High or unknown rebuild effort was recorded for {project.expensive_or_unknown} {project.expensive_or_unknown === 1 ? "candidate" : "candidates"}.</p>
           {!projectStale && project.complete && project.investigate.length ? <ol className="insightInvestigate">
             {project.investigate.map((row) => <li key={row.path}>
-              <div className="insightItemTitle"><button className="linkBtn" onClick={() => openProject(row.project, row.path)}>{basename(row.project)} · {basename(row.path)} <ArrowRight size={14} /></button><b className="mono">{bytes(row.logical_bytes)}</b></div>
+              <div className="insightItemTitle"><button className="linkBtn" data-return-target={`artifact:${row.path}`} onClick={(event) => openProject(row.project, row.path, event.currentTarget)}>{basename(row.project)} · {basename(row.path)} <ArrowRight size={14} /></button><b className="mono">{bytes(row.logical_bytes)}</b></div>
               <p>{row.ecosystem} · {row.category} · {riskName[row.classification]}</p>
               <details><summary>Detection evidence and regeneration</summary><p>{row.evidence}</p><p><strong>{row.cost === "unknown" ? "Unknown" : row.cost[0]!.toUpperCase() + row.cost.slice(1)} rebuild effort.</strong> {row.rebuild}</p>{row.command_hint && <p>Example when the original configuration still matches · <code>{row.command_hint}</code></p>}</details>
             </li>)}

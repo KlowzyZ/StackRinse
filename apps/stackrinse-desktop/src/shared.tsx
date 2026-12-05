@@ -53,6 +53,7 @@ export function ProjectRow({
   return (
     <button
       className="projectRow"
+      data-return-target={`project:${p.path}`}
       onClick={(event) => open(p, event.currentTarget)}
     >
       <span className="folderIcon">
