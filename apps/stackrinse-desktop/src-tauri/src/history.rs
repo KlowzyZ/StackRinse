@@ -229,6 +229,18 @@ fn add_bytes(breakdown: &mut Breakdown, name: &str, bytes: u64) {
 }
 
 impl Snapshot {
+    pub fn bind_profile_roots(
+        mut self,
+        roots: &[stackrinse_core::storage::ProfileRoot],
+    ) -> Result<Self> {
+        // The existing scope key also covers fixed-volume IDs, policy and rules.
+        // A profile must never reuse a baseline for a replaced directory at the same path.
+        let scope = serde_json::to_vec(&("profile-v1", &self.summary.scope_key, roots))
+            .map_err(|error| error.to_string())?;
+        self.summary.scope_key = format!("{:x}", Sha256::digest(scope));
+        Ok(self)
+    }
+
     pub fn capture(report: &Report, timing: ScanTiming) -> Result<Self> {
         if report.cancelled {
             return Err("Cancelled scans are excluded from history and export.".into());

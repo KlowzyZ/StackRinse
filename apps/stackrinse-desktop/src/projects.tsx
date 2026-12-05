@@ -31,7 +31,6 @@ export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: st
 
 export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
 type ExplorerState = typeof initialExplorer;
-const projectNameOrder = new Intl.Collator();
 
 export function Explorer({
   projects,
@@ -58,28 +57,29 @@ export function Explorer({
     () => [...new Set(projects.flatMap((p) => p.ecosystems))].sort(),
     [projects],
   );
+  const matching = useMemo(() => {
+    if (!search && !tech && !risk && !chartFilter) return projects;
+    return projects.filter(
+      (p) =>
+        (!search || displayPath(p.path).toLocaleLowerCase().includes(search)) &&
+        (!tech || p.ecosystems.includes(tech)) &&
+        (!risk || p.candidates.some((c) => c.classification === risk)) &&
+        (!chartFilter || (chartFilter.field === "drive"
+          ? displayPath(p.path).toLowerCase().startsWith(chartFilter.value.toLowerCase())
+          : p.candidates.some((c) =>
+            (chartFilter.field === "category" ? c.category : c.ecosystem) === chartFilter.value
+          ))),
+    );
+  }, [projects, search, tech, risk, chartFilter, displayPath]);
   const filtered = useMemo(
-    () =>
-      projects
-        .filter(
-          (p) =>
-            (!search || displayPath(p.path).toLocaleLowerCase().includes(search)) &&
-            (!tech || p.ecosystems.includes(tech)) &&
-            (!risk || p.candidates.some((c) => c.classification === risk)) &&
-            (!chartFilter || (chartFilter.field === "drive"
-              ? displayPath(p.path).toLowerCase().startsWith(chartFilter.value.toLowerCase())
-              : p.candidates.some((c) =>
-                (chartFilter.field === "category" ? c.category : c.ecosystem) === chartFilter.value
-              ))),
-        )
-        .sort((a, b) =>
-          sort === "size"
-            ? b.logical_bytes - a.logical_bytes
-            : sort === "activity"
-              ? (b.last_activity || 0) - (a.last_activity || 0)
-              : projectNameOrder.compare(a.name, b.name),
-        ),
-    [projects, search, tech, risk, sort, chartFilter, displayPath],
+    () => matching.slice().sort(
+      sort === "size"
+        ? (a, b) => b.logical_bytes - a.logical_bytes
+        : sort === "activity"
+          ? (a, b) => (b.last_activity || 0) - (a.last_activity || 0)
+          : (a, b) => a.name.localeCompare(b.name),
+    ),
+    [matching, sort],
   );
   const per = 40,
     pages = Math.max(1, Math.ceil(filtered.length / per)),

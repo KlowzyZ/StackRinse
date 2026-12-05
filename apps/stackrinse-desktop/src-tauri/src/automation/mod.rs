@@ -305,7 +305,8 @@ pub(crate) async fn automation_run(
     };
     let opened = session.opened_at_ms;
     let slot = session.scan.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
         let mut claimed = None;
         let current = config.try_update(|settings| {
             claimed = Arc::make_mut(&mut settings.automation).claim(profile_id, now, opened)?;
@@ -318,9 +319,7 @@ pub(crate) async fn automation_run(
         finish(&config, &profile, profile_id.is_none(), outcome, now_ms())
     })
     .await
-    .map_err(|e| e.to_string())?;
-    drop(lease);
-    result
+    .map_err(|e| e.to_string())?
 }
 
 struct Outcome {
@@ -457,6 +456,7 @@ fn measure(
         };
         match report
             .snapshot(timing)
+            .and_then(|snapshot| snapshot.bind_profile_roots(&profile.bindings))
             .and_then(|snapshot| history_store(app)?.record_observation(snapshot, compare))
         {
             Ok((id, baseline)) => {

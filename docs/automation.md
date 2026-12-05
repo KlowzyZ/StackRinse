@@ -21,7 +21,7 @@ The app window drives the scheduler from a single timer. It checks wall time at 
 | Observation | Method |
 | --- | --- |
 | Low available space | Opt-in Windows fixed-drive capacity readings, at most once every five minutes. Available space can trigger below a configurable absolute or percentage floor. Unknown readings stay unknown. |
-| Project or shared storage growth | A complete, saved profile measurement compared with the most recent earlier complete inventory in the same domain with matching scope and rule versions, exclusions and protection policy. Thresholds apply to observed logical growth across the profile scope. |
+| Project or shared storage growth | A complete, saved profile measurement compared with the most recent earlier complete profile inventory in the same domain with matching scope, directory and volume bindings, rule versions, exclusions and protection policy. Manually scanned history still has its own comparisons. Replacing a directory at the same path and resaving its scope starts a new baseline. Thresholds apply to observed logical growth across the profile scope. |
 | Scheduled failures | Incomplete, failed or unavailable scheduled measurements. Missed and interrupted occurrences appear in recent run records. |
 | Recovery records | Optional observation of the existing read-only recovery journal. The alert links to Recovery Center. |
 

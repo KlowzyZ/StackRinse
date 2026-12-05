@@ -700,3 +700,42 @@ fn monitoring_baseline_requires_complete_compatible_history() {
         (4, Some(102))
     );
 }
+
+#[test]
+fn monitoring_cannot_compare_a_rebound_directory_at_the_same_path() {
+    use stackrinse_core::storage::profile_root;
+
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().canonicalize().unwrap();
+    let root = parent.join("work");
+    fs::create_dir(&root).unwrap();
+    project(&root, "sample", 100);
+    let history = HistoryStore(parent.join("history"));
+    let options = ScanOptions::default();
+    let binding = [profile_root(&root).unwrap()];
+    let old = captured(&root, &options, 1);
+    history.record(old).unwrap();
+    let old = captured(&root, &options, 2)
+        .bind_profile_roots(&binding)
+        .unwrap();
+    assert_eq!(history.record_observation(old, true).unwrap(), (2, None));
+
+    fs::rename(&root, parent.join("original-work")).unwrap();
+    fs::create_dir(&root).unwrap();
+    project(&root, "sample", 200);
+    let binding = [profile_root(&root).unwrap()];
+    let rebound = |time| {
+        captured(&root, &options, time)
+            .bind_profile_roots(&binding)
+            .unwrap()
+    };
+    assert_eq!(
+        history.record_observation(rebound(3), true).unwrap(),
+        (3, None)
+    );
+    assert!(history.compare(2, 3).is_err());
+    assert_eq!(
+        history.record_observation(rebound(4), true).unwrap(),
+        (4, Some(202))
+    );
+}

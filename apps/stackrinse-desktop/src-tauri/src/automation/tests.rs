@@ -182,3 +182,24 @@ fn legacy_settings_enable_nothing_and_conflicting_instances_cannot_open_the_slot
     assert!(config.read().is_err());
     assert!(config.update(|_| ()).is_err());
 }
+
+#[test]
+fn an_abandoned_invocation_cannot_release_a_live_workers_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Store(dir.path().to_owned());
+    let slot = Arc::new(std::sync::Mutex::new(Some(crate::ActiveScan {
+        cancelled: Arc::new(AtomicBool::new(false)),
+        accepting_cancel: true,
+    })));
+    let request = Arc::new(crate::ScanLease(
+        slot.clone(),
+        config.inventory_lock().unwrap().unwrap(),
+    ));
+    let worker = request.clone();
+    drop(request);
+    assert!(slot.lock().unwrap().is_some());
+    assert!(config.inventory_lock().unwrap().is_none());
+    drop(worker);
+    assert!(slot.lock().unwrap().is_none());
+    assert!(config.inventory_lock().unwrap().is_some());
+}
