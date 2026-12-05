@@ -1,6 +1,6 @@
 use super::*;
-use model::{Schedule, ScheduleSpec};
-use stackrinse_core::monitoring::{Cadence, FreeSpace, START_WINDOW_MS};
+use model::{AlertCooldown, Schedule, ScheduleSpec};
+use stackrinse_core::monitoring::{Cadence, FreeSpace, MINUTE_MS, START_WINDOW_MS};
 use std::fs;
 
 fn fixture(root: &std::path::Path) -> Profile {
@@ -151,7 +151,18 @@ fn alert_episodes_deduplicate_across_dismissal_and_cooldown() {
     state.alert(alert(4_000_000), true);
     assert!(state.alerts[0].active && !state.alerts[0].dismissed);
     assert_eq!(state.alerts[0].id, 2);
-    state.set_alert_preferences(AlertPrefs::default(), 4_000_001);
+    let configured = AlertPrefs {
+        cooldown: AlertCooldown::TwoHours,
+        ..prefs
+    };
+    state.set_alert_preferences(configured, 4_000_001);
+    state.alert(alert(4_000_002), false);
+    state.alert(alert(4_000_000 + 60 * MINUTE_MS), true);
+    assert!(!state.alerts[0].active);
+    state.alert(alert(4_000_000 + 120 * MINUTE_MS), true);
+    assert!(state.alerts[0].active);
+    assert_eq!(state.alerts[0].id, 3);
+    state.set_alert_preferences(AlertPrefs::default(), 4_000_001 + 120 * MINUTE_MS);
     assert!(!state.alerts[0].active);
 }
 

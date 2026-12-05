@@ -42,7 +42,7 @@ export async function connectDesktop(
   const commands: string[] = [];
   let automation: AutomationState = options.automation ?? {
     profiles: [], events: [], running: null, alerts: [],
-    alertPrefs: { freeSpace: null, projectGrowth: null, storageGrowth: null, failures: false, recovery: false },
+    alertPrefs: { freeSpace: null, projectGrowth: null, storageGrowth: null, failures: false, recovery: false, cooldown: "half_hour" },
     nextCheckAtMs: 0, monitorNotice: null,
   };
   let nextProfileId = Math.max(0, ...automation.profiles.map((profile) => profile.id)) + 1;
