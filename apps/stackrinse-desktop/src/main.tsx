@@ -1,6 +1,6 @@
 import { CandidateList } from "./candidate-list";
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -30,17 +30,15 @@ import { version } from "../package.json";
 import mark from "../src-tauri/icons/mark.svg";
 import "./style.css";
 import { Overview } from "./overview";
-import { AutomationView, MonitorSummary, type AutomationState, type Edit as AutomationEdit } from "./automation";
+import type { AutomationState, Edit as AutomationEdit } from "./automation";
+import { idleAutomation, MonitorSummary } from "./monitor-summary";
 import { Explorer, initialExplorer, ProjectDetails, type ChartFilter } from "./projects";
 import { ScanLocations, emptySelection } from "./scan-locations";
 import { DeveloperStorage, StorageOverview, type StorageKey, type StorageLocation, type StorageReport } from "./developer-storage";
 import { ContainerStorage, type ContainerReport } from "./container-storage";
-import { StorageInsights } from "./storage-insights";
 import { DriveOverview, observeFreeSpaceChanges } from "./drive-overview";
 import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInventory } from "./scan-model";
-import { Preferences } from "./preferences";
-import { RecoveryCenter } from "./recovery-center";
-import { History as ScanHistory, SavedOverview } from "./history";
+import { SavedOverview } from "./saved-overview";
 import { useHistoryIndex } from "./history-api";
 import { Empty, RiskLabel } from "./shared";
 import {
@@ -91,6 +89,11 @@ const subtitles: Partial<Record<Screen, string>> = {
   "New scan": "Choose the drives or folders to inspect for development artifacts.",
 };
 const native = "__TAURI_INTERNALS__" in window;
+const StorageInsights = lazy(() => import("./storage-insights").then((view) => ({ default: view.StorageInsights })));
+const AutomationView = lazy(() => import("./automation").then((view) => ({ default: view.AutomationView })));
+const RecoveryCenter = lazy(() => import("./recovery-center").then((view) => ({ default: view.RecoveryCenter })));
+const ScanHistory = lazy(() => import("./history").then((view) => ({ default: view.History })));
+const Preferences = lazy(() => import("./preferences").then((view) => ({ default: view.Preferences })));
 
 function App() {
   const history = useHistoryIndex(native);
@@ -143,7 +146,9 @@ function App() {
     settingLock = useRef(false);
   const scanning = scanPhase === "scanning";
   const [loadingSettings, setLoadingSettings] = useState(native);
-  const busy = loadingSettings || scanPhase !== "idle" || saving;
+  const [settingsAttempt, setSettingsAttempt] = useState(0);
+  const [settingsError, setSettingsError] = useState(false);
+  const busy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
   const volumeRefresh = useRef(0);
   const previousVolumeReading = useRef<VolumeInventory | null>(null);
   const [freeSpaceChanges, setFreeSpaceChanges] = useState(new Map<string, number>());
@@ -172,16 +177,25 @@ function App() {
   useEffect(() => {
     if (!native) return;
     let live = true;
-    invoke<Settings>("get_settings")
+    const automationRequest = automationSequence.current;
+    invoke<Settings & { automation?: AutomationState }>("get_settings")
       .then((s) => {
-        if (live) setSettings(s);
+        if (!live) return;
+        setSettings(s);
+        if (automationRequest === automationSequence.current) setAutomation(s.automation ?? idleAutomation);
+        setSettingsError(false);
       })
-      .catch((e) => {
-        if (live) setError(String(e));
+      .catch(() => {
+        if (live) setSettingsError(true);
       })
       .finally(() => {
         if (live) setLoadingSettings(false);
       });
+    return () => { live = false; };
+  }, [settingsAttempt]);
+  useEffect(() => {
+    if (!native) return;
+    let live = true;
     const registration = listen<Progress>("scan-progress", (e) => {
       if (live && scanLock.current) setProgress(e.payload);
     }).catch((e) => {
@@ -320,7 +334,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    void refreshAutomation();
     window.addEventListener("focus", refreshAutomation);
     return () => window.removeEventListener("focus", refreshAutomation);
   }, [refreshAutomation]);
@@ -572,6 +585,7 @@ function App() {
     </button>
   );
   const displayPath = useCallback((path: string) => locationPath(path, report?.scope), [report?.scope]);
+  const projectByPath = useMemo(() => new Map(report?.projects.map((project) => [project.path, project])), [report]);
   async function folderAction(path: string, action: "open" | "copy") {
     if (!requireDesktop()) return;
     try {
@@ -683,6 +697,16 @@ function App() {
                 </button>
               ) : (screen !== "New scan" && (screen !== "Overview" || report)) && scanAction}
             </div>
+            {settingsError && (
+              <div className="alert settingsFailure" role="alert">
+                <CircleAlert size={16} aria-hidden="true" />
+                <span>StackRinse couldn’t load local settings. Retry before starting a scan or changing preferences.</span>
+                <button disabled={loadingSettings} onClick={() => {
+                  setLoadingSettings(true);
+                  setSettingsAttempt((attempt) => attempt + 1);
+                }}>{loadingSettings ? "Retrying…" : "Retry settings"}</button>
+              </div>
+            )}
             {error && (
               <div className="alert" role="alert">
                 <CircleAlert size={16} />
@@ -788,6 +812,7 @@ function App() {
               report={containerReport} busy={busy} supported={native && /Linux/i.test(navigator.userAgent)}
               start={() => void scanContainers()}
             />}
+            <Suspense fallback={<p className="routeLoading" role="status">Loading {titles[screen].toLowerCase()}…</p>}>
             {screen === "Storage Insights" && <StorageInsights
               project={report?.insights}
               shared={storageReport?.insights}
@@ -797,9 +822,9 @@ function App() {
               startProjectScan={startScanSetup}
               openShared={(tool) => openStorage(null, tool)}
               openHistory={(id) => { setHistoryTarget(id ?? null); navigate("History"); }}
-              hasProject={(path) => !!report?.projects.some((project) => project.path === path)}
+              hasProject={(path) => projectByPath.has(path)}
               openProject={(path, artifact, source) => {
-                const current = report?.projects.find((project) => project.path === path);
+                const current = projectByPath.get(path);
                 if (!current) return;
                 open(current, source);
                 setFocusedArtifact(artifact ?? null);
@@ -989,6 +1014,7 @@ function App() {
                 }
               />
             )}
+            </Suspense>
           </div>
         </main>
         <footer className="statusbar">

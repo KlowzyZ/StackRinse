@@ -1515,6 +1515,8 @@ select,
 .skipLink:focus { transform: none; }
 .local svg, .reviewUnavailable svg { color: var(--accent); }
 .projectRow:focus-visible { outline-offset: -4px; }
+.routeLoading { color: var(--muted); padding: 12px 0; }
+.settingsFailure button { flex: none; margin-inline-start: auto; }
 .scanIntro {
   display: grid;
   grid-template-columns: minmax(0, 1.14fr) minmax(260px, 0.86fr);

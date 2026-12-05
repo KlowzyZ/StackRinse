@@ -675,6 +675,16 @@ impl HistoryStore {
     }
 
     pub fn list(&self) -> Result<HistoryIndex> {
+        match fs::symlink_metadata(self.file()) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(HistoryIndex {
+                    retention: DEFAULT_RETENTION,
+                    entries: Vec::new(),
+                });
+            }
+            Err(error) => return Err(format!("Scan history is unavailable: {error}")),
+            Ok(_) => (),
+        }
         let mut db = self.connect()?;
         let transaction = sql(db.transaction())?;
         let retention = retention(&transaction)?;
