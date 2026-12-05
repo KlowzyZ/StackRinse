@@ -26,3 +26,13 @@ The read-only [Internal distribution qualification workflow](https://github.com/
 The optimized production resource test uses Linux WebKitGTK under Xvfb. See the [benchmark methodology](../benchmarks/README.md) for the source revisions, fixture and measurement definitions.
 
 [Update checking and signing](updates.md) · [Native lifecycle](native-lifecycle.md) · [Existing Windows portable qualification](releases/windows-qualification.md)
+
+## Stage 8 evidence
+
+The [package workflow](https://github.com/KlowzyZ/StackRinse/actions/runs/47578446774) qualified the portable ZIP, the current-user NSIS installation and its removal, the Ubuntu package, and the Apple Silicon bundle and disk image. Windows UI Automation verified the scan mode controls and normal close for the installed app. It seeded a legacy SQLite database, observed migration from schema 1 to 2 and verified retention. The settings file, migrated history and an unreadable recovery record fixture survived same-version reinstall and silent uninstall. The test verifies the installed executable against the built image with only Tauri's documented package marker changed. It verifies the portable executable against its unbundled source byte for byte.
+
+The [integrated package run](https://github.com/KlowzyZ/StackRinse/actions/runs/47578480543) passed all three platforms again at the measured Stage 8 source revision. The Windows release checker fetched the real official GitHub feed over HTTPS without credentials and found the public alpha. Windows inspected the exact executable after ZIP extraction and after NSIS installation. The build metadata and internal archive checksum are in the Actions evidence.
+
+The [cross-platform integrated checks](https://github.com/KlowzyZ/StackRinse/actions/runs/47578473930) passed workspace formatting, Clippy and tests, CLI tests, frontend production build, 34 Chromium tests, native Windows window control testing and the native Linux smoke. Linux exercised a real file dialog cancellation and confirmed the preview from live Rust IPC. The [screenshots](screenshots/README.md#release-information-and-local-diagnostics) distinguish browser fixtures from installed native applications.
+
+The frontend production npm audit reported zero known advisories in this run. The GitHub advisory query for the locked `ureq`, `rustls`, `ring` and `rustls-webpki` versions returned no matches. These checks covered the tested advisory sources and selected versions. License listings, checksums and build metadata accompany the test artifacts. A full machine-readable SBOM, signed build attestations and OS publisher trust remain future release gates.

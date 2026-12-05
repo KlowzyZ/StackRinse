@@ -92,3 +92,7 @@ Cloud Chromium rendered the production React interface through the browser test 
 | --- | --- |
 | Updates with a prerelease result | [Chromium, dark](stage8/chromium-updates-dark.png) |
 | Local diagnostic preview | [Chromium, light](stage8/chromium-diagnostics-light.png) |
+| Installed Debian package, disposable project scan | [Native Linux WebKitGTK](stage8/native-linux-package.png) |
+| Installed NSIS package, scan mode controls | [Native Windows WebView2](stage8/native-windows-nsis.png) |
+
+The installed app capture was taken on Ubuntu 24.04 under Xvfb. It shows a real Tauri scan of the qualification fixture from an optimized DEB installation. The Windows capture shows the exact NSIS-installed app during the hosted UI Automation probe.

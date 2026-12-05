@@ -49,6 +49,7 @@ pub struct Settings {
     pub workspaces: Vec<Workspace>,
     pub next_workspace_id: u64,
     pub recent_scans: Vec<RecentScan>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub include_prerelease_updates: bool,
     #[serde(skip_serializing_if = "crate::automation::model::Automation::is_default")]
     pub(crate) automation: std::sync::Arc<crate::automation::model::Automation>,
@@ -290,6 +291,30 @@ mod tests {
         assert!(matches!(first.appearance, Appearance::Light));
         store.update(|s| s.workspaces.clear()).unwrap();
         assert!(store.read().unwrap().workspaces.is_empty());
+    }
+
+    #[test]
+    fn stable_release_channel_preserves_the_legacy_settings_shape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store(tmp.path().to_owned());
+        store.update(|s| s.appearance = Appearance::Light).unwrap();
+        assert!(!fs::read_to_string(store.file())
+            .unwrap()
+            .contains("includePrereleaseUpdates"));
+        store
+            .update(|s| s.include_prerelease_updates = true)
+            .unwrap();
+        assert!(store.read().unwrap().include_prerelease_updates);
+        store
+            .update(|s| s.include_prerelease_updates = false)
+            .unwrap();
+        assert!(!fs::read_to_string(store.file())
+            .unwrap()
+            .contains("includePrereleaseUpdates"));
+        assert!(matches!(
+            store.read().unwrap().appearance,
+            Appearance::Light
+        ));
     }
 
     #[test]
