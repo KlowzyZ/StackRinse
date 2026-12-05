@@ -27,16 +27,23 @@ function Find-Control([string]$Name) {
 }
 
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
     do {
         $action = Find-Control 'New scan'
-        if ($action) { break }
-        Start-Sleep -Milliseconds 400
+        if ($action -and $action.Current.IsEnabled) { break }
+        Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not $action) {
         Write-Warning 'The runner did not expose WebView2 renderer controls to UI Automation.'
         exit 2
     }
+} catch {
+    Write-Warning "Windows UI Automation could not read the renderer control: $_"
+    exit 2
+}
+if (-not $action.Current.IsEnabled) { throw 'New scan stayed disabled after settings initialization.' }
+
+try {
     $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
     $invoke.Invoke()
 } catch {
