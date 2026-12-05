@@ -238,7 +238,7 @@ export function Overview({
             </p>
             {!scanning && <div className="introActions">
               {scanAction}
-              <button className="linkBtn" onClick={openDeveloperStorage}>Explore developer storage <ArrowRight size={14} /></button>
+              {!storageOverview && <button className="linkBtn" onClick={openDeveloperStorage}>Explore developer storage <ArrowRight size={14} /></button>}
             </div>}
             <span className="introStatus">
               {scanning ? "Scan in progress" : "Awaiting first scan"}

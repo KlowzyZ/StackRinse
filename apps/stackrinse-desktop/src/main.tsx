@@ -674,7 +674,7 @@ function App() {
                     onClick={backFromProject}
                   >
                     <ArrowLeft size={14} />
-                    {detailsOrigin.current}
+                    Back to {detailsOrigin.current}
                   </button>
                 )}
                 {screen === "New scan" && !scanning && (
