@@ -43,21 +43,27 @@ try {
 }
 if (-not $action.Current.IsEnabled) { throw 'New scan stayed disabled after settings initialization.' }
 
-try {
-    $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-    $invoke.Invoke()
-} catch {
-    Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
-    exit 2
+$modes = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces')
+$missing = $modes
+for ($attempt = 0; $attempt -lt 2 -and $missing; $attempt++) {
+    $action = Find-Control 'New scan'
+    if ($action -and $action.Current.IsEnabled -and
+        $action.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+        try {
+            $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $invoke.Invoke()
+        } catch {
+            Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
+            exit 2
+        }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $missing = $modes | Where-Object { -not (Find-Control $_) }
+        if (-not $missing) { break }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
 }
-
-$deadline = [DateTime]::UtcNow.AddSeconds(8)
-do {
-    $missing = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces') |
-        Where-Object { -not (Find-Control $_) }
-    if (-not $missing) { break }
-    Start-Sleep -Milliseconds 300
-} while ([DateTime]::UtcNow -lt $deadline)
 if ($missing) { throw "Missing scan mode controls: $($missing -join ', ')" }
 
 try {
