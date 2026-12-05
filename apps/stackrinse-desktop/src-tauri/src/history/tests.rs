@@ -666,6 +666,7 @@ fn monitoring_baseline_requires_complete_compatible_history() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("project");
     fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
     let project = project(&root, "sample", 100);
     let history = HistoryStore(directory.path().join("history"));
     let options = ScanOptions::default();

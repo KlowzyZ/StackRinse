@@ -4,7 +4,7 @@ use stackrinse_core::monitoring::{Cadence, FreeSpace, START_WINDOW_MS};
 use std::fs;
 
 fn fixture(root: &std::path::Path) -> Profile {
-    let path = root.join("project");
+    let path = root.canonicalize().unwrap().join("project");
     fs::create_dir_all(&path).unwrap();
     let scope = Scope::Folders { roots: vec![path] };
     let bindings = scope.bind(&Settings::default()).unwrap();
