@@ -32,6 +32,12 @@ export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: st
 export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
 type ExplorerState = typeof initialExplorer;
 
+// English uses Unicode default lowercasing. Preserve locale-specific mappings elsewhere.
+const englishCaseMapping = new Intl.Locale(new Intl.Collator().resolvedOptions().locale).language === "en";
+const normalizeProjectSearch = englishCaseMapping
+  ? (value: string) => value.toLowerCase()
+  : (value: string) => value.toLocaleLowerCase();
+
 export function Explorer({
   projects,
   scanned,
@@ -52,7 +58,7 @@ export function Explorer({
   open: (p: Project, button?: HTMLButtonElement) => void;
 }) {
   const { query, tech, risk, sort, page } = state;
-  const search = useDeferredValue(query.toLocaleLowerCase());
+  const search = useDeferredValue(normalizeProjectSearch(query));
   const ecosystems = useMemo(
     () => [...new Set(projects.flatMap((p) => p.ecosystems))].sort(),
     [projects],
@@ -61,7 +67,7 @@ export function Explorer({
     if (!search && !tech && !risk && !chartFilter) return projects;
     return projects.filter(
       (p) =>
-        (!search || displayPath(p.path).toLocaleLowerCase().includes(search)) &&
+        (!search || normalizeProjectSearch(displayPath(p.path)).includes(search)) &&
         (!tech || p.ecosystems.includes(tech)) &&
         (!risk || p.candidates.some((c) => c.classification === risk)) &&
         (!chartFilter || (chartFilter.field === "drive"

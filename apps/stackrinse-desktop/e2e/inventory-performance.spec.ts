@@ -49,6 +49,33 @@ test("measure the first page and filters over a large synthetic inventory", asyn
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText("synthetic-14000");
     const filter_ms = performance.now() - filterStarted;
+    const repeated_search_ms = await page.evaluate(async () => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Search projects"]')!;
+      const heading = document.querySelector(".panel .sectionHead")!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const durations: number[] = [];
+      for (let i = 0; i < 16; i++) {
+        const query = i % 2 ? "SYNTHETIC-14000" : "missing-" + i;
+        const expected = i % 2 ? "1 project" : "0 projects";
+        durations.push(await new Promise<number>((resolve, reject) => {
+          const start = performance.now();
+          const timer = window.setTimeout(() => {
+            watch.disconnect();
+            reject(new Error("Search did not render the expected result for " + query));
+          }, 3000);
+          const watch = new MutationObserver(() => {
+            if (!heading.firstElementChild?.textContent?.trim().startsWith(expected)) return;
+            watch.disconnect();
+            clearTimeout(timer);
+            resolve(performance.now() - start);
+          });
+          watch.observe(heading, { childList: true, characterData: true, subtree: true });
+          setValue.call(input, query);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }));
+      }
+      return durations;
+    });
 
     const devtools = await page.context().newCDPSession(page);
     await devtools.send("Performance.enable");
@@ -70,7 +97,8 @@ test("measure the first page and filters over a large synthetic inventory", asyn
     }
     const heap_after_kib = await heapKib();
     writeFileSync(output!, JSON.stringify({ input_projects: projects.length, input_candidates: projects.length * 3,
-      rendered_page_rows: 40, first_page_ms, sort_ms, filter_ms, repeat_navigation_ms, heap_before_kib, heap_after_kib }, null, 2));
+      rendered_page_rows: 40, first_page_ms, sort_ms, filter_ms, repeated_search_ms, repeat_navigation_ms,
+      heap_before_kib, heap_after_kib }, null, 2));
   } finally {
     fixture.dispose();
   }
