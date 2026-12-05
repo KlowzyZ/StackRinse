@@ -73,7 +73,9 @@ jobs:
         shell: bash
         run: |
           archive="$RUNNER_TEMP/cargo-about.tar.gz"
-          curl --fail --silent --show-error --location --proto '=https'             "https://github.com/EmbarkStudios/cargo-about/releases/download/0.8.2/cargo-about-0.8.2-$NOTICE_TARGET.tar.gz"             --output "$archive"
+          curl --fail --silent --show-error --location --proto '=https' \
+            "https://github.com/EmbarkStudios/cargo-about/releases/download/0.8.2/cargo-about-0.8.2-$NOTICE_TARGET.tar.gz" \
+            --output "$archive"
           python3 - "$archive" "$NOTICE_HASH" "$RUNNER_TEMP" <<'PY'
           import hashlib, pathlib, sys, tarfile
           assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2]
@@ -82,7 +84,10 @@ jobs:
           PY
           tool="$RUNNER_TEMP/cargo-about-0.8.2-$NOTICE_TARGET/cargo-about"
           if [[ "$RUNNER_OS" == Windows ]]; then tool="$tool.exe"; fi
-          "$tool" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml             --features custom-protocol --target "$TARGET" --locked --fail             --config .github/release/about.toml .github/release/rust-notices.hbs             -o "$RUNNER_TEMP/stackrinse-rust-notices.txt"
+          "$tool" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml \
+            --features custom-protocol --target "$TARGET" --locked --fail \
+            --config .github/release/about.toml .github/release/rust-notices.hbs \
+            -o "$RUNNER_TEMP/stackrinse-rust-notices.txt"
           node .github/release/prepare-bundle.mjs "$RUNNER_TEMP/stackrinse-rust-notices.txt" "$TARGET"
       - name: Bundle the locked optimized application
         working-directory: apps/stackrinse-desktop
@@ -95,11 +100,11 @@ jobs:
           node .github/release/verify-embedded.mjs target/$env:TARGET/release apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
-          .github/release/smoke-windows.ps1
           $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
-          if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0]).Status -ne 'NotSigned') { throw 'Expected one unsigned installer.' }
-          (Get-FileHash $installer[0] -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
+          if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0].FullName).Status -ne 'NotSigned') { throw 'Expected one unsigned installer.' }
+          (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
           .github/qualification/package-windows.ps1 -Installer $installer[0].FullName
+          .github/release/smoke-windows.ps1
       - name: Verify Debian package contents, installed native app and removal
         if: runner.os == 'Linux'
         shell: bash
