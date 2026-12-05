@@ -32,7 +32,7 @@ function Get-Tree([int]$HostId, [string]$Profile) {
         $added = $false
         foreach ($child in $snapshot) {
             if ($known.Contains($child.ParentProcessId) -or
-                ($child.CommandLine -and $child.CommandLine.Contains($Profile))) {
+                ($child.CommandLine -and $child.CommandLine.IndexOf($Profile, [StringComparison]::OrdinalIgnoreCase) -ge 0)) {
                 $added = $known.Add($child.ProcessId) -or $added
             }
         }
@@ -126,7 +126,7 @@ function Measure-Application([string]$Label, [string]$Executable, [string]$Profi
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         do {
             $remaining = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-                Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Profile) }
+                Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($Profile, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
             if ($remaining) { Start-Sleep -Milliseconds 250 }
         } while ($remaining -and [DateTime]::UtcNow -lt $deadline)
         if ($remaining) { throw 'The isolated WebView2 tree survived normal close.' }

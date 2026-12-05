@@ -59,7 +59,6 @@ jobs:
       - name: Measure fresh and reused profiles, idle resources and native close
         run: |
           xvfb-run -a dbus-run-session -- python3 benchmarks/native_desktop.py \
-      - 'benchmarks/native_windows.ps1'
             --baseline "$RUNNER_TEMP/stackrinse-stage7" --current "$RUNNER_TEMP/stackrinse-stage8" \
             --output "$RUNNER_TEMP/native-desktop.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
