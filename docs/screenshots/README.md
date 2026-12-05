@@ -58,3 +58,12 @@ The Linux workflow also exercises the packaged React frontend inside the native 
 Chromium ran the real renderer through the test desktop bridge. The fixture produced real project measurements with the CLI, then measured a changed fixture to exercise comparable trends. The Linux embedded WebKitGTK workflow captures its own real Tauri measurements as a CI artifact.
 
 [Container storage in Chromium](storage-insights/browser-container-storage.png) shows the read-only report from an isolated Cloud daemon with shared images and synthetic containers. The hosted Linux workflow also drives the native container measurement through Tauri IPC and uploads that capture.
+
+## Automation
+
+| Surface | Capture |
+| --- | --- |
+| Before Stage 6, Chromium | [Project overview](automation/browser-before-overview.png) |
+| Stage 6, Chromium | [Dark appearance](automation/browser-dark-automation.png) · [Light appearance](automation/browser-light-automation.png) |
+
+Browser captures use disposable test profiles through the desktop bridge and artifact sizes from the real CLI fixture. The hosted Linux workflow verifies a due native profile and compatible growth through the embedded WebKitGTK application and uploads its own screenshot.

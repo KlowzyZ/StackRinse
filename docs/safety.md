@@ -54,3 +54,7 @@ Logical paths can share the same allocation within and across scopes. Developer 
 ## Investigation priorities
 
 The Insights model reads the current observation data and emits an explanation. It suppresses investigation rankings on partial, cancelled, or stale scans. Protected data may still appear in observed storage totals. Known lockfile names are gathered with metadata only and never consumed for package configuration. Suggested commands remain explanatory text. [Storage Insights](storage-insights.md)
+
+## Automation
+
+Scheduled profiles require explicit configuration. Fixed-drive schedules require an additional confirmation and use only the verified selection. The host verifies saved identity before reading, rechecks scope and policy before writing history, and rejects an ambiguous or changed location. Automatic profiles share the native cancellation and inventory lock with manual scans. History and alert evidence cannot become interactive review authorization. Automation only writes private app state and read-only observations. [Scheduling and alert policy](automation.md)

@@ -243,7 +243,9 @@ def smoke(binary, screenshot):
                     assert result["image_count"] == expect["image_count"]
                     assert result["running_count"] == expect["running_count"]
                     assert result["volume_count"] == expect["volume_count"]
-                    js('document.querySelector(".containerStorage").scrollIntoView()')
+                    js('document.querySelector(".containerStorage").scrollIntoView({behavior:"instant",block:"start"})')
+                    wait_for(lambda: js('return document.querySelector(".containerStorage").getBoundingClientRect().top < 350'),
+                             "Native container results did not scroll into view")
                     screenshot.with_name("native-container-storage.png").write_bytes(
                         base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
                 assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
@@ -256,6 +258,48 @@ def smoke(binary, screenshot):
                          "Native shared storage insights did not show the measured cache")
                 command("history_clear", {})
                 assert not command("history_list", {})["entries"]
+                scope = {"kind": "folders", "roots": [str(root.resolve())]}
+                assert not command("automation_state", {})["profiles"]
+                preview = command("automation_preview", {"scope": scope})
+                record = command("automation_edit", {"edit": {
+                    "action": "save", "id": None, "name": "Fixture monitoring", "scope": scope,
+                    "remember": True, "preview": preview,
+                    "schedule": {"cadence": "daily", "enabled": True, "allowDriveSchedule": False},
+                }})
+                profile_id = record["profiles"][0]["id"]
+                assert record["profiles"][0]["schedule"]["nextAtMs"] > time.time_ns() // 1_000_000
+                record = command("automation_run", {"profileId": profile_id})
+                assert record["events"][0]["status"] == "complete" and not record["events"][0]["scheduled"]
+                assert record["events"][0]["historyId"] is not None
+                command("automation_edit", {"edit": {"action": "alerts", "preferences": {
+                    "projectGrowth": 32, "failures": True,
+                }}})
+                (output / "compiled").write_bytes(b"A" * 524400)
+                # Move the due timestamp in this disposable settings fixture.
+                # Reopening the view reads it and dispatches the normal UI clock path.
+                saved = json.loads(settings.read_text())
+                saved["automation"]["profiles"][0]["schedule"]["nextAtMs"] = time.time_ns() // 1_000_000 - 5
+                staged = settings.with_suffix(".next")
+                staged.write_text(json.dumps(saved))
+                staged.replace(settings)
+                js("""document.querySelector('nav button[title="Automation"]').click()""")
+                wait_for(lambda: js('return document.body.innerText.includes("Project artifact growth")'),
+                         "A due profile did not record native growth evidence")
+                record = command("automation_state", {})
+                assert record["events"][0]["scheduled"]
+                assert record["events"][0]["status"] == "complete"
+                assert len(record["alerts"]) == 1 and record["alerts"][0]["value"] == 112
+                assert len(command("history_list", {})["entries"]) == 2
+                assert "Scan a folder first" in command("dry_run", {"paths": [str(output)]}, expect_error=True)
+                js('document.querySelector("#main-content").scrollTop = 0')
+                screenshot.with_name("native-automation.png").write_bytes(
+                    base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
+                moved = root.rename(root.with_name("profile-moved"))
+                result = command("automation_run", {"profileId": profile_id})
+                assert result["events"][0]["status"] == "unavailable"
+                moved.rename(root)
+                command("automation_edit", {"edit": {"action": "remove", "id": profile_id}})
+                assert len(command("history_list", {})["entries"]) == 2
                 assert marker.read_bytes() == b"{}"
             finally:
                 webdriver("DELETE", endpoint)

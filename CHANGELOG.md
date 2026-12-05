@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add scope-bound scan profiles and opt-in daily or weekly read-only schedules for the open desktop app.
+- Add in-app storage alerts with compatible history checks, acknowledgement, and cooldowns.
+- Add the versioned CLI size check and cross-instance serialization for inventory scans.
+
 - Add explicit Linux Docker Engine storage measurement with separate image, container writable layer, BuildKit cache, and persistent-volume observations.
 - Add Storage Insights with evidence-based investigation priorities, project and shared-storage concentration, and increases and decreases across compatible saved scans.
 - Record known lockfile names and expose manifest modification and scan observation dates separately. Provide illustrative regeneration commands when evidence supports them.

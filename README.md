@@ -20,6 +20,8 @@ The current main branch also includes **Developer Storage**. Open it to find rec
 
 **Storage Insights** ranks observed consumers, highlights evidence and rebuild implications, and shows changes across compatible scans. Project artifacts and shared developer storage have separate totals. [Storage Insights guide](docs/storage-insights.md)
 
+**Automation** saves exact scan profiles, runs optional daily or weekly measurements while StackRinse is open, and provides local alerts for compatible growth, failed scans, Windows available drive space, and recovery evidence. [Automation guide](docs/automation.md)
+
 ## Download and run on Windows
 
 1. Download the [Windows x64 portable ZIP](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip) and [SHA256SUMS.txt](https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) from the [alpha release](https://github.com/KlowzyZ/StackRinse/releases/tag/v0.1.0-alpha.1).
@@ -43,13 +45,14 @@ cargo run -p stackrinse-cli -- clean ./projects --dry-run
 cargo run -p stackrinse-cli -- storage
 cargo run -p stackrinse-cli -- storage --measure npm-content --json
 cargo run -p stackrinse-cli -- scan ./projects --insights --json
+cargo run -p stackrinse-cli -- check ./projects --above 10GiB --json
 ```
 
 Use multiple roots to survey separate workspaces. Use `--exclude` to skip a directory and `--protect` to omit a project from planning. Use `--help` on a subcommand for its options. To put the binary on your Cargo path, run `cargo install --locked --path crates/stackrinse-cli`.
 
 On Linux, `stackrinse containers --json` requests a read-only storage inventory from a supported local Docker Engine. [Container storage guide](docs/container-storage.md)
 
-Exit statuses are 0 for a completed command, 1 for an operational error, 2 for invalid arguments, 3 for a scan with warnings and 130 for cancellation.
+Exit statuses are 0 for a completed command, 1 for an operational error, 2 for invalid arguments, 3 for an incomplete threshold check or a scan with warnings, 4 for an exceeded threshold, and 130 for cancellation.
 
 ## Run the desktop application
 

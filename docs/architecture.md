@@ -72,3 +72,9 @@ A future serial executor should commit one intent for one authorized item, make 
 The core reduces a current inventory to bounded rankings, concentration and uncertainty observations. It uses native path ordering to resolve ties and emits at most six items per ranking. The application derives insights during a scan and renders the compact result. Rankings neither consult the operation journal nor create dry-run plans.
 
 History applies its existing scope checks before deriving decreases, increases, top-three concentration or shared-store changes. Observed lockfile names and manifest times are additive JSON payload fields. Older snapshots omit them. Derived ranks are never required to deserialize history and are not stored by the desktop.
+
+## Automation
+
+Profiles bind requested workspace, directory, drive or catalog scopes to observed paths and native identities. The desktop renderer schedules wake-ups only when a run or an optional periodic observation is enabled. Native code owns validation, UTC deadline policy, durable claims and scan cancellation. Invocations share a process-local slot and an OS-held inventory lock across app instances. An interrupted claim stays recorded and its scheduled occurrence stays advanced.
+
+Automation is an additive, versioned section of the settings document. Updates use the existing private settings store and atomic replacement. Compatible history baseline selection and insertion share a SQLite transaction. An automation observation may save history and display an alert. Interactive review state remains exclusive to an explicit interactive scan. [Automation guide](automation.md)

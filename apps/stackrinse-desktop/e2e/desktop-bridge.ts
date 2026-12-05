@@ -1,3 +1,4 @@
+import type { AutomationState, Edit as AutomationEdit, Profile, Scope } from "../src/automation";
 import type { ContainerReport } from "../src/container-storage";
 import type { Page } from "@playwright/test";
 import type { scanFixture } from "./workspace";
@@ -18,6 +19,7 @@ export async function connectDesktop(
     settings?: { workspaces?: Workspace[]; recentScans?: RecentScan[] };
     volumes?: VolumeInventory | (() => VolumeInventory);
     folders?: string[];
+    automation?: AutomationState;
     containerReport?: () => ContainerReport;
     storage?: { catalog: StorageLocation[]; report: StorageReport };
     onScan?: (request: ScanRequest) => void;
@@ -38,6 +40,12 @@ export async function connectDesktop(
     protectedProjects: [] as string[],
   };
   const commands: string[] = [];
+  let automation: AutomationState = options.automation ?? {
+    profiles: [], events: [], running: null, alerts: [],
+    alertPrefs: { freeSpace: null, projectGrowth: null, storageGrowth: null, failures: false, recovery: false },
+    nextCheckAtMs: 0, monitorNotice: null,
+  };
+  let nextProfileId = Math.max(0, ...automation.profiles.map((profile) => profile.id)) + 1;
   let history: HistoryDetail[] = [];
   let retention = 50;
   let nextId = 1;
@@ -126,6 +134,62 @@ export async function connectDesktop(
         case "scan_developer_storage":
           if (!options.storage) throw Error("No developer storage fixture configured");
           return { ...options.storage.report, completedAtMs: Date.now() };
+        case "automation_state":
+          return automation;
+        case "automation_preview": {
+          const scope = args.scope as Scope;
+          const paths = scope.kind === "folders" ? scope.roots
+            : scope.kind === "workspaces" ? settings.workspaces.filter((w) => scope.ids.includes(w.id)).flatMap((w) => w.folders)
+            : scope.kind === "storage" ? scope.locations.map((location) => location.path) : [];
+          return paths.map((path) => ({ path, identity: "playwright-fixture" }));
+        }
+        case "automation_edit": {
+          const edit = args.edit as AutomationEdit;
+          if (edit.action === "save") {
+            const existing = automation.profiles.find((p) => p.id === edit.id);
+            const profile: Profile = {
+              id: edit.id ?? nextProfileId++, name: edit.name, scope: edit.scope, remember: edit.remember,
+              bindings: edit.preview,
+              schedule: edit.schedule && { ...edit.schedule, nextAtMs: Date.now() + (edit.schedule.cadence === "weekly" ? 7 : 1) * 86_400_000 },
+              lastSuccessAtMs: existing?.lastSuccessAtMs ?? null,
+            };
+            automation = { ...automation, profiles: [...automation.profiles.filter((p) => p.id !== profile.id), profile] };
+          } else if (edit.action === "duplicate") {
+            const source = automation.profiles.find((p) => p.id === edit.id)!;
+            automation = { ...automation, profiles: [...automation.profiles, { ...source, id: nextProfileId++, name: edit.name, schedule: null, lastSuccessAtMs: null }] };
+          } else if (edit.action === "remove") {
+            automation = { ...automation, profiles: automation.profiles.filter((p) => p.id !== edit.id), events: automation.events.filter((e) => e.profileId !== edit.id) };
+          } else if (edit.action === "pause") {
+            automation = { ...automation, profiles: automation.profiles.map((p) => p.id === edit.id && p.schedule ? { ...p, schedule: { ...p.schedule, enabled: false } } : p) };
+          } else if (edit.action === "rename") {
+            automation = { ...automation, profiles: automation.profiles.map((p) => p.id === edit.id ? { ...p, name: edit.name } : p) };
+          } else if (edit.action === "alerts") {
+            automation = { ...automation, alertPrefs: edit.preferences, nextCheckAtMs: Date.now() + 300_000 };
+          } else if (edit.action === "dismiss") {
+            automation = { ...automation, alerts: automation.alerts.map((alert) => alert.id === edit.id ? { ...alert, dismissed: true } : alert) };
+          }
+          return automation;
+        }
+        case "automation_run": {
+          const profile = automation.profiles.find((p) =>
+            args.profileId === null || args.profileId === undefined ? p.schedule?.enabled : p.id === args.profileId
+          );
+          if (!profile) return { ...automation, nextCheckAtMs: Date.now() + 300_000 };
+          const completed = Date.now();
+          const report = profile.remember ? record(fixture.report, 1, {
+            roots: profile.bindings.map((root) => root.path), kind: { mode: "folders" },
+          }) : fixture.report;
+          automation = {
+            ...automation,
+            profiles: automation.profiles.map((p) => p.id === profile.id
+              ? { ...p, lastSuccessAtMs: completed, schedule: p.schedule && { ...p.schedule, nextAtMs: completed + 86_400_000 } }
+              : p),
+            events: [{ profileId: profile.id, atMs: completed, scheduled: args.profileId === null,
+              status: "complete", detail: null, logicalBytes: report.totals.logical_bytes, historyId: profile.remember ? history[0]?.entry.id ?? null : null },
+              ...automation.events],
+          };
+          return automation;
+        }
         case "pick_folders":
           return !options.pickFolder || (await options.pickFolder()) ? options.folders ?? [fixture.root] : [];
         case "inspect_folders": {

@@ -31,6 +31,7 @@ export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: st
 
 export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
 type ExplorerState = typeof initialExplorer;
+const projectNameOrder = new Intl.Collator();
 
 export function Explorer({
   projects,
@@ -76,7 +77,7 @@ export function Explorer({
             ? b.logical_bytes - a.logical_bytes
             : sort === "activity"
               ? (b.last_activity || 0) - (a.last_activity || 0)
-              : a.name.localeCompare(b.name),
+              : projectNameOrder.compare(a.name, b.name),
         ),
     [projects, search, tech, risk, sort, chartFilter, displayPath],
   );
