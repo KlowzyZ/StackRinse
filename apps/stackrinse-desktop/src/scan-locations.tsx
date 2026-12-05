@@ -29,10 +29,11 @@ export interface LocationSelection {
   folders: string[];
   drives: VolumeSelection[];
   workspaceIds: number[];
+  remember: boolean;
 }
 
 export const emptySelection: LocationSelection = {
-  mode: "folders", folders: [], drives: [], workspaceIds: [],
+  mode: "folders", folders: [], drives: [], workspaceIds: [], remember: true,
 };
 
 export function ScanLocations({
@@ -52,12 +53,11 @@ export function ScanLocations({
   openFolder: (path: string) => void;
   error: (message: string) => void;
 }) {
-  const { mode, folders, drives, workspaceIds } = selection;
+  const { mode, folders, drives, workspaceIds, remember } = selection;
   const [editing, setEditing] = useState<{ id?: number; name: string; folders: string[] } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [remember, setRemember] = useState(true);
   const [pendingAll, setPendingAll] = useState(false);
   const [validation, setValidation] = useState<{ key: string; rows: FolderStatus[]; error: string } | null>(null);
   const workspaces = settings.workspaces ?? [];
@@ -144,6 +144,7 @@ export function ScanLocations({
     const { kind } = recent;
     if (kind.mode === "project") return;
     setSelection({
+      ...selection,
       mode: kind.mode,
       folders: kind.mode === "folders" ? recent.roots : folders,
       drives: "volumes" in kind ? kind.volumes : [],
@@ -331,7 +332,7 @@ export function ScanLocations({
                 : "Folder selection is temporary. Save a workspace to reuse it."}
             </p>
             {mode === "folders" && <label className="rememberScope">
-              <input type="checkbox" checked={remember} disabled={locked} onChange={(event) => setRemember(event.target.checked)} />
+              <input type="checkbox" checked={remember} disabled={locked} onChange={(event) => setSelection({ ...selection, remember: event.target.checked })} />
               Keep in recent locations and history
             </label>}
             <button className="primary" disabled={!canStart} onClick={startSelection}><ScanLine size={17} /> Start scan</button>
