@@ -74,11 +74,12 @@ jobs:
         run: |
           archive="$RUNNER_TEMP/cargo-about.tar.gz"
           curl --fail --silent --show-error --location --proto '=https'             "https://github.com/EmbarkStudios/cargo-about/releases/download/0.8.2/cargo-about-0.8.2-$NOTICE_TARGET.tar.gz"             --output "$archive"
-          python3 - "$archive" "$NOTICE_HASH" <<'PY'
-          import hashlib, pathlib, sys
+          python3 - "$archive" "$NOTICE_HASH" "$RUNNER_TEMP" <<'PY'
+          import hashlib, pathlib, sys, tarfile
           assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == sys.argv[2]
+          with tarfile.open(sys.argv[1], 'r:gz') as archive:
+              archive.extractall(sys.argv[3], filter='data')
           PY
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
           tool="$RUNNER_TEMP/cargo-about-0.8.2-$NOTICE_TARGET/cargo-about"
           if [[ "$RUNNER_OS" == Windows ]]; then tool="$tool.exe"; fi
           "$tool" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml             --features custom-protocol --target "$TARGET" --locked --fail             --config .github/release/about.toml .github/release/rust-notices.hbs             -o "$RUNNER_TEMP/stackrinse-rust-notices.txt"
