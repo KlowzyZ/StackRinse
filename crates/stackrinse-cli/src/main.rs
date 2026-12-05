@@ -17,7 +17,7 @@ use std::{
     version,
     about = "Clean builds. Keep code.",
     long_about = "Discover generated developer storage and preview cleanup locally. Choose one or more directories to scan. All commands are read-only.",
-    after_help = "Examples:\n  stackrinse scan ./projects --min-size 100MB\n  stackrinse inspect ./projects --json\n  stackrinse clean ./projects --dry-run\n\nExit codes:\n  0 complete   1 operational error   2 invalid arguments\n  3 scan warnings   130 interrupted"
+    after_help = "Examples:\n  stackrinse scan ./projects --min-size 100MB\n  stackrinse inspect ./projects --json\n  stackrinse clean ./projects --dry-run\n\nExit codes:\n  0 complete   1 operational error   2 invalid arguments\n  3 scan warnings or incomplete check   4 threshold exceeded   130 interrupted"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -45,6 +45,13 @@ enum Command {
         /// Include a versioned, derived insights section in JSON output.
         #[arg(long, requires = "json")]
         insights: bool,
+    },
+    /// Check complete project logical observations against a byte limit.
+    Check {
+        #[command(flatten)]
+        scope: Scope,
+        #[arg(long, value_parser = parse_size, value_name = "SIZE")]
+        above: u64,
     },
     /// Show candidate paths, classification, evidence, and rebuild consequences.
     Inspect(Scope),
@@ -416,9 +423,10 @@ fn run(cli: Cli) -> io::Result<u8> {
             exclude,
             insights,
         } => return storage_inventory(&cli, measure, exclude, *insights),
-        Command::Scan { scope, .. } | Command::Clean { scope, .. } | Command::Inspect(scope) => {
-            scope
-        }
+        Command::Scan { scope, .. }
+        | Command::Check { scope, .. }
+        | Command::Clean { scope, .. }
+        | Command::Inspect(scope) => scope,
     };
     let cancel = cancellation_flag()?;
     let options = ScanOptions {
@@ -457,6 +465,49 @@ fn run(cli: Cli) -> io::Result<u8> {
                 eprintln!("  {}", terminal_text(warning));
             }
         }
+    }
+    if let Command::Check { above, .. } = cli.command {
+        use stackrinse_core::monitoring::{threshold, ThresholdStatus::*};
+        let observed = report.totals().logical_bytes;
+        let status = threshold(
+            report.inventory_complete(),
+            report.cancelled,
+            observed,
+            above,
+        );
+        let mut output = BufWriter::new(io::stdout().lock());
+        if cli.json {
+            json(
+                &mut output,
+                &serde_json::json!({
+                    "format_version": 1,
+                    "status": status,
+                    "observed_logical_bytes": observed,
+                    "limit_logical_bytes": above,
+                    "warnings": report.warnings.len(),
+                }),
+            )?;
+        } else if !cli.quiet {
+            let conclusion = match status {
+                WithinLimit => "within limit",
+                Exceeded => "threshold exceeded",
+                Incomplete => "incomplete observation",
+                Cancelled => "cancelled",
+            };
+            writeln!(
+                output,
+                "{} logical · limit {} · {conclusion}",
+                size(observed),
+                size(above)
+            )?;
+        }
+        output.flush()?;
+        return Ok(match status {
+            WithinLimit => 0,
+            Exceeded => 4,
+            Incomplete => 3,
+            Cancelled => 130,
+        });
     }
     let status = if report.cancelled {
         130

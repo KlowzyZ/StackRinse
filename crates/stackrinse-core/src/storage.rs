@@ -15,6 +15,27 @@ use std::{
 
 pub use catalog::developer_locations;
 
+/// Identity evidence for an explicitly selected local folder. Opening the
+/// directory verifies its boundary without walking its contents.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRoot {
+    pub path: PathBuf,
+    identity: String,
+}
+
+pub fn profile_root(path: &Path) -> io::Result<ProfileRoot> {
+    let path = crate::folder_root(path).map_err(io::Error::other)?;
+    let local = filesystem::measurement_root(&path)?;
+    let entry = filesystem::inspect(&local)?;
+    let _guard = filesystem::Directory::open(&local, entry, true)?;
+    let birth = std::fs::symlink_metadata(&local)?.created().ok();
+    Ok(ProfileRoot {
+        path,
+        identity: format!("{:?}:{:?}:{birth:?}", entry.identity, entry.boundary),
+    })
+}
+
 pub const STORAGE_RULE_VERSION: u32 = 1;
 pub const STORAGE_TRAVERSAL_VERSION: u32 = 2;
 
