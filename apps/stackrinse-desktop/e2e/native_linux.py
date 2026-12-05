@@ -130,7 +130,12 @@ def smoke(binary, screenshot):
                 assert str(tmp) not in preview and "sample-crate" not in preview
                 assert json.loads(preview)["webview_family"] == "WebKitGTK"
                 assert command("check_for_updates", {})["status"] == "unsupported"
-                js('document.querySelector(\'pre[aria-label="Diagnostic report preview"]\').scrollIntoView({block: "nearest"})')
+                js("""Array.from(document.querySelectorAll("button"))
+                   .find(b => b.textContent.trim() === "Save JSON…").scrollIntoView({block: "end", behavior: "instant"})""")
+                wait_for(lambda: js("""const report = document.querySelector('[aria-label="Diagnostic report preview"]');
+                    const {top, bottom} = report.getBoundingClientRect();
+                    return top > 0 && bottom < window.innerHeight - 30;"""),
+                         "Native diagnostic preview did not scroll into view")
                 screenshot.with_name("native-diagnostics.png").write_bytes(
                     base64.b64decode(webdriver("GET", endpoint + "/screenshot")))
                 if shutil.which("xdotool"):

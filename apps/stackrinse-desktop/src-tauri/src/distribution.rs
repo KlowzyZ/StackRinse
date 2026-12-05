@@ -1,6 +1,6 @@
 use crate::{
     history::{export, SCHEMA_VERSION},
-    lock, release_feed,
+    release_feed,
     settings::{Result, Settings, LOCATION_SCHEMA},
     store,
 };
@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::{
     io::Write,
     path::Path,
-    sync::Mutex,
+    sync::{Mutex, TryLockError},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
@@ -33,7 +33,10 @@ pub async fn check_for_updates(app: AppHandle) -> Result<release_feed::Check> {
             .map_err(|_| "Could not read the update channel. Try reopening StackRinse.")?
             .include_prerelease_updates;
         let cache = app.state::<ReleaseCache>();
-        let mut cached = lock(&cache.0)?;
+        let mut cached = cache.0.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => "A release check is already running.",
+            TryLockError::Poisoned(_) => "The release check is unavailable. Restart StackRinse.",
+        })?;
         if let Some(previous) = cached.as_ref().filter(|entry| {
             entry.include_prerelease == permitted && entry.recorded.elapsed() < CACHE_TTL
         }) {
