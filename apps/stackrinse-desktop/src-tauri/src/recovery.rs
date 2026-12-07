@@ -1,12 +1,11 @@
 use crate::settings::Result;
-use rusqlite::{limits::Limit, Connection, OpenFlags};
+use rusqlite::{limits::Limit, Connection, MAIN_DB};
 use serde::Serialize;
 use stackrinse_core::recovery::{State, JOURNAL_APPLICATION_ID, JOURNAL_VERSION};
 use std::{
     fs, io,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tauri::{AppHandle, Manager};
 
@@ -66,33 +65,13 @@ pub(crate) fn read(root: &Path) -> Result<JournalView> {
     if !regular_journal(&meta) {
         return Err(INVALID.into());
     }
-    #[cfg(unix)]
-    // Resolve an OS-managed app-directory alias without resolving the journal itself.
-    let path = root
-        .canonicalize()
-        .map_err(|_| INVALID.to_owned())?
-        .join(FILE_NAME);
-    // The fixture protocol uses a rollback journal. Reading a WAL database
-    // can create shared-memory sidecars even with an SQLite read-only connection.
-    let mut header = [0; 20];
-    let mut header_file = open_header(&path).map_err(|_| INVALID.to_owned())?;
-    if !regular_journal(&header_file.metadata().map_err(|_| INVALID.to_owned())?) {
-        return Err(INVALID.into());
-    }
-    header_file
-        .read_exact(&mut header)
+    // SQLite sees only an owned snapshot. It cannot reopen this pathname,
+    // acquire a hot journal or create filesystem sidecars.
+    let snapshot = snapshot(root, &path).map_err(|_| INVALID.to_owned())?;
+    let mut db = Connection::open_in_memory().map_err(|_| INVALID.to_owned())?;
+    db.deserialize_read_exact(MAIN_DB, snapshot.as_slice(), snapshot.len(), true)
         .map_err(|_| INVALID.to_owned())?;
-    drop(header_file);
-    if &header[..16] != b"SQLite format 3\0" || header[18..20] != [1, 1] {
-        return Err(INVALID.into());
-    }
-    let mut db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .map_err(|_| INVALID.to_owned())?;
-    db.busy_timeout(Duration::from_secs(2))
-        .map_err(|_| INVALID.to_owned())?;
+    drop(snapshot);
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 32_768)
         .map_err(|_| INVALID.to_owned())?;
     db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")
@@ -101,13 +80,66 @@ pub(crate) fn read(root: &Path) -> Result<JournalView> {
     inspect(&tx).map_err(|_| INVALID.to_owned())
 }
 
+fn snapshot(root: &Path, path: &Path) -> io::Result<Vec<u8>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "unverified recovery snapshot");
+    let mut file = open_header(path)?;
+    let meta = file.metadata()?;
+    if !regular_journal(&meta) || !no_sidecars(root)? {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.by_ref()
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() < 100
+        || bytes.len() as u64 != meta.len()
+        || &bytes[..16] != b"SQLite format 3\0"
+        || bytes[18..20] != [1, 1]
+    {
+        return Err(invalid());
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut buffer = [0; 8192];
+    for original in bytes.chunks(buffer.len()) {
+        let candidate = &mut buffer[..original.len()];
+        file.read_exact(candidate)?;
+        if candidate != original {
+            return Err(invalid());
+        }
+    }
+    if file.read(&mut buffer[..1])? != 0 || !no_sidecars(root)? {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+
+fn no_sidecars(root: &Path) -> io::Result<bool> {
+    for suffix in ["journal", "wal", "shm"] {
+        match fs::symlink_metadata(root.join(format!("{FILE_NAME}-{suffix}"))) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 fn regular_journal(meta: &fs::Metadata) -> bool {
     let regular = meta.file_type().is_file() && meta.len() <= MAX_FILE_BYTES;
     #[cfg(windows)]
     let regular = {
         use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        regular && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        regular
+            && meta.file_attributes()
+                & (FILE_ATTRIBUTE_OFFLINE
+                    | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+                    | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                    | FILE_ATTRIBUTE_REPARSE_POINT)
+                == 0
     };
     regular
 }
@@ -124,9 +156,11 @@ fn open_header(path: &Path) -> io::Result<fs::File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
         };
-        options.custom_flags(FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT);
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT);
     }
     options.open(path)
 }
@@ -231,12 +265,28 @@ fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::err
         ..JournalView::default()
     };
     for item in &records {
-        if item.state.recorded_in_vault() {
-            view.quarantined_bytes = view.quarantined_bytes.saturating_add(item.logical_bytes);
+        let total = if item.state.recorded_in_vault() {
+            Some(&mut view.quarantined_bytes)
         } else if item.state == State::Restored {
-            view.restored_bytes = view.restored_bytes.saturating_add(item.logical_bytes);
-        } else if item.state.pending()
-            || matches!(item.state, State::Ambiguous | State::Interrupted)
+            Some(&mut view.restored_bytes)
+        } else {
+            None
+        };
+        if let Some(total) = total {
+            *total = total
+                .checked_add(item.logical_bytes)
+                .ok_or("journal byte total overflow")?;
+        }
+        if item.state.pending()
+            || matches!(
+                item.state,
+                State::Ambiguous
+                    | State::Interrupted
+                    | State::Failed
+                    | State::RestoreRefused
+                    | State::RestoreFailed
+                    | State::RestoreInterrupted
+            )
         {
             view.attention += 1;
         }
@@ -311,23 +361,27 @@ mod tests {
             [],
         )
         .unwrap();
+        drop(db);
         let view = read(tmp.path()).unwrap();
         assert_eq!(view.attention, 1);
         assert_eq!(view.quarantined_bytes, 0);
         assert_eq!(view.items[0].state, State::RestoreIntent);
+        let db = Connection::open(tmp.path().join(FILE_NAME)).unwrap();
         db.execute(
             "INSERT INTO event(op,state,detail) VALUES ('op','move_intent','illegal repeat')",
             [],
         )
         .unwrap();
+        drop(db);
         assert!(read(tmp.path()).is_err());
         assert_eq!(
             fs::read(tmp.path().join("vault/fixture.cache")).unwrap(),
             b"fixture"
         );
+        let db = Connection::open(tmp.path().join(FILE_NAME)).unwrap();
         db.execute_batch("DELETE FROM event;").unwrap();
-        assert!(read(tmp.path()).is_err());
         drop(db);
+        assert!(read(tmp.path()).is_err());
         fs::write(tmp.path().join(FILE_NAME), b"corrupt").unwrap();
         assert!(read(tmp.path()).is_err());
         assert_eq!(fs::read(tmp.path().join(FILE_NAME)).unwrap(), b"corrupt");
@@ -342,6 +396,7 @@ mod tests {
              CREATE VIEW event AS SELECT * FROM saved_event;",
         )
         .unwrap();
+        drop(db);
         assert!(read(tmp.path()).is_err());
     }
 
@@ -354,6 +409,41 @@ mod tests {
         assert!(!tmp.path().join("recovery-operations.sqlite3-shm").exists());
         assert!(read(tmp.path()).is_err());
         assert!(!tmp.path().join("recovery-operations.sqlite3-shm").exists());
+    }
+
+    #[test]
+    fn refuses_any_sidecar_without_reading_or_removing_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        drop(fixture(tmp.path()));
+        let before = fs::read(tmp.path().join(FILE_NAME)).unwrap();
+        for suffix in ["journal", "wal", "shm"] {
+            let sidecar = tmp.path().join(format!("{FILE_NAME}-{suffix}"));
+            fs::write(&sidecar, b"untouched").unwrap();
+            assert!(read(tmp.path()).is_err());
+            assert_eq!(fs::read(&sidecar).unwrap(), b"untouched");
+            assert_eq!(fs::read(tmp.path().join(FILE_NAME)).unwrap(), before);
+            fs::remove_file(&sidecar).unwrap();
+        }
+        assert_eq!(read(tmp.path()).unwrap().total_items, 1);
+    }
+
+    #[test]
+    fn historical_restore_conflict_preserves_logical_total_and_requires_attention() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = fixture(tmp.path());
+        db.execute(
+            "INSERT INTO event(op,state,detail) VALUES ('op','restore_refused','occupied slot')",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        fs::write(tmp.path().join("fixture.cache"), b"other owner").unwrap();
+        let view = read(tmp.path()).unwrap();
+        assert_eq!(view.attention, 1);
+        assert_eq!(view.quarantined_bytes, 7);
+        assert_eq!(view.items[0].state, State::RestoreRefused);
+        assert_eq!(fs::read(&view.items[0].original).unwrap(), b"other owner");
+        assert_eq!(fs::read(&view.items[0].destination).unwrap(), b"fixture");
     }
 
     #[cfg(unix)]
