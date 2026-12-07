@@ -1,7 +1,9 @@
 //! Isolated process-termination qualification. The test binary owns every slot.
 use super::*;
-use rusqlite::{params, Connection, TransactionBehavior};
-use stackrinse_core::recovery::{reconcile, Epoch, Review, Slot, State, JOURNAL_SCHEMA};
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
+use stackrinse_core::recovery::{
+    reconcile, Epoch, Review, Slot, State, JOURNAL_APPLICATION_ID, JOURNAL_SCHEMA, JOURNAL_VERSION,
+};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
@@ -28,17 +30,21 @@ impl Slots {
         }
         let source = root.join("original");
         let vault = root.join("quarantined");
-        for path in [root, source.as_path(), vault.as_path()] {
-            for marker in [".git", "Cargo.toml", "package.json"] {
-                if path.join(marker).try_exists()? {
-                    return Err(io::Error::other("developer content is outside the fixture"));
-                }
-            }
-        }
         let parents = [relative::parent(&source)?, relative::parent(&vault)?];
         let volume = identity(&root_handle)?.0;
         if identity(&parents[0])?.0 != volume || identity(&parents[1])?.0 != volume {
             return Err(io::Error::other("fixture directory crossed a volume"));
+        }
+        for path in [root, source.as_path(), vault.as_path()] {
+            for marker in [".git", "Cargo.toml", "package.json"] {
+                match fs::symlink_metadata(path.join(marker)) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                    Ok(_) => {
+                        return Err(io::Error::other("developer content is outside the fixture"))
+                    }
+                }
+            }
         }
         Ok(Self {
             original: source.join(relative::NAME),
@@ -106,6 +112,20 @@ fn append(db: &Connection, state: State) -> rusqlite::Result<()> {
         [state.to_string()],
     )?;
     Ok(())
+}
+
+fn reopen(root: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    let db = Connection::open_with_flags(
+        root.join("operations.sqlite3"),
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    let application = db.pragma_query_value(None, "application_id", |row| row.get::<_, i64>(0))?;
+    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    if application != JOURNAL_APPLICATION_ID || version != JOURNAL_VERSION {
+        return Err("unrecognized fixture journal format".into());
+    }
+    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+    Ok(db)
 }
 
 fn state(db: &Connection) -> Result<State, Box<dyn std::error::Error>> {
@@ -195,8 +215,40 @@ fn journal_worker() -> Result<(), Box<dyn std::error::Error>> {
             slots.observations(&object)?,
             [Slot::Matching, Slot::Missing]
         );
-        assert!(now.elapsed() < TTL, "authorization expired after intent");
+        let current = if stop == "revoked_after_intent" {
+            Epoch {
+                policy: EPOCH.policy + 1,
+                ..EPOCH
+            }
+        } else {
+            EPOCH
+        };
+        let check_time = if stop == "expired_after_intent" {
+            now + TTL
+        } else {
+            Instant::now()
+        };
+        if current != EPOCH || check_time.duration_since(now) >= TTL {
+            append(&db, State::Interrupted)?;
+            checkpoint(root, &object)?;
+            return Ok(());
+        }
         relative::rename(&file, &slots.parents[1])?;
+    }
+    if stop == "reconcile_uncommitted" {
+        drop(file);
+        drop(slots);
+        drop(db);
+        let slots = Slots::open(root)?;
+        slots.require_parents(&source_id, &vault_id)?;
+        let mut db = reopen(root)?;
+        let [original, vault] = slots.observations(&object)?;
+        let decision = reconcile(state(&db)?, original, vault).ok_or("no pending operation")?;
+        assert_eq!(decision, State::Quarantined);
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        append(&tx, decision)?;
+        checkpoint(root, &object)?;
+        return Ok(());
     }
     if matches!(stop.as_str(), "move_verified" | "move_completed") || stop.starts_with("restore") {
         assert_eq!(
@@ -297,6 +349,24 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
             [Slot::Matching, Slot::Missing],
         ),
         (
+            "revoked_after_intent",
+            Some(Interrupted),
+            None,
+            [Slot::Matching, Slot::Missing],
+        ),
+        (
+            "expired_after_intent",
+            Some(Interrupted),
+            None,
+            [Slot::Matching, Slot::Missing],
+        ),
+        (
+            "reconcile_uncommitted",
+            Some(MoveIntent),
+            Some(Quarantined),
+            [Slot::Missing, Slot::Matching],
+        ),
+        (
             "move_intent",
             Some(MoveIntent),
             Some(Interrupted),
@@ -348,14 +418,14 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
         let (directory, id) = run_worker(root.path(), stop)?;
         let _lease = writer_lease(&directory)?;
         let slots = Slots::open(&directory)?;
-        let mut db = Connection::open(directory.join("operations.sqlite3"))?;
-        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        let mut db = reopen(&directory)?;
         assert_eq!(
             db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))?,
             "ok"
         );
         assert!(!db.prepare("PRAGMA foreign_key_check")?.exists([])?);
-        assert_eq!(slots.observations(&id)?, observation, "{stop}");
+        let observed = slots.observations(&id)?;
+        assert_eq!(observed, observation, "{stop}");
         if let Some(recorded) = recorded {
             let (source, vault, journal_id): (String, String, String) = db.query_row(
                 "SELECT source_parent, vault_parent, identity FROM item WHERE op='operation'",
@@ -365,10 +435,7 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
             assert_eq!(journal_id, id);
             slots.require_parents(&source, &vault)?;
             assert_eq!(state(&db)?, recorded);
-            assert_eq!(
-                reconcile(recorded, observation[0], observation[1]),
-                decision
-            );
+            assert_eq!(reconcile(recorded, observed[0], observed[1]), decision);
             if let Some(decision) = decision {
                 let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 assert!(decision.can_follow(Some(recorded)));
@@ -377,7 +444,7 @@ fn reconciles_ntfs_intents_after_windows_process_termination(
                 tx.commit()?;
             }
             drop(db);
-            let reopened = Connection::open(directory.join("operations.sqlite3"))?;
+            let reopened = reopen(&directory)?;
             assert_eq!(state(&reopened)?, decision.unwrap_or(recorded));
         } else {
             assert_eq!(

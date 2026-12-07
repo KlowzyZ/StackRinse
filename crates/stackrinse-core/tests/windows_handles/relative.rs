@@ -31,6 +31,7 @@ pub(super) fn rename(file: &File, parent: &File) -> io::Result<()> {
     let mut buffer = vec![0usize; length.div_ceil(size_of::<usize>())];
     let record = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
     let mut completion = IO_STATUS_BLOCK::default();
+    completion.Anonymous.Status = STATUS_PENDING;
     // SAFETY: native-aligned storage covers the initialized header and fixed UTF-16
     // leaf. The handles remain live and the buffers are kept until completion.
     let status = unsafe {
@@ -54,7 +55,11 @@ pub(super) fn rename(file: &File, parent: &File) -> io::Result<()> {
             if WaitForSingleObject(file.as_raw_handle(), 10_000) != WAIT_OBJECT_0 {
                 std::process::abort();
             }
-            completion.Anonymous.Status
+            let completed = std::ptr::read_volatile(&raw const completion.Anonymous.Status);
+            if completed == STATUS_PENDING {
+                std::process::abort();
+            }
+            completed
         } else {
             result
         }

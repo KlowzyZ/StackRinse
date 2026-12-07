@@ -1072,3 +1072,23 @@ fn an_expired_intent_leaves_both_slots_untouched() -> Result<()> {
     assert!(fixture.pending()?.is_empty());
     Ok(())
 }
+
+#[test]
+fn an_expired_restore_intent_keeps_quarantine_and_records_a_valid_transition() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let plan = fixture.scan()?;
+    let operation = plan.operation.to_string();
+    let original = plan.original.clone();
+    fixture.execute(plan.approve(), Stop::Never)?;
+    assert!(fixture
+        .restore(&operation, Stop::ExpireAfterIntent)
+        .is_err());
+    assert_eq!(state(&fixture.db()?, &operation)?, "restore_interrupted");
+    assert!(!original.exists());
+    assert_eq!(
+        fs::read(fixture.root.path().join("vault/fixture.cache"))?,
+        CONTENT
+    );
+    assert!(fixture.pending()?.is_empty());
+    Ok(())
+}
