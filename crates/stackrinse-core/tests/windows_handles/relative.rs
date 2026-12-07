@@ -76,10 +76,13 @@ pub(super) fn rename(file: &File, parent: &File) -> io::Result<()> {
 }
 
 pub(super) fn parent(path: &Path) -> io::Result<File> {
-    open(
+    // NTFS opens the destination parent for writing during the native call.
+    // Allow that access, while still refusing an incompatible delete open.
+    open_with_share(
         path,
         true,
-        FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_ADD_FILE | FILE_READ_ATTRIBUTES,
+        FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
     )
 }
 

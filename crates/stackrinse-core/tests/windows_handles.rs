@@ -41,9 +41,13 @@ macro_rules! information {
 }
 
 fn open(path: &Path, directory: bool, access: u32) -> io::Result<File> {
+    open_with_share(path, directory, access, FILE_SHARE_READ)
+}
+
+fn open_with_share(path: &Path, directory: bool, access: u32, sharing: u32) -> io::Result<File> {
     let file = OpenOptions::new()
         .access_mode(access)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(sharing)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
     let tag = information!(file, FileAttributeTagInfo, FILE_ATTRIBUTE_TAG_INFO);
