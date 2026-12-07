@@ -8,19 +8,56 @@ if ($identity.Name.Split('\')[-1] -ine $User -or $principal.IsInRole([Security.P
 $registration = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)"
 $registered = Get-ItemPropertyValue -LiteralPath $registration -Name ProfileImagePath -ErrorAction SilentlyContinue
 if (-not $registered) { throw 'Windows did not register a user profile for the disposable token.' }
-$profileRoot = [Environment]::ExpandEnvironmentVariables($registered).TrimEnd('\')
-$roaming = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
-$local = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
-foreach ($path in $roaming,$local) {
-    if (-not $path -or -not $path.StartsWith("$profileRoot\", [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Windows did not resolve AppData inside the profile registered to the disposable token.'
+$profileRoot = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($registered)).TrimEnd('\')
+if ((Split-Path $profileRoot -Leaf) -ine $User -or -not (Test-Path -LiteralPath $profileRoot -PathType Container)) {
+    throw 'The disposable account does not have its own registered profile directory.'
+}
+
+# Start-Process can inherit the invoking runner's environment even when it loads
+# an alternate user's hive. Populate only this worker's environment from its own SID.
+$env:USERPROFILE = $profileRoot
+$env:APPDATA = Join-Path $profileRoot 'AppData\Roaming'
+$env:LOCALAPPDATA = Join-Path $profileRoot 'AppData\Local'
+$env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Path $env:APPDATA,$env:LOCALAPPDATA,$env:TEMP -Force | Out-Null
+
+# Match the Windows API and flags used by the app's directories dependency.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class QualificationKnownFolders {
+    [DllImport("shell32.dll")]
+    private static extern int SHGetKnownFolderPath(ref Guid folder, uint flags, IntPtr token, out IntPtr path);
+
+    public static string Read(Guid folder) {
+        IntPtr path;
+        int result = SHGetKnownFolderPath(ref folder, 0, IntPtr.Zero, out path);
+        try {
+            Marshal.ThrowExceptionForHR(result);
+            return Marshal.PtrToStringUni(path);
+        } finally {
+            Marshal.FreeCoTaskMem(path);
+        }
     }
 }
-New-Item -ItemType Directory -Path $roaming,$local -Force | Out-Null
+'@
+
+function Read-ProfileFolder([string]$Kind, [Guid]$Id) {
+    $value = [QualificationKnownFolders]::Read($Id)
+    if (-not $value -or -not ([IO.Path]::GetFullPath($value)).StartsWith("$profileRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Windows did not resolve the $Kind known folder inside the disposable profile."
+    }
+    return $value
+}
+
+$roaming = Read-ProfileFolder 'roaming AppData' '3EB685DB-65F9-4CF6-A03A-E3EF65729F3D'
+$local = Read-ProfileFolder 'local AppData' 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091'
+$programs = Read-ProfileFolder 'Start Menu Programs' 'A77F5D77-2E2B-44C3-A6A2-ABA601054A51'
 $config = Join-Path $roaming 'dev.klowzy.stackrinse'
 $data = Join-Path $local 'dev.klowzy.stackrinse'
 $destination = Join-Path $local 'StackRinseQualification'
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackRinse/StackRinse.lnk'
+$shortcut = Join-Path $programs 'StackRinse/StackRinse.lnk'
 if ((Test-Path $config) -or (Test-Path $data) -or (Test-Path $destination) -or (Test-Path $shortcut)) {
     throw 'The standard user is not a fresh application profile.'
 }
