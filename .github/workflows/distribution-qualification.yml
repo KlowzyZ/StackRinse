@@ -14,6 +14,10 @@ on:
         description: Run the Windows HTTPS probe against the official public release feed
         type: boolean
         default: false
+      standard_user:
+        description: Verify public-alpha and NSIS lifecycle with a disposable Windows standard user
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -110,6 +114,13 @@ jobs:
           (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
           .github/qualification/package-windows.ps1 -Installer $installer[0].FullName
           .github/release/smoke-windows.ps1
+      - name: Verify Windows installation and public-alpha migration as a standard user
+        if: runner.os == 'Windows' && inputs.standard_user
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
+          if ($installer.Count -ne 1) { throw 'Expected the verified NSIS installer.' }
+          .github/qualification/package-standard-user.ps1 -Installer $installer[0].FullName
       - name: Verify Debian package contents, installed native app and removal
         if: runner.os == 'Linux'
         shell: bash
