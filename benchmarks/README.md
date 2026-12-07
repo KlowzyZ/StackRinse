@@ -165,3 +165,5 @@ The native workflow builds the Stage 7 baseline (`848b7a6`) and the candidate on
 The warm sample records active scan RSS and CPU, then repeats route navigation and workspace scans before measuring settled memory again. CPU deltas include process identities that are observed at both ends of the sample and can miss short-lived processes. Active RSS is sampled independently of smaps reads. Enabled idle runs a real opted-in recovery observation. The launch profile is isolated and the OS page cache remains warm. [Workflow](../.github/workflows/native-benchmark.yml)
 
 See the [Stage 8 release-build measurements](stage8.md) for the optimized paired results, fixture definitions, sample limits and renderer search investigation.
+
+See the [Stage 9 memory attribution study](stage9.md) for separate scan and navigation phases, renderer composition and Chromium inventory retention diagnostics.
