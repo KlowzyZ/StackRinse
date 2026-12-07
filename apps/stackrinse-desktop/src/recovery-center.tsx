@@ -20,7 +20,7 @@ const labels = {
 } as const;
 
 type State = keyof typeof labels;
-type Journal = {
+export type Journal = {
   items: {
     operation: string;
     original: string;
@@ -37,6 +37,16 @@ type Journal = {
 };
 
 const recordedInVault = new Set<State>(["quarantined", "restore_refused", "restore_failed", "restore_interrupted"]);
+
+const inspectionNote: Partial<Record<State, string>> = {
+  authorized: "The record has no committed movement intent.",
+  move_intent: "The record ended during quarantine. Inspect both recorded locations and preserve any files you find.",
+  restore_intent: "The record ended during restoration. Inspect both recorded locations and preserve any files you find.",
+  ambiguous: "The recorded evidence cannot establish where the item is. Preserve both locations for inspection.",
+  restore_refused: "A restore attempt was refused. Read the event details and preserve any file at the original location.",
+  restore_failed: "Restoration failed. Review the event details before doing anything at either location.",
+  restore_interrupted: "Restoration was interrupted. Review both locations before another operation is considered.",
+};
 
 export function RecoveryCenter({ native }: { native: boolean }) {
   const [journal, setJournal] = useState<Journal | null>(null);
@@ -75,7 +85,7 @@ export function RecoveryCenter({ native }: { native: boolean }) {
           <div><dt>Recorded as restored · logical</dt><dd>{bytes(journal.restoredBytes)}</dd></div>
           <div><dt>Needs inspection</dt><dd>{journal.attention.toLocaleString()}</dd></div>
         </dl>
-        <p className="prefHint">Recorded logical sizes describe the files in the journal. Quarantine on the same volume generally leaves allocated storage in use.</p>
+        <p className="prefHint">Locations and logical sizes reflect the journal. StackRinse has not inspected those locations during this review. Quarantine on the same volume generally leaves allocated storage in use.</p>
         {journal.items.length < journal.totalItems && <p className="prefHint">Showing {journal.items.length} of {journal.totalItems} operations.</p>}
         {journal.items.map((item) => (
           <details className="historyDisclosure recoveryItem" key={item.operation}>
@@ -87,14 +97,14 @@ export function RecoveryCenter({ native }: { native: boolean }) {
               <div><dt>Original location</dt><dd>{item.original}</dd></div>
               <div><dt>Quarantine destination</dt><dd>{item.destination}</dd></div>
               <div><dt>Last recorded location</dt><dd>{recordedInVault.has(item.state) ? item.destination :
-                item.state === "restored" ? item.original : "Requires inspection"}</dd></div>
+                ["restored", "interrupted"].includes(item.state) ? item.original : "Unverified"}</dd></div>
               <div><dt>Record created</dt><dd>{new Date(item.recordedAtMs).toLocaleString()}</dd></div>
               <div><dt>Storage evidence</dt><dd>Allocation and free-space change were not recorded.</dd></div>
             </dl>
             <ol>{item.events.map((event) => (
               <li key={event.sequence}><strong>{labels[event.state]}</strong> · {event.detail}</li>
             ))}</ol>
-            <p className="prefHint">Restoration eligibility requires current filesystem validation.</p>
+            {inspectionNote[item.state] && <p className="prefHint">{inspectionNote[item.state]}</p>}
           </details>
         ))}
       </>}

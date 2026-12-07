@@ -26,6 +26,39 @@ test("empty and unreadable journals never expose operations or write controls", 
   }
 });
 
+test("restore refusal shows historical locations and explains inspection", async ({ page }) => {
+  const fixture = scanFixture();
+  const original = fixture.root + "/project/cache";
+  const destination = fixture.root + "/vault/cache";
+  try {
+    await connectDesktop(page, fixture, {
+      recoveryJournal: {
+        totalItems: 1, quarantinedBytes: 7, restoredBytes: 0, attention: 1,
+        items: [{
+          operation: "fixture", original, destination, logicalBytes: 7, recordedAtMs: 42,
+          state: "restore_refused",
+          events: [
+            { sequence: 1, state: "authorized", detail: "Fixture authorization" },
+            { sequence: 2, state: "move_intent", detail: "Fixture intent" },
+            { sequence: 3, state: "quarantined", detail: "Fixture verification" },
+            { sequence: 4, state: "restore_refused", detail: "Original slot is occupied" },
+          ],
+        }],
+      },
+    });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Recovery Center", exact: true }).click();
+    const journal = page.getByRole("region", { name: "Recovery journal" });
+    await journal.getByText("cache · Restore refused", { exact: true }).click();
+    await expect(journal.getByText("Original slot is occupied", { exact: false })).toBeVisible();
+    await expect(journal.getByText("StackRinse has not inspected those locations", { exact: false })).toBeVisible();
+    await expect(journal.getByText("preserve any file at the original location", { exact: false })).toBeVisible();
+    await expect(journal.getByRole("button")).toHaveCount(0);
+  } finally {
+    fixture.dispose();
+  }
+});
+
 test("volume free-space observations follow volume identity and stay separate from artifact sizes", async ({ page }) => {
   const fixture = scanFixture();
   let reading = 0;

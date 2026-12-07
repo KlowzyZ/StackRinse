@@ -1,7 +1,11 @@
 //! NTFS qualification probes only. No public API or project path input.
 #![cfg(windows)]
 
-use stackrinse_core::recovery::{reconcile, Slot, State, JOURNAL_SCHEMA};
+#[path = "windows_handles/relative.rs"]
+mod relative;
+#[path = "windows_handles/vault.rs"]
+mod vault;
+
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -38,9 +42,13 @@ macro_rules! information {
 }
 
 fn open(path: &Path, directory: bool, access: u32) -> io::Result<File> {
+    open_with_share(path, directory, access, FILE_SHARE_READ)
+}
+
+fn open_with_share(path: &Path, directory: bool, access: u32, sharing: u32) -> io::Result<File> {
     let file = OpenOptions::new()
         .access_mode(access)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(sharing)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
     let tag = information!(file, FileAttributeTagInfo, FILE_ATTRIBUTE_TAG_INFO);
@@ -454,152 +462,8 @@ fn probes_case_sensitive_directory_if_supported() -> io::Result<()> {
     Ok(())
 }
 
-#[test]
-fn journal_worker() -> Result<(), Box<dyn std::error::Error>> {
-    use rusqlite::{params, Connection};
-    use std::io::Write;
-    let Some(parent) = std::env::var_os("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT") else {
-        return Ok(());
-    };
-    let stop = std::env::var("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP")?;
-    let fixture = tempfile::tempdir_in(parent)?;
-    let root = fixture.path();
-    let source = root.join("original");
-    let vault = root.join("quarantined");
-    fs::create_dir(&source)?;
-    fs::create_dir(&vault)?;
-    let from = source.join("cache");
-    let to = vault.join("cache");
-    fs::write(&from, b"disposable NTFS cache")?;
-    let file = open(&from, false, FILE_READ_ATTRIBUTES | DELETE)?;
-    let (volume, object) = identity(&file)?;
-    let source_id = identity(&open(&source, true, FILE_READ_ATTRIBUTES)?)?;
-    let vault_id = identity(&open(&vault, true, FILE_READ_ATTRIBUTES)?)?;
-    let db = Connection::open(root.join("operations.sqlite3"))?;
-    db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
-    db.execute_batch(JOURNAL_SCHEMA)?;
-    db.execute("INSERT INTO item VALUES ('operation', 'plan', 'scan', 1, 1, 2, '1', 30000, ?, ?, ?, ?, ?, ?, 'synthetic file', 'NTFS fixture')",
-        params![from.to_str(), to.to_str(), format!("{source_id:?}"), format!("{vault_id:?}"),
-            format!("{volume}:{object:?}"), b"disposable NTFS cache".len() as i64])?;
-    let event = |state: State| {
-        db.execute(
-            "INSERT INTO event(op,state,detail) VALUES ('operation', ?, 'NTFS process fixture')",
-            [state.to_string()],
-        )
-    };
-    event(State::Authorized)?;
-    event(State::MoveIntent)?;
-    if stop != "move_intent" {
-        rename_probe(&file, &to)?;
-    }
-    if stop.starts_with("restore") {
-        event(State::Quarantined)?;
-        event(State::RestoreIntent)?;
-        if stop == "restore_moved" {
-            rename_probe(&file, &from)?;
-        }
-    }
-    println!(
-        "STACKRINSE_NTFS_CHECKPOINT={}",
-        root.file_name().unwrap().to_string_lossy()
-    );
-    io::stdout().flush()?;
-    // Only the parent test terminates this child. A standalone mistyped
-    // invocation exits on EOF and cleans its newly-created temporary directory.
-    let mut input = String::new();
-    io::stdin().read_line(&mut input)?;
-    Ok(())
-}
-
-#[test]
-fn reconciles_ntfs_intents_after_windows_process_termination(
-) -> Result<(), Box<dyn std::error::Error>> {
-    use rusqlite::Connection;
-    use std::{
-        io::{BufRead, BufReader},
-        process::{Command, Stdio},
-        sync::mpsc,
-        time::Duration,
-    };
-    for (stop, state, expected) in [
-        ("move_intent", State::MoveIntent, State::Interrupted),
-        ("move_moved", State::MoveIntent, State::Quarantined),
-        (
-            "restore_intent",
-            State::RestoreIntent,
-            State::RestoreInterrupted,
-        ),
-        ("restore_moved", State::RestoreIntent, State::Restored),
-    ] {
-        let parent = tempfile::tempdir()?;
-        let mut worker = Command::new(std::env::current_exe()?)
-            .args(["--exact", "journal_worker", "--nocapture"])
-            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT", parent.path())
-            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP", stop)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let output = worker.stdout.take().unwrap();
-        let (send, receive) = mpsc::channel();
-        let capture = std::thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if let Some(path) = line.strip_prefix("STACKRINSE_NTFS_CHECKPOINT=") {
-                    let _ = send.send(path.to_owned());
-                    break;
-                }
-            }
-        });
-        let checkpoint = receive.recv_timeout(Duration::from_secs(15));
-        let terminate = worker.kill();
-        let status = worker.wait()?;
-        capture.join().unwrap();
-        let component = checkpoint?;
-        terminate?;
-        assert!(!status.success());
-        assert!(component.starts_with(".tmp") && Path::new(&component).components().count() == 1);
-        let root = parent.path().join(component);
-        let connection = Connection::open(root.join("operations.sqlite3"))?;
-        let integrity: String =
-            connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
-        assert_eq!(integrity, "ok");
-        let recorded: State = connection
-            .query_row(
-                "SELECT state FROM event ORDER BY seq DESC LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )?
-            .parse()?;
-        assert_eq!(recorded, state);
-        let id: String = connection.query_row("SELECT identity FROM item", [], |row| row.get(0))?;
-        let observe = |slot: &Path| -> io::Result<Slot> {
-            if !slot.try_exists()? {
-                return Ok(Slot::Missing);
-            }
-            let (volume, object) = identity(&open(slot, false, FILE_READ_ATTRIBUTES)?)?;
-            assert_eq!(format!("{volume}:{object:?}"), id);
-            assert_eq!(fs::read(slot)?, b"disposable NTFS cache");
-            Ok(Slot::Matching)
-        };
-        assert_eq!(
-            reconcile(
-                recorded,
-                observe(&root.join("original/cache"))?,
-                observe(&root.join("quarantined/cache"))?
-            ),
-            Some(expected)
-        );
-        assert_eq!(
-            connection.query_row(
-                "SELECT state FROM event ORDER BY seq DESC LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0)
-            )?,
-            state.to_string()
-        );
-        eprintln!("Windows terminated {stop} fixture and independently observed {expected}");
-    }
-    Ok(())
-}
+#[path = "windows_handles/interruption.rs"]
+mod interruption;
 
 #[test]
 fn isolated_vhd_mounted_boundary() -> Result<(), Box<dyn std::error::Error>> {
@@ -621,6 +485,11 @@ fn isolated_vhd_mounted_boundary() -> Result<(), Box<dyn std::error::Error>> {
     assert_ne!(identity(&opened)?.0, identity(&vhd_root)?.0);
     let rejected = rename_probe(&opened, &target).unwrap_err();
     assert_eq!(rejected.raw_os_error(), Some(17), "{rejected}");
+    let native_parent = relative::parent(remote.path())?;
+    assert!(relative::rename(&opened, &native_parent)
+        .unwrap_err()
+        .to_string()
+        .contains("span volumes"));
     assert_eq!(fs::read(&file)?, b"cross-volume fixture");
     assert!(!target.try_exists()?);
     let mounted = open(&mount, true, FILE_READ_ATTRIBUTES).unwrap_err();
