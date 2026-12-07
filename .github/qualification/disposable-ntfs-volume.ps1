@@ -49,6 +49,8 @@ try {
     $env:STACKRINSE_VHD_FIXTURE_ALIAS = $mount
     cargo test --locked -p stackrinse-core --test windows_handles -- isolated_vhd_mounted_boundary --exact --nocapture
     if ($LASTEXITCODE -ne 0) { throw 'The isolated NTFS fixture test failed.' }
+    cargo test --locked -p stackrinse-core --test windows_handles -- interruption::reconciles_ntfs_intents_after_windows_process_termination --exact --nocapture
+    if ($LASTEXITCODE -ne 0) { throw 'The isolated NTFS interruption test failed.' }
     # Measure only a cache created on the verified VHD. Exercise its native
     # hard-link identity and refuse the same location through the mount alias.
     $cache = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage4-cache'

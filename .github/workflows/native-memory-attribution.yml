@@ -1,0 +1,61 @@
+name: Optimized Linux memory attribution
+
+on:
+  pull_request:
+    paths:
+      - 'benchmarks/renderer_retention.py'
+      - '.github/workflows/native-memory-attribution.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: 0
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: '93ce7dd7c8c848e995d97aec20052ab872180a27'
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: apps/stackrinse-desktop/package-lock.json
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: native-desktop-release-benchmark
+      - name: Install native WebKit test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev webkit2gtk-driver xvfb xauth x11-utils
+      - name: Build optimized binaries with embedded production frontend
+        run: |
+          npm ci --prefix baseline/apps/stackrinse-desktop
+          npm run build --prefix baseline/apps/stackrinse-desktop
+          cargo build --manifest-path baseline/Cargo.toml --target-dir target --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop "$RUNNER_TEMP/stackrinse-baseline"
+          npm ci --prefix apps/stackrinse-desktop
+          npm run build --prefix apps/stackrinse-desktop
+          cargo build --release --locked -p stackrinse-desktop --features custom-protocol
+          cp target/release/stackrinse-desktop "$RUNNER_TEMP/stackrinse-current"
+          dpkg-query -W libwebkit2gtk-4.1-0
+      - name: Repeat scan and navigation in alternating order
+        run: |
+          xvfb-run -a dbus-run-session -- python3 benchmarks/renderer_retention.py \
+            --baseline "$RUNNER_TEMP/stackrinse-baseline" --current "$RUNNER_TEMP/stackrinse-current" \
+            --output "$RUNNER_TEMP/memory-attribution.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: optimized-memory-attribution
+          path: ${{ runner.temp }}/memory-attribution.json
