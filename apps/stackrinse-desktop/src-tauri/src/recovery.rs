@@ -74,7 +74,7 @@ pub(crate) fn read(root: &Path) -> Result<JournalView> {
     drop(snapshot);
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 32_768)
         .map_err(|_| INVALID.to_owned())?;
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON;")
         .map_err(|_| INVALID.to_owned())?;
     let tx = db.transaction().map_err(|_| INVALID.to_owned())?;
     inspect(&tx).map_err(|_| INVALID.to_owned())

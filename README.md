@@ -47,7 +47,7 @@ The portable build is unsigned and does not need an installer or a development s
 | [Automation](docs/automation.md) | Save scan profiles and opt into daily or weekly read-only measurements and local alerts while the desktop app is open. |
 | [Release checks](docs/updates.md) and [diagnostics](docs/diagnostics.md) | Check for published Windows x64 packages on request and preview or save a local diagnostic report from Settings. |
 
-The current workbench also includes clearer return navigation, a smaller startup bundle and verified native close behavior on Linux. [Desktop lifecycle](docs/native-lifecycle.md) · [Accessibility audit](docs/stage7-audit.md) · [Privacy](docs/privacy.md) · [Distribution support](docs/distribution.md)
+The current workbench also includes clearer return navigation, a smaller startup bundle and verified native close behavior on Linux. [Desktop lifecycle](docs/native-lifecycle.md) · [Accessibility audit](docs/stage7-audit.md) · [Privacy](docs/privacy.md) · [Distribution support](docs/distribution.md) · [Product readiness](docs/stage9-readiness.md)
 
 These development features are not part of the public Windows alpha above. See the [changelog](CHANGELOG.md) for details.
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Read recovery journals through an isolated, bounded SQLite snapshot and explain historical restore conflicts without implying live location validation.
+- Qualify directory-relative, collision-safe NTFS movement and interrupted recovery in disposable single-file fixtures. Production remains read-only.
+- Verify Tauri-signed update metadata and payloads in a separate test pipeline with disposable keys.
+
 - Add on-demand official Windows x64 release checks with stable and opt-in prerelease channels, bounded plain-text notes, and manual release-page navigation.
 - Add a local, previewable diagnostics report with a native Save dialog and a fixed payload that omits paths, preferences and credentials.
 - Add internal packaging qualification for Windows x64 portable and per-user NSIS, Debian x64 and macOS arm64 bundles. Measure comparable optimized Linux builds with proportional and private memory accounting.
