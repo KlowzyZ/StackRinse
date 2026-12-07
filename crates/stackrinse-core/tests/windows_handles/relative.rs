@@ -6,10 +6,7 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{RtlNtStatusToDosError, STATUS_PENDING, WAIT_OBJECT_0},
-        System::{
-            Threading::{WaitForSingleObject, INFINITE},
-            IO::IO_STATUS_BLOCK,
-        },
+        System::{Threading::WaitForSingleObject, IO::IO_STATUS_BLOCK},
     },
 };
 
@@ -54,7 +51,7 @@ pub(super) fn rename(file: &File, parent: &File) -> io::Result<()> {
         if result == STATUS_PENDING {
             // OpenOptions creates a synchronous handle. If a provider returns
             // pending anyway, never release buffers before the kernel is done.
-            if WaitForSingleObject(file.as_raw_handle(), INFINITE) != WAIT_OBJECT_0 {
+            if WaitForSingleObject(file.as_raw_handle(), 10_000) != WAIT_OBJECT_0 {
                 std::process::abort();
             }
             completion.Anonymous.Status
@@ -121,6 +118,15 @@ fn native_directory_relative_round_trip_and_collision() -> io::Result<()> {
     assert!(!from.try_exists()?);
     assert_eq!(fs::read(&to)?, CONTENT);
     assert_eq!(identity(&file)?, owned);
+    fs::write(&from, b"unrelated restoration conflict")?;
+    let conflict = rename(&file, &from_parent).unwrap_err();
+    assert!(
+        matches!(conflict.raw_os_error(), Some(80 | 183)),
+        "{conflict}"
+    );
+    assert_eq!(fs::read(&from)?, b"unrelated restoration conflict");
+    assert_eq!(fs::read(&to)?, CONTENT);
+    fs::remove_file(&from)?;
     rename(&file, &from_parent)?;
     drop(file);
     assert!(!to.try_exists()?);
