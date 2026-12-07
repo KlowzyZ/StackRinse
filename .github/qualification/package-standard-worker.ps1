@@ -5,11 +5,18 @@ $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if ($identity.Name.Split('\')[-1] -ine $User -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'The qualification did not start as the new standard user.'
 }
-$roaming = [Environment]::GetFolderPath('ApplicationData')
-$local = [Environment]::GetFolderPath('LocalApplicationData')
+$registration = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)"
+$registered = Get-ItemPropertyValue -LiteralPath $registration -Name ProfileImagePath -ErrorAction SilentlyContinue
+if (-not $registered) { throw 'Windows did not register a user profile for the disposable token.' }
+$profileRoot = [Environment]::ExpandEnvironmentVariables($registered).TrimEnd('\')
+$roaming = [Environment]::GetFolderPath('ApplicationData', 'DoNotVerify')
+$local = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
 foreach ($path in $roaming,$local) {
-    if ($path -notlike "C:\Users\$User\*") { throw 'The operating-system profile is outside the disposable user.' }
+    if (-not $path -or -not $path.StartsWith("$profileRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Windows did not resolve AppData inside the profile registered to the disposable token.'
+    }
 }
+New-Item -ItemType Directory -Path $roaming,$local -Force | Out-Null
 $config = Join-Path $roaming 'dev.klowzy.stackrinse'
 $data = Join-Path $local 'dev.klowzy.stackrinse'
 $destination = Join-Path $local 'StackRinseQualification'
