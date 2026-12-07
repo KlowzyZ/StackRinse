@@ -1,6 +1,9 @@
 //! NTFS qualification probes only. No public API or project path input.
 #![cfg(windows)]
 
+#[path = "windows_handles/relative.rs"]
+mod relative;
+
 use stackrinse_core::recovery::{reconcile, Slot, State, JOURNAL_SCHEMA};
 use std::{
     fs::{self, File, OpenOptions},
