@@ -12,9 +12,10 @@ use stackrinse_core::{
     Classification, ScanOptions,
 };
 use std::{
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
+    ops::{Deref, DerefMut},
     path::{Component, PathBuf, Prefix},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -39,6 +40,61 @@ const EVIDENCE: &str =
 type Fault = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Fault>;
 type Id = (u64, [u8; 16]);
+
+fn tool(variable: &str, root: &Path) -> Result<Command> {
+    let path =
+        PathBuf::from(std::env::var_os(variable).ok_or("qualification tool path not supplied")?);
+    if !path.is_absolute() || !path.is_file() {
+        return Err("qualification tool must be an absolute installed executable".into());
+    }
+    let mut command = Command::new(path);
+    command.env_clear().current_dir(root).stdin(Stdio::null());
+    if let Some(system_root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", system_root);
+    }
+    Ok(command)
+}
+
+fn run_tool(command: &mut Command) -> Result<String> {
+    let mut process = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = process.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= Duration::from_secs(15) {
+            let _ = process.kill();
+            process.wait()?;
+            return Err("fixture producer or Git command timed out".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut output = Vec::new();
+    if status.success() {
+        process
+            .stdout
+            .take()
+            .expect("stdout pipe")
+            .take(4096)
+            .read_to_end(&mut output)?;
+        Ok(String::from_utf8(output)?)
+    } else {
+        process
+            .stderr
+            .take()
+            .expect("stderr pipe")
+            .take(4096)
+            .read_to_end(&mut output)?;
+        Err(format!(
+            "fixture command failed ({status}): {}",
+            String::from_utf8_lossy(&output)
+        )
+        .into())
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 struct FileStamp {
@@ -162,6 +218,7 @@ struct Fixture {
     epoch: Mutex<Epoch>,
     cancelled: AtomicBool,
     registration: Registration,
+    journal_id: Id,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -197,26 +254,19 @@ impl Fixture {
         let artifact = cache.join(BYTECODE);
         let witness = root.join("comparison.pyc");
         fs::write(&source, SOURCE_BYTES)?;
-        let output = Command::new("python")
-            .args(["-I", "-S", "-B", "-c", include_str!("generated_fixture.py")])
-            .arg(&source)
-            .arg(&artifact)
-            .arg(&witness)
-            .current_dir(&root)
-            .output()?;
-        if !output.status.success() {
-            return Err(format!(
-                "isolated CPython fixture failed: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-            .into());
-        }
+        let version = run_tool(
+            tool("STACKRINSE_STAGE10_PYTHON", &root)?
+                .args(["-I", "-S", "-B", "-c", include_str!("generated_fixture.py")])
+                .arg(&source)
+                .arg(&artifact)
+                .arg(&witness),
+        )?;
         let produced = fs::read(&artifact)?;
         assert_eq!(produced, fs::read(&witness)?);
         assert_eq!(produced[4..8], [3, 0, 0, 0], "checked-hash header");
         eprintln!(
             "Producer {} emitted {BYTECODE}, {} bytes, SHA-256 {:x}",
-            String::from_utf8_lossy(&output.stdout).trim(),
+            version.trim(),
             produced.len(),
             Sha256::digest(&produced)
         );
@@ -230,12 +280,20 @@ impl Fixture {
             source: stamp(&open(&source, false, READ_ACCESS)?)?,
             artifact: stamp(&open(&artifact, false, READ_ACCESS)?)?,
         };
+        let journal_id = identity(
+            &OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(root.join(JOURNAL))?,
+        )?;
         let result = Self {
             _owner: owner,
             root,
             epoch: Mutex::new(Epoch { scan: 1, policy: 1 }),
             cancelled: AtomicBool::new(false),
             registration,
+            journal_id,
         };
         result.initialize()?;
         Ok(result)
@@ -264,11 +322,7 @@ impl Fixture {
     }
 
     fn initialize(&self) -> Result<()> {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(self.db_path())?;
-        let db = self.open_connection()?;
+        let db = open_fixture_journal(&self.db_path(), self.journal_id)?;
         db.execute_batch(JOURNAL_SCHEMA)?;
         db.execute_batch("CREATE TABLE fixture_registration (id INTEGER PRIMARY KEY CHECK(id=1), evidence TEXT NOT NULL);")?;
         db.execute(
@@ -278,22 +332,11 @@ impl Fixture {
         Ok(())
     }
 
-    fn open_connection(&self) -> Result<Connection> {
-        if !fs::symlink_metadata(self.db_path())?.is_file() {
-            return Err("journal is not a regular file".into());
-        }
-        let db = Connection::open_with_flags(
-            self.db_path(),
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
-        )?;
-        Ok(db)
-    }
-
-    fn journal(&self) -> Result<Connection> {
-        read_registration(self.open_connection()?, &self.registration)
+    fn journal(&self) -> Result<Journal> {
+        read_registration(
+            open_fixture_journal(&self.db_path(), self.journal_id)?,
+            &self.registration,
+        )
     }
 
     fn vault_selection(&self, path: &Path) -> Result<bool> {
@@ -331,6 +374,7 @@ impl Fixture {
         options: &ScanOptions,
         now: Instant,
     ) -> Result<Review<Plan>> {
+        let epoch = *self.epoch.lock().unwrap();
         let project = self.root.join(PROJECT);
         if direction == Direction::Move {
             let report = stackrinse_core::scan(&[project], options, &self.cancelled, |_| {})?;
@@ -349,13 +393,16 @@ impl Fixture {
         } else if !options.exclusions.is_empty() || !options.protected_projects.is_empty() {
             return Err("restore requires an unchanged private fixture policy".into());
         }
+        if *self.epoch.lock().unwrap() != epoch || self.cancelled.load(Ordering::Acquire) {
+            return Err("fixture review changed during discovery".into());
+        }
         Ok(Review::new(
             Plan {
                 direction,
                 issued: now,
                 registration: self.registration.clone(),
             },
-            *self.epoch.lock().unwrap(),
+            epoch,
             now,
         ))
     }
@@ -671,7 +718,48 @@ fn observe_slot(path: &Path, expected: &FileStamp) -> Slot {
     }
 }
 
-fn read_registration(db: Connection, expected: &Registration) -> Result<Connection> {
+struct Journal {
+    database: Connection,
+    _pinned_leaf: File,
+}
+
+impl Deref for Journal {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.database
+    }
+}
+
+impl DerefMut for Journal {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.database
+    }
+}
+
+fn open_fixture_journal(path: &Path, expected: Id) -> Result<Journal> {
+    // SQLite's Windows VFS does not enforce NOFOLLOW. A separately validated
+    // non-delete-shared handle keeps its regular single-link leaf in place.
+    let pinned = open_with_share(
+        path,
+        false,
+        FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
+    if identity(&pinned)? != expected {
+        return Err("journal identity changed".into());
+    }
+    let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    database.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
+    )?;
+    Ok(Journal {
+        database,
+        _pinned_leaf: pinned,
+    })
+}
+
+fn read_registration(db: Journal, expected: &Registration) -> Result<Journal> {
     Fixture::journal_format(&db)?;
     let saved: String = db.query_row(
         "SELECT evidence FROM fixture_registration WHERE id=1",
@@ -699,6 +787,55 @@ fn completed(events: &[Progress], expected: State) {
         events.last().expect("outcome event").journal_state,
         expected
     );
+}
+
+fn export_evidence(
+    fixture: &Fixture,
+    journal_name: &str,
+    progress_name: &str,
+    progress: &[Progress],
+) -> Result<()> {
+    if std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+    {
+        return Ok(());
+    }
+    let runner =
+        PathBuf::from(std::env::var_os("RUNNER_TEMP").ok_or("missing disposable runner temp")?)
+            .canonicalize()?;
+    let _runner = Ancestors::open(&runner)?;
+    let output = runner.join("stage10-evidence");
+    match fs::create_dir(&output) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let _output = directory(&output)?;
+    let kind = if std::env::var_os("STACKRINSE_VHD_FIXTURE_ROOT").is_some() {
+        "vhd"
+    } else {
+        "runner"
+    };
+    let group = output.join(kind);
+    match fs::create_dir(&group) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let _group = directory(&group)?;
+    let create = |name| {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(group.join(name))
+    };
+    let mut source = open(&fixture.db_path(), false, READ_ACCESS)?;
+    if identity(&source)? != fixture.journal_id {
+        return Err("journal export identity changed".into());
+    }
+    io::copy(&mut source, &mut create(journal_name)?)?;
+    create(progress_name)?.write_all(&serde_json::to_vec_pretty(progress)?)?;
+    Ok(())
 }
 
 #[test]
@@ -735,15 +872,7 @@ fn generated_round_trip_and_conflict() -> Result<()> {
         original.len() as u64
     );
     assert_eq!(fixture.observations(), [Slot::Missing, Slot::Matching]);
-    if let Some(evidence) = std::env::var_os("STACKRINSE_STAGE10_EVIDENCE") {
-        let evidence = PathBuf::from(evidence);
-        fs::create_dir_all(&evidence)?;
-        fs::copy(fixture.db_path(), evidence.join(JOURNAL))?;
-        fs::write(
-            evidence.join("quarantine-progress.json"),
-            serde_json::to_vec_pretty(&progress)?,
-        )?;
-    }
+    export_evidence(&fixture, JOURNAL, "quarantine-progress.json", &progress)?;
     fs::write(fixture.original(), b"Unrelated restore conflict")?;
     completed(
         &perform(&fixture, Direction::Restore)?,
@@ -757,14 +886,12 @@ fn generated_round_trip_and_conflict() -> Result<()> {
     assert_eq!(fixture.observations(), [Slot::Matching, Slot::Missing]);
     assert_eq!(fs::read(fixture.original())?, original);
     assert_eq!(latest(&fixture.journal()?)?, Some(State::Restored));
-    if let Some(evidence) = std::env::var_os("STACKRINSE_STAGE10_EVIDENCE") {
-        let evidence = PathBuf::from(evidence);
-        fs::copy(fixture.db_path(), evidence.join("restored.sqlite3"))?;
-        fs::write(
-            evidence.join("restore-progress.json"),
-            serde_json::to_vec_pretty(&progress)?,
-        )?;
-    }
+    export_evidence(
+        &fixture,
+        "restored.sqlite3",
+        "restore-progress.json",
+        &progress,
+    )?;
     Ok(())
 }
 
@@ -834,13 +961,16 @@ fn generated_refuses_unowned_files_or_changed_namespace() -> Result<()> {
             }
             "Git tracked" => {
                 let git = |args: &[&str]| -> Result<()> {
-                    let output = Command::new("git")
-                        .env("GIT_CONFIG_NOSYSTEM", "1")
-                        .env("GIT_CONFIG_GLOBAL", fixture.root.join("unused.gitconfig"))
-                        .current_dir(&project)
-                        .args(args)
-                        .output()?;
-                    assert!(output.status.success(), "{output:?}");
+                    run_tool(
+                        tool("STACKRINSE_STAGE10_GIT", &project)?
+                            .env("GIT_CONFIG_NOSYSTEM", "1")
+                            .env("GIT_CONFIG_GLOBAL", fixture.root.join("unused.gitconfig"))
+                            .arg("--git-dir")
+                            .arg(project.join(".git"))
+                            .arg("--work-tree")
+                            .arg(&project)
+                            .args(args),
+                    )?;
                     Ok(())
                 };
                 git(&["init", "-q", "--template="])?;
@@ -989,7 +1119,7 @@ fn generated_worker() -> Result<()> {
     let checkpoint = || {
         use std::io::Write;
         let root = fixture.root.file_name().unwrap().to_str().unwrap();
-        let evidence = serde_json::to_string(&fixture.registration).unwrap();
+        let evidence = serde_json::to_string(&(&fixture.registration, fixture.journal_id)).unwrap();
         println!("{GENERATED_CHECKPOINT}{root}\t{evidence}");
         io::stdout().flush().unwrap();
         io::stdin().read_line(&mut String::new()).unwrap();
@@ -1058,7 +1188,8 @@ fn generated_process_termination_reconciles_and_never_moves() -> Result<()> {
         {
             return Err("child did not report a fixture component".into());
         }
-        let expected_registration: Registration = serde_json::from_str(evidence)?;
+        let (expected_registration, journal_id): (Registration, Id) =
+            serde_json::from_str(evidence)?;
         let root = parent.path().join(name).canonicalize()?;
         let project = root.join(PROJECT);
         let original_parent = project.join(CACHE);
@@ -1078,14 +1209,10 @@ fn generated_process_termination_reconciles_and_never_moves() -> Result<()> {
         assert_eq!(identity(pins[3].leaf())?, expected_registration.vault);
         let original = original_parent.join(BYTECODE);
         let vault = vault_parent.join(BYTECODE);
-        let db = Connection::open_with_flags(
-            root.join(JOURNAL),
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        let mut db = read_registration(
+            open_fixture_journal(&root.join(JOURNAL), journal_id)?,
+            &expected_registration,
         )?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
-        )?;
-        let mut db = read_registration(db, &expected_registration)?;
         let item: (String, String, String, u64) = db.query_row(
             "SELECT original,destination,identity,bytes FROM item WHERE op=?",
             [OPERATION],
@@ -1097,10 +1224,11 @@ fn generated_process_termination_reconciles_and_never_moves() -> Result<()> {
         assert_eq!(item.3, expected_registration.artifact.size);
         let observe =
             || [&original, &vault].map(|path| observe_slot(path, &expected_registration.artifact));
-        assert_eq!(observe(), slots);
+        let observed = observe();
+        assert_eq!(observed, slots);
         assert_eq!(latest(&db)?, Some(intent));
         let decision =
-            reconcile(intent, slots[0], slots[1]).ok_or("missing reconciliation result")?;
+            reconcile(intent, observed[0], observed[1]).ok_or("missing reconciliation result")?;
         assert_eq!(decision, expected);
         record(
             &mut db,
