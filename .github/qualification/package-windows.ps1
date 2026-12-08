@@ -1,6 +1,10 @@
-param([string]$Installer, [switch]$VerifyPublishedAlpha)
+param([string]$Installer, [switch]$VerifyPublishedAlpha, [switch]$VerifyRefusedInstall)
 
 $ErrorActionPreference = 'Stop'
+if (($VerifyPublishedAlpha -or $VerifyRefusedInstall) -and
+    ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted')) {
+    throw 'Extended package qualification requires a fresh disposable Windows runner.'
+}
 $destination = Join-Path $env:RUNNER_TEMP 'stackrinse-nsis'
 $config = Join-Path $env:APPDATA 'dev.klowzy.stackrinse'
 $data = Join-Path $env:LOCALAPPDATA 'dev.klowzy.stackrinse'
@@ -8,19 +12,21 @@ if ((Test-Path $config) -or (Test-Path $data) -or (Test-Path $destination)) {
     throw 'The installer qualification requires an unused disposable runner profile.'
 }
 
-function Invoke-Installer {
-    $process = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$destination") -PassThru
-    if (-not $process.WaitForExit(90000)) {
+function Invoke-InstallerProcess([string]$Directory, [int]$TimeoutMs) {
+    $process = Start-Process -FilePath $Installer -ArgumentList @('/S', "/D=$Directory") -PassThru
+    if (-not $process.WaitForExit($TimeoutMs)) {
         $process.Kill()
         throw 'The silent installer did not exit.'
     }
-    if ($process.ExitCode -ne 0) { throw "Installation failed: $($process.ExitCode)" }
+    return $process.ExitCode
+}
+
+function Invoke-Installer {
+    $status = Invoke-InstallerProcess $destination 90000
+    if ($status -ne 0) { throw "Installation failed: $status" }
 }
 
 function Invoke-PublishedAlpha {
-    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-        throw 'Public-alpha migration requires a fresh disposable Windows runner.'
-    }
     $fixture = Join-Path $env:RUNNER_TEMP "stackrinse-published-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $fixture | Out-Null
     $archive = Join-Path $fixture 'published-alpha.zip'
@@ -92,6 +98,21 @@ $uninstaller = Join-Path $destination 'uninstall.exe'
 if (-not (Test-Path $uninstaller)) { throw 'Uninstaller missing.' }
 $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
 if ($remove.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path $shortcut)) { throw 'The app or its shortcut survived uninstall.' }
+
+if ($VerifyRefusedInstall) {
+    $sentinel = Join-Path $env:RUNNER_TEMP "stackrinse-blocked-$([Guid]::NewGuid().ToString('N'))"
+    'Preserve the existing file.' | Set-Content -LiteralPath $sentinel -Encoding utf8NoBOM
+    $beforeSentinel = (Get-FileHash -LiteralPath $sentinel).Hash
+    $blocked = "$sentinel\child"
+    $status = Invoke-InstallerProcess $blocked 45000
+    if ((Get-FileHash -LiteralPath $sentinel).Hash -ne $beforeSentinel -or
+        (Test-Path -LiteralPath $blocked) -or (Test-Path -LiteralPath $shortcut)) {
+        throw 'The blocked installer changed its sentinel, destination or Start Menu state.'
+    }
+    if ($status -eq 0) { throw 'The blocked installer returned success.' }
+    "The blocked destination was refused (exit $status), with the fixture sentinel and shortcut state preserved." |
+        Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+}
 if ((Get-FileHash $legacy).Hash -ne $beforeSettings -or (Get-FileHash $recovery).Hash -ne $beforeRecovery -or
     (Get-FileHash $history).Hash -ne $beforeHistory) { throw 'Per-user data changed during reinstall or uninstall.' }
 
