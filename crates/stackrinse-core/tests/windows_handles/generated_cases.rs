@@ -91,6 +91,8 @@ fn generated_round_trip_and_conflict() -> Result<()> {
         || {
             let result = fs::rename(&project, fixture.root.join("relocated"));
             assert!(matches!(result.unwrap_err().raw_os_error(), Some(5 | 32)));
+            let result = fs::rename(fixture.original(), fixture.root.join("relocated.pyc"));
+            assert!(matches!(result.unwrap_err().raw_os_error(), Some(5 | 32)));
         },
         || {},
     )?;
@@ -257,6 +259,9 @@ fn generated_authorization_cancellation_and_journal_refusal() -> Result<()> {
     let stale = fixture.review(Direction::Move, &options)?.approve();
     fixture.epoch.lock().unwrap().policy += 1;
     assert!(fixture.execute(stale, || {}, || {}).is_err());
+    let older_inventory = fixture.review(Direction::Move, &options)?.approve();
+    let _current_inventory = fixture.review(Direction::Move, &options)?;
+    assert!(fixture.execute(older_inventory, || {}, || {}).is_err());
     let expired = fixture
         .prepare(Direction::Move, &options, Instant::now() - TTL)?
         .approve();
@@ -326,6 +331,133 @@ fn generated_late_collision_preserves_both_slots() -> Result<()> {
         b"Late occupied destination"
     );
     assert!(perform(&fixture, Direction::Restore).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires CPython 3.12 and disposable NTFS qualification"]
+fn generated_managed_protection_stays_live_through_dispatch() -> Result<()> {
+    let marked = Fixture::create()?;
+    let approval = marked
+        .review(Direction::Move, &ScanOptions::default())?
+        .approve();
+    completed(
+        &marked.execute(
+            approval,
+            || {
+                fs::create_dir(marked.root.join(PROJECT).join(".git")).unwrap();
+            },
+            || {},
+        )?,
+        State::Interrupted,
+    );
+    assert_eq!(marked.observations(), [Slot::Matching, Slot::Missing]);
+
+    let cancelled = Fixture::create()?;
+    let approval = cancelled
+        .review(Direction::Move, &ScanOptions::default())?
+        .approve();
+    let progress = cancelled.execute(
+        approval,
+        || {},
+        || cancelled.cancelled.store(true, Ordering::Release),
+    )?;
+    completed(&progress, State::Quarantined);
+    let final_progress = progress.last().unwrap();
+    assert!(final_progress.cancellation_requested);
+    assert_eq!(final_progress.remaining, 0);
+    assert_eq!(cancelled.observations(), [Slot::Missing, Slot::Matching]);
+    assert!(cancelled
+        .review(Direction::Restore, &ScanOptions::default())
+        .is_err());
+
+    let replaced = Fixture::create()?;
+    completed(&perform(&replaced, Direction::Move)?, State::Quarantined);
+    let cache_slot = replaced.root.join(PROJECT).join(CACHE);
+    fs::rename(&cache_slot, replaced.root.join("moved-cache"))?;
+    fs::create_dir(&cache_slot)?;
+    completed(
+        &perform(&replaced, Direction::Restore)?,
+        State::RestoreRefused,
+    );
+    assert_eq!(replaced.observations(), [Slot::Missing, Slot::Matching]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires CPython 3.12 and disposable NTFS qualification"]
+fn generated_refuses_vhd_alias_and_cross_volume_destination() -> Result<()> {
+    let Some(alias) = std::env::var_os("STACKRINSE_VHD_FIXTURE_ALIAS") else {
+        return Ok(());
+    };
+    let fixture = Fixture::create()?;
+    assert!(Ancestors::open(Path::new(&alias)).is_err());
+    let outside = tempfile::tempdir()?;
+    let host = directory(&outside.path().canonicalize()?)?;
+    let artifact = open(&fixture.original(), false, WRITE_ACCESS)?;
+    assert_ne!(identity(host.leaf())?.0, identity(&artifact)?.0);
+    let error = relative::rename_fixture_leaf(&artifact, host.leaf(), BYTECODE).unwrap_err();
+    assert_eq!(error.to_string(), "fixture identities span volumes");
+    assert!(missing(&outside.path().join(BYTECODE))?);
+    assert_eq!(fixture.observations(), [Slot::Matching, Slot::Missing]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires CPython 3.12 and disposable NTFS qualification"]
+fn generated_refuses_a_live_producer_with_a_write_handle() -> Result<()> {
+    use std::{
+        io::{BufRead, BufReader},
+        sync::mpsc,
+    };
+    let fixture = Fixture::create()?;
+    let approval = fixture
+        .review(Direction::Move, &ScanOptions::default())?
+        .approve();
+    let mut worker = tool("STACKRINSE_STAGE10_PYTHON", &fixture.root)?
+        .args([
+            "-I",
+            "-S",
+            "-B",
+            "-c",
+            r#"
+import py_compile
+import sys
+with open(sys.argv[3], "r+b"):
+    py_compile.compile(sys.argv[1], cfile=sys.argv[2], dfile="fixture.py", doraise=True,
+                       optimize=0, invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+    print("producer writer held", flush=True)
+    sys.stdin.buffer.read(1)
+"#,
+        ])
+        .arg(fixture.root.join(PROJECT).join(SOURCE))
+        .arg(fixture.root.join("parallel-build.pyc"))
+        .arg(fixture.original())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let stdout = worker.stdout.take().ok_or("missing producer stdout")?;
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        let status = BufReader::new(stdout.take(128)).read_line(&mut line);
+        let _ = send.send(status.map(|_| line));
+    });
+    let result = (|| -> Result<_> {
+        if receive.recv_timeout(Duration::from_secs(5))??.trim() != "producer writer held" {
+            return Err("live fixture producer did not report its writer".into());
+        }
+        fixture.execute(approval, || {}, || {})
+    })();
+    let _ = worker.kill();
+    worker.wait()?;
+    reader.join().expect("producer reader thread");
+    completed(&result?, State::Refused);
+    assert_eq!(fixture.observations(), [Slot::Matching, Slot::Missing]);
+    assert_eq!(
+        fs::read(fixture.root.join("parallel-build.pyc"))?,
+        fs::read(fixture.original())?
+    );
     Ok(())
 }
 

@@ -233,6 +233,7 @@ struct Registration {
     vault: Id,
     source: FileStamp,
     artifact: FileStamp,
+    allocation_at_registration: u64,
 }
 
 impl Fixture {
@@ -282,8 +283,11 @@ impl Fixture {
             return Err("bytecode does not match the producer witness".into());
         }
         let artifact_stamp = stamp(&produced)?;
+        let allocation_at_registration = u64::try_from(
+            information!(produced, FileStandardInfo, FILE_STANDARD_INFO).AllocationSize,
+        )?;
         eprintln!(
-            "Producer {} emitted {BYTECODE}, {} bytes, SHA-256 {}",
+            "Producer {} emitted {BYTECODE}, {} logical bytes, {allocation_at_registration} allocated bytes, SHA-256 {}",
             version.trim(),
             artifact_stamp.size,
             artifact_stamp.digest
@@ -297,6 +301,7 @@ impl Fixture {
             vault: identify(&vault)?,
             source: stamp(&producer_input)?,
             artifact: artifact_stamp,
+            allocation_at_registration,
         };
         let journal_id = identity(
             &OpenOptions::new()
@@ -392,7 +397,16 @@ impl Fixture {
         options: &ScanOptions,
         now: Instant,
     ) -> Result<Review<Plan>> {
-        let epoch = *self.epoch.lock().unwrap();
+        let epoch = {
+            let mut current = self.epoch.lock().unwrap();
+            if direction == Direction::Move {
+                current.scan = current
+                    .scan
+                    .checked_add(1)
+                    .ok_or("fixture scan epoch exhausted")?;
+            }
+            *current
+        };
         let project = self.root.join(PROJECT);
         if direction == Direction::Move {
             let report = stackrinse_core::scan(&[project], options, &self.cancelled, |_| {})?;
@@ -663,6 +677,7 @@ struct Progress {
     failed: usize,
     remaining: usize,
     logical_bytes_moved: u64,
+    allocation_bytes_at_registration: u64,
     cancellation_requested: bool,
 }
 
@@ -688,6 +703,7 @@ impl Progress {
             } else {
                 0
             },
+            allocation_bytes_at_registration: fixture.registration.allocation_at_registration,
             cancellation_requested: fixture.cancelled.load(Ordering::Acquire),
         }
     }
