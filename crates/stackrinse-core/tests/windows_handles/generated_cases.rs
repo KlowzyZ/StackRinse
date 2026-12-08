@@ -213,9 +213,6 @@ fn generated_refuses_unowned_files_or_changed_namespace() -> Result<()> {
                     "--",
                     "__pycache__/fixture.cpython-312.pyc",
                 ])?;
-                assert!(fixture
-                    .review(Direction::Move, &ScanOptions::default())
-                    .is_err());
             }
             "open writer" => {
                 writer = Some(
@@ -230,6 +227,11 @@ fn generated_refuses_unowned_files_or_changed_namespace() -> Result<()> {
         completed(&fixture.execute(approval, || {}, || {})?, State::Refused);
         assert!(original.exists(), "{scenario}");
         assert!(missing(&fixture.quarantined())?, "{scenario}");
+        if scenario == "Git tracked" {
+            assert!(fixture
+                .review(Direction::Move, &ScanOptions::default())
+                .is_err());
+        }
         drop(writer);
         eprintln!("Verified generated fixture refusal: {scenario}");
     }
@@ -241,6 +243,19 @@ fn generated_refuses_unowned_files_or_changed_namespace() -> Result<()> {
 fn generated_authorization_cancellation_and_journal_refusal() -> Result<()> {
     let fixture = Fixture::create()?;
     let options = ScanOptions::default();
+    let lookalike = Fixture::create()?;
+    let nested = lookalike.root.join(PROJECT).join("lookalike");
+    fs::create_dir_all(nested.join(CACHE))?;
+    fs::copy(
+        lookalike.root.join(PROJECT).join("pyproject.toml"),
+        nested.join("pyproject.toml"),
+    )?;
+    fs::copy(
+        lookalike.root.join(PROJECT).join(SOURCE),
+        nested.join(SOURCE),
+    )?;
+    fs::rename(lookalike.original(), nested.join(CACHE).join(BYTECODE))?;
+    assert!(lookalike.review(Direction::Move, &options).is_err());
     assert!(fixture
         .review(
             Direction::Move,
