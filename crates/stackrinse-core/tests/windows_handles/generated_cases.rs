@@ -84,17 +84,21 @@ fn generated_round_trip_and_conflict() -> Result<()> {
         .vault_selection(fixture.root.parent().unwrap())
         .is_err());
 
-    let progress = fixture.execute(
+    let reported = std::cell::RefCell::new(Vec::new());
+    let progress = fixture.execute_with_progress(
         fixture
             .review(Direction::Move, &ScanOptions::default())?
             .approve(),
         || {
+            assert_eq!(*reported.borrow(), [State::Authorized, State::MoveIntent]);
+            assert_eq!(fixture.observations(), [Slot::Matching, Slot::Missing]);
             let result = fs::rename(&project, fixture.root.join("relocated"));
             assert!(matches!(result.unwrap_err().raw_os_error(), Some(5 | 32)));
             let result = fs::rename(fixture.original(), fixture.root.join("relocated.pyc"));
             assert!(matches!(result.unwrap_err().raw_os_error(), Some(5 | 32)));
         },
         || {},
+        |phase| reported.borrow_mut().push(phase.journal_state),
     )?;
     completed(&progress, State::Quarantined);
     assert_eq!(
@@ -194,11 +198,10 @@ fn generated_refuses_unowned_files_or_changed_namespace() -> Result<()> {
                     run_tool(
                         tool("STACKRINSE_STAGE10_GIT", &project)?
                             .env("GIT_CONFIG_NOSYSTEM", "1")
-                            .env("GIT_CONFIG_GLOBAL", fixture.root.join("unused.gitconfig"))
-                            .arg("--git-dir")
-                            .arg(project.join(".git"))
-                            .arg("--work-tree")
-                            .arg(&project)
+                            .env("GIT_CONFIG_GLOBAL", "../unused.gitconfig")
+                            // Git for Windows does not accept the native verbatim
+                            // prefix here. These fixed paths resolve in the owned cwd.
+                            .args(["--git-dir=.git", "--work-tree=."])
                             .args(args),
                     )?;
                     Ok(())
