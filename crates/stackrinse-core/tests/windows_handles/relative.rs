@@ -16,17 +16,20 @@ pub(super) const CONTENT: &[u8] = b"StackRinse owned NTFS fixture\n";
 /// Both handles come from a freshly created disposable NTFS fixture. Only its
 /// fixed leaf can be renamed. No absolute name or replacement flag is accepted.
 pub(super) fn rename(file: &File, parent: &File) -> io::Result<()> {
+    rename_fixture_leaf(file, parent, NAME)
+}
+
+pub(super) fn rename_fixture_leaf(file: &File, parent: &File, leaf: &str) -> io::Result<()> {
+    // The only two names are compile-time fixture constants. This test helper is
+    // never reached with a renderer, journal, CLI, or environment-supplied leaf.
+    if !matches!(leaf, NAME | super::generated::BYTECODE) {
+        return Err(io::Error::other("unexpected fixture leaf"));
+    }
     if identity(file)?.0 != identity(parent)?.0 {
         return Err(io::Error::other("fixture identities span volumes"));
     }
-    let name = [
-        b'c' as u16,
-        b'a' as u16,
-        b'c' as u16,
-        b'h' as u16,
-        b'e' as u16,
-    ];
-    let bytes = size_of_val(&name);
+    let name: Vec<u16> = leaf.encode_utf16().collect();
+    let bytes = size_of_val(name.as_slice());
     let length = offset_of!(FILE_RENAME_INFORMATION, FileName) + bytes;
     let mut buffer = vec![0usize; length.div_ceil(size_of::<usize>())];
     let record = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();

@@ -30,4 +30,6 @@ socket2 = "0.6"
 
 [target.'cfg(windows)'.dev-dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
+serde_json.workspace = true
+sha2 = "0.10"
 windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Security", "Win32_System_Memory", "Win32_System_Threading"] }
