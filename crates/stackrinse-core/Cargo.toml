@@ -25,9 +25,9 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-serde_json = "1"
+serde_json.workspace = true
 socket2 = "0.6"
 
 [target.'cfg(windows)'.dev-dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
-windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Memory"] }
+windows-sys = { version = "0.61", features = ["Wdk_Storage_FileSystem", "Win32_Security", "Win32_System_Memory", "Win32_System_Threading"] }

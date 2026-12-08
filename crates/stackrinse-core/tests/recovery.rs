@@ -307,6 +307,12 @@ impl<R: AsRef<Path>> Fixture<R> {
         Ok((dirs, slots))
     }
     fn restore(&self, op: &str, stop: Stop) -> Result<()> {
+        let issued = Instant::now();
+        let epoch = Epoch {
+            scan: self.generation,
+            policy: self.policy_epoch,
+        };
+        let approval = Review::new(op, epoch, issued).approve();
         let _guard = self.lock()?;
         let db = self.db()?;
         let state = state(&db, op)?;
@@ -317,7 +323,17 @@ impl<R: AsRef<Path>> Fixture<R> {
             event(&db, op, &state, "restore refused in this state")?;
             return Err("restore refused in this state".into());
         }
-        self.move_checked(&db, op, true, self.validate(&db, op, true), stop, None)
+        let checked = (|| {
+            let dirs = self.validate(&db, op, true)?;
+            approval.consume(
+                epoch,
+                self.cancelled.load(Ordering::Acquire),
+                Instant::now(),
+                TTL,
+            )?;
+            Ok(dirs)
+        })();
+        self.move_checked(&db, op, true, checked, stop, Some(issued + TTL))
     }
     fn move_checked(
         &self,
@@ -370,7 +386,11 @@ impl<R: AsRef<Path>> Fixture<R> {
             event(
                 db,
                 op,
-                "interrupted",
+                if restore {
+                    "restore_interrupted"
+                } else {
+                    "interrupted"
+                },
                 "authorization expired before movement",
             )?;
             return Err("authorization expired before movement".into());
@@ -1049,6 +1069,26 @@ fn an_expired_intent_leaves_both_slots_untouched() -> Result<()> {
     assert_eq!(state(&fixture.db()?, &operation)?, "interrupted");
     assert_eq!(fs::read(original)?, CONTENT);
     assert!(!fixture.root.path().join("vault/fixture.cache").exists());
+    assert!(fixture.pending()?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_expired_restore_intent_keeps_quarantine_and_records_a_valid_transition() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let plan = fixture.scan()?;
+    let operation = plan.operation.to_string();
+    let original = plan.original.clone();
+    fixture.execute(plan.approve(), Stop::Never)?;
+    assert!(fixture
+        .restore(&operation, Stop::ExpireAfterIntent)
+        .is_err());
+    assert_eq!(state(&fixture.db()?, &operation)?, "restore_interrupted");
+    assert!(!original.exists());
+    assert_eq!(
+        fs::read(fixture.root.path().join("vault/fixture.cache"))?,
+        CONTENT
+    );
     assert!(fixture.pending()?.is_empty());
     Ok(())
 }
