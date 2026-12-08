@@ -409,13 +409,20 @@ impl Fixture {
         };
         let project = self.root.join(PROJECT);
         if direction == Direction::Move {
-            let report = stackrinse_core::scan(&[project], options, &self.cancelled, |_| {})?;
+            let report = stackrinse_core::scan(
+                std::slice::from_ref(&project),
+                options,
+                &self.cancelled,
+                |_| {},
+            )?;
+            let expected_cache = project.join(CACHE);
             let candidate = report
                 .projects
                 .iter()
+                .filter(|owner| owner.path == project && !owner.protected)
                 .flat_map(|p| &p.candidates)
                 .find(|c| {
-                    c.path.file_name().is_some_and(|name| name == CACHE)
+                    c.path == expected_cache
                         && c.classification == Classification::Rebuildable
                         && c.logical_bytes == self.registration.artifact.size
                 });
@@ -595,6 +602,7 @@ impl Fixture {
             Ok(())
         };
         if let Err(reason) = validate() {
+            drop(current);
             let state = if direction == Direction::Move {
                 State::Interrupted
             } else {
