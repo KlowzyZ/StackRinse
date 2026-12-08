@@ -110,6 +110,10 @@ if ($VerifyRefusedInstall) {
     $destinationCreated = Test-Path -LiteralPath $blocked
     $shortcutCreated = Test-Path -LiteralPath $shortcut
     Write-Output "Blocked install exit $status, sentinel preserved $sentinelPreserved, destination created $destinationCreated, shortcut created $shortcutCreated."
+    if ($shortcutCreated) {
+        $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+        Write-Output "Unexpected shortcut targets requested folder $($target.StartsWith("$blocked\", [StringComparison]::OrdinalIgnoreCase)) or prior folder $($target.StartsWith("$destination\", [StringComparison]::OrdinalIgnoreCase))."
+    }
     if (-not $sentinelPreserved -or $destinationCreated -or $shortcutCreated) {
         throw 'The blocked installer changed its sentinel, destination or Start Menu state.'
     }
