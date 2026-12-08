@@ -7,6 +7,7 @@ on:
       - '.github/qualification/package-*'
       - '.github/release/**'
       - 'apps/stackrinse-desktop/src-tauri/tauri*.json'
+      - 'apps/stackrinse-desktop/src-tauri/nsis/**'
       - 'Cargo.lock'
   workflow_dispatch:
     inputs:
@@ -16,6 +17,10 @@ on:
         default: false
       published_alpha:
         description: Verify migration from the hash-pinned published portable alpha on the disposable Windows runner
+        type: boolean
+        default: false
+      refused_install:
+        description: Verify a failed Windows install preserves a disposable destination sentinel and app data
         type: boolean
         default: false
 
@@ -106,13 +111,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $nsisScript = "target/$env:TARGET/release/nsis/x64/installer.nsi"
+          if (-not (Select-String -LiteralPath $nsisScript -Pattern '^!include .*[\\/]nsis[\\/]installer-hooks\.nsh"$' -Quiet) -or
+              -not (Select-String -LiteralPath $nsisScript -Pattern '^\s+!insertmacro NSIS_HOOK_PREINSTALL\s*$' -Quiet)) {
+            throw 'The generated NSIS script does not include the StackRinse installer hook.'
+          }
           node .github/release/verify-embedded.mjs target/$env:TARGET/release apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
           $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
           if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0].FullName).Status -ne 'NotSigned') { throw 'Expected one unsigned installer.' }
           (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
-          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName -VerifyPublishedAlpha:$${{ inputs.published_alpha == true }}
+          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName -VerifyPublishedAlpha:$${{ inputs.published_alpha == true }} -VerifyRefusedInstall:$${{ inputs.refused_install == true }}
           .github/release/smoke-windows.ps1
       - name: Verify Debian package contents, installed native app and removal
         if: runner.os == 'Linux'
