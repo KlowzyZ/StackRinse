@@ -55,6 +55,7 @@ pub struct Area {
     enrollment: Enrollment,
     members: [Fixture; 2],
     _lease: File,
+    _enrollment_pin: File,
     _root_pin: fixture::Ancestors,
     _vault_pin: fixture::Ancestors,
 }
@@ -113,9 +114,11 @@ pub struct Update {
     pub remaining: usize,
     pub logical_bytes: u64,
     pub elapsed_ms: u64,
+    pub measurement_available: Option<bool>,
 }
 
 pub struct Selection {
+    area: Id,
     action: Action,
     plans: Vec<(usize, Option<Review<Plan>>)>,
     issued: Instant,
@@ -256,6 +259,7 @@ impl Area {
         }
         let root_pin = directory(&root)?;
         let root = root.canonicalize()?;
+        let enrollment_pin = open(&root.join(ENROLLMENT), false, LEAF_ACCESS)?;
         let enrollment = read_enrollment(&root)?;
         if enrollment.version != 1
             || volume_identity(&volume)? != enrollment.volume
@@ -289,6 +293,7 @@ impl Area {
             enrollment,
             members,
             _lease: lease,
+            _enrollment_pin: enrollment_pin,
             _root_pin: root_pin,
             _vault_pin: vault_pin,
         };
@@ -313,6 +318,7 @@ impl Area {
     fn recover(&self) -> Result<()> {
         self.verify()?;
         for member in &self.members {
+            let _pins = member.pin_ancestry()?;
             let mut db = member.journal()?;
             self.check_db(&db)?;
             if let Some(state) = latest(&db)?.filter(|state| state.pending()) {
@@ -348,6 +354,7 @@ impl Area {
     pub fn view(&self) -> Result<Vec<Item>> {
         self.verify()?;
         let revoked = !missing(&self.root.join("revoked"))?;
+        let unresolved = self.unresolved()?;
         self.members.iter().enumerate().map(|(id, member)| {
             let db = member.journal()?;
             self.check_db(&db)?;
@@ -367,7 +374,7 @@ impl Area {
             } else {
                 match current {
                     None if member.observations() == [Slot::Matching, Slot::Missing] => vec![Action::Quarantine],
-                    Some(s) if s.recorded_in_vault() && member.observations() == [Slot::Missing, Slot::Matching] => vec![Action::Restore, Action::Remove],
+                    Some(s) if s.recorded_in_vault() && member.observations() == [Slot::Missing, Slot::Matching] => if unresolved { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] },
                     _ => Vec::new(),
                 }
             };
@@ -431,6 +438,7 @@ impl Area {
             plans.push((id, plan));
         }
         Ok(Selection {
+            area: self.enrollment.root,
             action,
             plans,
             issued: Instant::now(),
@@ -450,6 +458,9 @@ impl Area {
             started,
             std::time::Duration::from_secs(30),
         )?;
+        if selection.area != self.enrollment.root {
+            return Err("Approval belongs to a different enrolled area.".into());
+        }
         let total = selection.plans.len();
         let action = selection.action;
         let issued = selection.issued;
@@ -463,7 +474,13 @@ impl Area {
             {
                 break;
             }
-            let mut report = |state, remaining, completed, refused, failed, logical_bytes| {
+            let mut report = |state,
+                              remaining,
+                              completed,
+                              refused,
+                              failed,
+                              logical_bytes,
+                              measurement_available| {
                 progress(Update {
                     action,
                     id,
@@ -473,24 +490,26 @@ impl Area {
                     failed,
                     remaining,
                     logical_bytes,
+                    measurement_available,
                     elapsed_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
                 })
             };
             let member = &self.members[id];
-            let outcome = (|| -> Result<String> {
+            let outcome = (|| -> Result<(String, bool)> {
                 self.verify()?;
                 if !missing(&self.root.join("revoked"))? {
                     return Err("Managed producer registration was revoked.".into());
                 }
                 let _root = directory(&self.root)?;
                 let _vault = directory(&self.root.join(VAULT))?;
-                let before = self.free_space()?;
+                let before = self.free_space().ok();
                 let state = if let Some(plan) = plan {
                     let events = member.execute_with_progress(
                         plan.approve(),
                         || {
                             if cancel.load(Ordering::Acquire)
                                 || !matches!(missing(&self.root.join("revoked")), Ok(true))
+                                || self.verify().is_err()
                             {
                                 member.cancelled.store(true, Ordering::Release);
                             }
@@ -504,6 +523,7 @@ impl Area {
                                 refused,
                                 failed,
                                 bytes,
+                                None,
                             )
                         },
                     )?;
@@ -521,38 +541,65 @@ impl Area {
                             refused,
                             failed,
                             bytes,
+                            None,
                         )
                     })?
                 };
-                let after = self.free_space()?;
-                member.journal()?.execute(
-                    "INSERT INTO observation(action,before_bytes,after_bytes) VALUES(?,?,?)",
-                    params![action.label(), before, after],
-                )?;
-                Ok(state)
+                let measured = before.zip(self.free_space().ok()).is_some_and(|(before, after)| {
+                    member.journal().and_then(|db| {
+                        db.execute("INSERT INTO observation(action,before_bytes,after_bytes) VALUES(?,?,?)",
+                            params![action.label(), before, after])?;
+                        Ok(())
+                    }).is_ok()
+                });
+                Ok((state, measured))
             })();
-            let state = match outcome {
-                Ok(state) if matches!(state.as_str(), "quarantined" | "restored" | "removed") => {
+            let (state, measured) = match outcome {
+                Ok((state, measured))
+                    if matches!(state.as_str(), "quarantined" | "restored" | "removed") =>
+                {
                     completed += 1;
                     bytes += member.registration.artifact.size;
-                    state
+                    (state, Some(measured))
                 }
-                Ok(state) if state.ends_with("refused") => {
+                Ok((state, measured)) if state.ends_with("refused") => {
                     refused += 1;
-                    state
+                    (state, Some(measured))
                 }
-                Ok(state) => {
+                Ok((state, measured)) => {
                     failed += 1;
-                    state
+                    (state, Some(measured))
                 }
                 Err(reason) => {
                     failed += 1;
-                    reason.to_string()
+                    (reason.to_string(), None)
                 }
             };
-            report(state, total - index - 1, completed, refused, failed, bytes);
+            report(
+                state,
+                total - index - 1,
+                completed,
+                refused,
+                failed,
+                bytes,
+                measured,
+            );
         }
         Ok(())
+    }
+
+    fn unresolved(&self) -> Result<bool> {
+        for other in &self.members {
+            let db = other.journal()?;
+            if latest(&db)?.is_some_and(|state| state.pending() || state == State::Ambiguous)
+                || disposition(&db)?
+                    .as_deref()
+                    .is_some_and(|value| matches!(value, "remove_intent" | "remove_ambiguous"))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn remove(
@@ -562,17 +609,8 @@ impl Area {
         issued: Instant,
         after_intent: impl FnOnce(),
     ) -> Result<String> {
-        // Each registered item is in its own fixed slot; no unresolved movement
-        // or removal anywhere in this vault permits permanent disposition.
-        for other in &self.members {
-            let db = other.journal()?;
-            if latest(&db)?.is_some_and(State::pending)
-                || disposition(&db)?
-                    .as_deref()
-                    .is_some_and(|value| matches!(value, "remove_intent" | "remove_ambiguous"))
-            {
-                return Err("An unresolved vault operation requires inspection.".into());
-            }
+        if self.unresolved()? {
+            return Err("An unresolved vault operation requires inspection.".into());
         }
         let mut db = member.journal()?;
         if !latest(&db)?.is_some_and(State::recorded_in_vault) || disposition(&db)?.is_some() {
@@ -593,6 +631,9 @@ impl Area {
             || !matches!(missing(&self.root.join("revoked")), Ok(true))
             || stamp(&live.artifact).ok().as_ref() != Some(&member.registration.artifact)
             || !matches!(missing(&member.original()), Ok(true))
+            || self.verify().is_err()
+            || member.verify_layout().is_err()
+            || stamp(&live.source).ok().as_ref() != Some(&member.registration.source)
         {
             append_disposition(
                 &mut db,

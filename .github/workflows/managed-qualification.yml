@@ -8,7 +8,7 @@ on:
       - '.github/qualification/disposable-ntfs-volume.ps1'
       - 'crates/stackrinse-core/src/managed/**'
       - 'crates/stackrinse-core/src/scanner.rs'
-      - 'apps/stackrinse-desktop/src/managed-qualification.tsx'
+      - 'apps/stackrinse-desktop/src/managed-qualification.*'
       - 'apps/stackrinse-desktop/src-tauri/src/managed.rs'
   workflow_dispatch:
 
@@ -39,6 +39,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: managed-qualification
+          cache-directories: target-managed-qualification
       - name: Build embedded qualification assets
         working-directory: apps/stackrinse-desktop
         env:

@@ -6,9 +6,10 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $evidence = Join-Path $env:RUNNER_TEMP 'stage11-evidence'
 New-Item -Path $evidence -ItemType Directory | Out-Null
 $env:TAURI_CONFIG = '{"identifier":"dev.klowzy.stackrinse.managed-qualification","bundle":{"active":false}}'
-cargo build --locked --release -p stackrinse-desktop --features custom-protocol,managed-qualification
+$target = Join-Path $env:GITHUB_WORKSPACE 'target-managed-qualification'
+cargo build --locked --release -p stackrinse-desktop --features custom-protocol,managed-qualification --target-dir $target
 if ($LASTEXITCODE -ne 0) { throw 'Optimized managed qualification could not be built.' }
-$exe = (Resolve-Path 'target/release/stackrinse-desktop.exe').Path
+$exe = (Resolve-Path (Join-Path $target 'release/stackrinse-desktop.exe')).Path
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $port = $listener.LocalEndpoint.Port

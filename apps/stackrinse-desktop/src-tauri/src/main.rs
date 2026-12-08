@@ -528,19 +528,7 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(all(windows, feature = "managed-qualification"))]
     let builder = builder.manage(managed::Backend::default());
-    let commands = tauri::generate_handler![
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_open,
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_scan,
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_plan,
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_execute,
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_status,
-        #[cfg(all(windows, feature = "managed-qualification"))]
-        managed::managed_cancel,
+    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         get_settings,
         locations::list_volumes,
         locations::pick_folders,
@@ -577,6 +565,11 @@ fn main() {
         distribution::diagnostics_preview,
         distribution::export_diagnostics
     ];
+    #[cfg(all(windows, feature = "managed-qualification"))]
+    let commands = {
+        let _ = commands;
+        managed::handler()
+    };
     builder
         .manage(Session {
             opened_at_ms: automation::now_ms(),
@@ -584,13 +577,7 @@ fn main() {
         })
         .plugin(tauri_plugin_dialog::init())
         .manage(distribution::ReleaseCache::default())
-        .invoke_handler(move |invoke| {
-            #[cfg(all(windows, feature = "managed-qualification"))]
-            if !invoke.message.command().starts_with("managed_") {
-                return false;
-            }
-            commands(invoke)
-        })
+        .invoke_handler(commands)
         .build(tauri::generate_context!())
         .expect("StackRinse could not start its desktop window")
         .run(|app, event| match event {

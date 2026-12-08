@@ -12,6 +12,17 @@ use std::sync::{
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    tauri::generate_handler![
+        managed_open,
+        managed_scan,
+        managed_plan,
+        managed_execute,
+        managed_status,
+        managed_cancel
+    ]
+}
+
 const IDENTIFIER: &str = "dev.klowzy.stackrinse.managed-qualification";
 
 #[derive(Default)]

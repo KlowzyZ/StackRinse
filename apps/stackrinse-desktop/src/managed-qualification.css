@@ -1,0 +1,11 @@
+.managedShell .rail button[aria-current="page"] { color: var(--accent); }
+.managedContent { overflow: auto; padding: 24px clamp(16px, 4vw, 48px); min-height: 0; }
+.managedPanel { margin-block: 14px; padding: 16px 20px; }
+.managedPanel h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 16px; }
+.managedPanel p { margin-block: 8px; }
+.managedPanel code, .managedPanel dd { overflow-wrap: anywhere; }
+.managedItem { padding-block: 12px; border-top: 1px solid var(--line); }
+.managedItem label { display: inline-flex; gap: 8px; align-items: center; margin-right: 12px; }
+.managedItem summary { cursor: pointer; }
+.managedActions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.managedIrreversible { border-color: var(--bad); color: var(--bad); }

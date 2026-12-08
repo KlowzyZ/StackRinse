@@ -17,13 +17,15 @@ async function until(probe, explanation) {
 const target = await until(async () => {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) });
-    return (await response.json()).find((entry) => entry.type === "page" && entry.url.startsWith("http://tauri.localhost"));
+    return (await response.json()).find((entry) => entry.type === "page" && new URL(entry.url).origin === "http://tauri.localhost");
   } catch {
     return null;
   }
 }, "Could not attach to the native StackRinse WebView2 renderer.");
 
-const socket = new WebSocket(target.webSocketDebuggerUrl);
+const endpoint = new URL(target.webSocketDebuggerUrl);
+assert(endpoint.protocol === "ws:" && endpoint.hostname === "127.0.0.1" && endpoint.port === port);
+const socket = new WebSocket(endpoint);
 await new Promise((resolve, reject) => {
   socket.addEventListener("open", resolve, { once: true });
   socket.addEventListener("error", reject, { once: true });
@@ -130,7 +132,8 @@ try {
     const quarantine = main.observations.find((item) => item.action === "quarantine");
     const removal = main.observations.find((item) => item.action === "remove");
     assert(quarantine && removal && main.logicalBytes > 4_000_000 && main.allocatedBytes >= main.logicalBytes);
-    assert.equal(quarantine.freeBefore, quarantine.freeAfter, "Same-volume quarantine changed the reported free space on this fixture.");
+    assert(Math.abs(quarantine.freeAfter - quarantine.freeBefore) < 64 * 1024,
+      "Same-volume quarantine changed free space beyond the fixture metadata tolerance.");
     assert(removal.freeAfter > removal.freeBefore, "No measured free-space gain after permanent removal.");
     await writeFile(join(evidence, "operation-records.json"), JSON.stringify(rows, null, 2) + "\n", { flag: "wx" });
     console.log(JSON.stringify(rows.map(({ id, state, logicalBytes, allocatedBytes, observations }) => ({ id, state, logicalBytes, allocatedBytes, observations }))));

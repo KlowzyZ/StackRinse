@@ -4,6 +4,7 @@ import { Archive, ClipboardCheck, ScanLine } from "lucide-react";
 import mark from "../src-tauri/icons/mark.svg";
 import { basename, bytes } from "./model";
 import { locationPath as displayPath } from "./scan-model";
+import "./managed-qualification.css";
 
 type Action = "quarantine" | "restore" | "remove";
 type Item = {
@@ -25,7 +26,7 @@ type Status = {
   cancelled: boolean;
   error?: string;
   update?: { action: Action; id: number; state: string; completed: number; refused: number; failed: number;
-    remaining: number; logicalBytes: number; elapsedMs: number };
+    remaining: number; logicalBytes: number; elapsedMs: number; measurementAvailable?: boolean };
 };
 
 const labels: Record<Action, string> = {
@@ -139,6 +140,7 @@ export function ManagedWorkbench() {
           <p role="status">{monitor ? "Operation running" : status.cancelled ? "Cancellation requested" : "Operation ended"}
             {update ? ` · ${labels[update.action]} · ${stateLabel(update.state)}` : ""}</p>
           {update && <p>{update.completed} completed · {update.refused} refused · {update.failed} failed · {update.remaining} remaining · {bytes(update.logicalBytes)} logical · {update.elapsedMs} ms</p>}
+          {update?.measurementAvailable === false && <p>Volume free-space observation unavailable.</p>}
           {monitor && <button onClick={() => void invoke("managed_cancel").catch(reason => setError(String(reason)))}>Cancel pending items</button>}
         </section>}
         {review && <section className="panel managedPanel" aria-label="Confirm operation">

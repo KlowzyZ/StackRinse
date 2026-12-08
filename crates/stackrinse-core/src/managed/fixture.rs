@@ -26,12 +26,8 @@ pub(super) const BYTECODE: &str = "fixture.cpython-312.pyc";
 const SOURCE: &str = "fixture.py";
 const CACHE: &str = "__pycache__";
 const PROJECT: &str = "project";
-#[cfg(test)]
-const VAULT: &str = "quarantine";
 const OPERATION: &str = "cpython-bytecode";
 const JOURNAL: &str = "recovery-operations.sqlite3";
-#[cfg(test)]
-const SOURCE_BYTES: &[u8] = b"def fixture_value():\n    return 403\n";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const TTL: Duration = Duration::from_secs(30);
 const WRITE_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
@@ -246,19 +242,6 @@ pub(super) struct Registration {
 }
 
 impl Fixture {
-    #[cfg(test)]
-    fn create() -> Result<Self> {
-        let owner = match std::env::var_os("STACKRINSE_STAGE10_TEST_PARENT")
-            .or_else(|| std::env::var_os("STACKRINSE_VHD_FIXTURE_ROOT"))
-        {
-            Some(volume) => tempfile::tempdir_in(volume)?,
-            None => tempfile::tempdir()?,
-        };
-        let root = owner.path().canonicalize()?;
-        let vault = root.join(VAULT);
-        Self::provision(root, vault, Some(owner), SOURCE_BYTES)
-    }
-
     pub(super) fn provision(
         root: PathBuf,
         vault: PathBuf,
@@ -365,18 +348,26 @@ impl Fixture {
 
     #[cfg(feature = "managed-qualification")]
     pub(super) fn verify_ancestry(&self) -> Result<()> {
+        self.pin_ancestry().map(|_| ())
+    }
+
+    #[cfg(feature = "managed-qualification")]
+    pub(super) fn pin_ancestry(&self) -> Result<Vec<Ancestors>> {
         let project = self.root.join(PROJECT);
+        let mut held = Vec::with_capacity(4);
         for (path, expected) in [
             (self.root.clone(), self.registration.root),
             (project.clone(), self.registration.project),
             (project.join(CACHE), self.registration.source_parent),
             (self.vault_path.clone(), self.registration.vault),
         ] {
-            if identity(directory(&path)?.leaf())? != expected {
+            let pin = directory(&path)?;
+            if identity(pin.leaf())? != expected {
                 return Err("registered directory was replaced or relocated".into());
             }
+            held.push(pin);
         }
-        Ok(())
+        Ok(held)
     }
 
     pub(super) fn original(&self) -> PathBuf {
@@ -417,18 +408,6 @@ impl Fixture {
             open_fixture_journal(&self.db_path(), self.journal_id)?,
             &self.registration,
         )
-    }
-
-    #[cfg(test)]
-    fn vault_selection(&self, path: &Path) -> Result<bool> {
-        path.strip_prefix(&self.root)?;
-        let pins = Ancestors::open(path)?;
-        for directory in &pins.0 {
-            if identity(directory)? == self.registration.vault {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     pub(super) fn review(
@@ -580,16 +559,6 @@ impl Fixture {
     pub(super) fn observations(&self) -> [Slot; 2] {
         [self.original(), self.quarantined()]
             .map(|path| observe_slot(&path, &self.registration.artifact))
-    }
-
-    #[cfg(test)]
-    fn execute(
-        &self,
-        approval: Approved<Plan>,
-        after_intent: impl FnOnce(),
-        after_move: impl FnOnce(),
-    ) -> Result<Vec<Progress>> {
-        self.execute_with_progress(approval, after_intent, after_move, |_| {})
     }
 
     pub(super) fn execute_with_progress(
