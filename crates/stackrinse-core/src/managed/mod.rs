@@ -638,7 +638,12 @@ impl Area {
         after_intent();
         #[cfg(test)]
         tests::checkpoint("before-disposition");
+        let held_allocation = (|| -> Result<u64> {
+            let info = information!(live.artifact, FileStandardInfo, FILE_STANDARD_INFO);
+            Ok(info.AllocationSize.try_into()?)
+        })();
         if stamp(&live.artifact).ok().as_ref() != Some(&member.registration.artifact)
+            || held_allocation.ok() != Some(member.registration.allocation_at_registration)
             || !matches!(missing(&member.original()), Ok(true))
             || self.verify().is_err()
             || member.verify_layout().is_err()
