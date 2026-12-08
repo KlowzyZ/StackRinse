@@ -17,3 +17,5 @@ The hosted Linux X11 test does not provide a distribution desktop tray or OS not
 [Automation](automation.md) · [Safety](safety.md) · [Benchmarks](../benchmarks/README.md)
 
 Internal package tests exercise fresh profiles independently of development runs. Packaging cannot qualify scheduling with a hidden window, notification receipt or login registration. See the platform evidence and limitations in [distribution qualification](distribution.md).
+
+Stage 9 reproduced the hosted shutdown timeout. The isolated WebView2 browser process and its crash reporter were still running after the app exited. The Windows close handler now closes its webview through Tauri before the parent window is destroyed. The CI check repeats a normal close with three isolated profiles and retains the original deadline. A timeout reports the process roles without logging command lines or profile paths. [Previous timeout evidence](https://github.com/KlowzyZ/StackRinse/actions/runs/47944405662/job/147066133146)

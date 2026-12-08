@@ -573,7 +573,13 @@ fn main() {
             tauri::RunEvent::ExitRequested { .. } => app.state::<Session>().begin_shutdown(),
             tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
-                    app.state::<Session>().begin_shutdown()
+                    app.state::<Session>().begin_shutdown();
+                    // Dispose the WebView2 controller while its parent HWND still exists.
+                    #[cfg(windows)]
+                    if let Some(window) = app.get_webview_window(&label) {
+                        let webview: &tauri::Webview<_> = window.as_ref();
+                        let _ = webview.close();
+                    }
                 }
                 tauri::WindowEvent::Destroyed => app.exit(0),
                 _ => (),
