@@ -55,7 +55,7 @@ if ($RecoveryState) {
         if (-not $record) {
             $record = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                 [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-                $_.Current.Name.StartsWith("$recordName ", [StringComparison]::Ordinal)
+                ([string]$_.Current.Name).StartsWith("$recordName ", [StringComparison]::Ordinal)
             } | Select-Object -First 1
         }
         if ($record) { break }

@@ -5,6 +5,8 @@ mod developer_storage;
 mod distribution;
 mod history;
 mod locations;
+#[cfg(all(windows, feature = "managed-qualification"))]
+mod managed;
 mod recovery;
 mod release_feed;
 mod settings;
@@ -523,57 +525,72 @@ fn selected_plan(
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(all(windows, feature = "managed-qualification"))]
+    let builder = builder.manage(managed::Backend::default());
+    let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        get_settings,
+        locations::list_volumes,
+        locations::pick_folders,
+        locations::inspect_folders,
+        locations::edit_workspace,
+        locations::open_folder,
+        locations::exclude_location,
+        locations::remove_location_exclusion,
+        choose_root,
+        remove_root,
+        set_preferences,
+        set_project_protection,
+        scan,
+        cancel_scan,
+        measure_containers,
+        dry_run,
+        recovery::recovery_journal,
+        automation::automation_state,
+        automation::automation_preview,
+        automation::automation_edit,
+        automation::automation_run,
+        developer_storage::storage_catalog,
+        developer_storage::scan_developer_storage,
+        history_list,
+        history_detail,
+        history_compare,
+        history_remove,
+        history_clear,
+        history_set_retention,
+        export_inventory,
+        distribution::check_for_updates,
+        distribution::set_update_channel,
+        distribution::open_release_page,
+        distribution::diagnostics_preview,
+        distribution::export_diagnostics
+    ];
+    #[cfg(all(windows, feature = "managed-qualification"))]
+    let commands = {
+        let _ = commands;
+        managed::handler()
+    };
+    builder
         .manage(Session {
             opened_at_ms: automation::now_ms(),
             ..Session::default()
         })
         .plugin(tauri_plugin_dialog::init())
         .manage(distribution::ReleaseCache::default())
-        .invoke_handler(tauri::generate_handler![
-            get_settings,
-            locations::list_volumes,
-            locations::pick_folders,
-            locations::inspect_folders,
-            locations::edit_workspace,
-            locations::open_folder,
-            locations::exclude_location,
-            locations::remove_location_exclusion,
-            choose_root,
-            remove_root,
-            set_preferences,
-            set_project_protection,
-            scan,
-            cancel_scan,
-            measure_containers,
-            dry_run,
-            recovery::recovery_journal,
-            automation::automation_state,
-            automation::automation_preview,
-            automation::automation_edit,
-            automation::automation_run,
-            developer_storage::storage_catalog,
-            developer_storage::scan_developer_storage,
-            history_list,
-            history_detail,
-            history_compare,
-            history_remove,
-            history_clear,
-            history_set_retention,
-            export_inventory,
-            distribution::check_for_updates,
-            distribution::set_update_channel,
-            distribution::open_release_page,
-            distribution::diagnostics_preview,
-            distribution::export_diagnostics
-        ])
+        .invoke_handler(commands)
         .build(tauri::generate_context!())
         .expect("StackRinse could not start its desktop window")
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { .. } => app.state::<Session>().begin_shutdown(),
+            tauri::RunEvent::ExitRequested { .. } => {
+                app.state::<Session>().begin_shutdown();
+                #[cfg(all(windows, feature = "managed-qualification"))]
+                app.state::<managed::Backend>().cancel();
+            }
             tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     app.state::<Session>().begin_shutdown();
+                    #[cfg(all(windows, feature = "managed-qualification"))]
+                    app.state::<managed::Backend>().cancel();
                     // Dispose the WebView2 controller while its parent HWND still exists.
                     #[cfg(windows)]
                     if let Some(window) = app.get_webview_window(&label) {

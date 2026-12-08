@@ -1035,4 +1035,11 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+if (import.meta.env.VITE_STACKRINSE_MANAGED_QUALIFICATION === "1") {
+  void import("./managed-qualification").then(({ ManagedWorkbench }) => {
+    root.render(<ManagedWorkbench />);
+  });
+} else {
+  root.render(<App />);
+}

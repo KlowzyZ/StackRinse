@@ -3507,6 +3507,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "ureq",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

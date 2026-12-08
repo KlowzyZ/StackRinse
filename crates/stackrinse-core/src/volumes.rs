@@ -470,7 +470,7 @@ pub(crate) fn is_guid_path(path: &std::path::Path) -> bool {
 }
 
 #[cfg(windows)]
-fn directory_handle(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn directory_handle(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT,

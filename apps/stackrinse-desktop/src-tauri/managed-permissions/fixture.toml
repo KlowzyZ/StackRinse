@@ -1,0 +1,11 @@
+[[permission]]
+identifier = "registered-fixture"
+description = "Review and execute fixed, separately authorized managed fixture operations on the bound VHD."
+commands.allow = [
+    "managed_open",
+    "managed_scan",
+    "managed_plan",
+    "managed_execute",
+    "managed_status",
+    "managed_cancel",
+]

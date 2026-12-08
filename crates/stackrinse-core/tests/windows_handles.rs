@@ -16,89 +16,11 @@ use std::{
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 
-fn native(ok: i32) -> io::Result<()> {
-    if ok == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-// Concrete structure/class pairings are fixed at the call sites.
-macro_rules! information {
-    ($handle:expr,$class:expr,$ty:ty) => {{
-        let mut info = <$ty>::default();
-        // SAFETY: a live handle, writable aligned buffer, and exact structure size.
-        native(unsafe {
-            GetFileInformationByHandleEx(
-                $handle.as_raw_handle(),
-                $class,
-                (&raw mut info).cast(),
-                size_of::<$ty>() as u32,
-            )
-        })?;
-        info
-    }};
-}
-
 #[path = "windows_handles/generated.rs"]
 mod generated;
-
-fn open(path: &Path, directory: bool, access: u32) -> io::Result<File> {
-    open_with_share(path, directory, access, FILE_SHARE_READ)
-}
-
-fn open_with_share(path: &Path, directory: bool, access: u32, sharing: u32) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .access_mode(access)
-        .share_mode(sharing)
-        .custom_flags(
-            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
-        )
-        .open(path)?;
-    let tag = information!(file, FileAttributeTagInfo, FILE_ATTRIBUTE_TAG_INFO);
-    let standard = information!(file, FileStandardInfo, FILE_STANDARD_INFO);
-    if tag.FileAttributes
-        & (FILE_ATTRIBUTE_REPARSE_POINT
-            | FILE_ATTRIBUTE_OFFLINE
-            | FILE_ATTRIBUTE_RECALL_ON_OPEN
-            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
-        != 0
-        || standard.Directory != directory
-        || (!directory && standard.NumberOfLinks != 1)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unexpected kind, reparse point or link count",
-        ));
-    }
-    Ok(file)
-}
-
-fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
-    let info = information!(file, FileIdInfo, FILE_ID_INFO);
-    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
-}
-
-fn filesystem(file: &File) -> io::Result<String> {
-    let mut name = [0u16; 64];
-    // SAFETY: the filesystem name buffer is writable; optional outputs are null.
-    native(unsafe {
-        GetVolumeInformationByHandleW(
-            file.as_raw_handle(),
-            null_mut(),
-            0,
-            null_mut(),
-            null_mut(),
-            null_mut(),
-            name.as_mut_ptr(),
-            name.len() as u32,
-        )
-    })?;
-    Ok(String::from_utf16_lossy(
-        &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())],
-    ))
-}
+#[path = "../src/managed/native.rs"]
+mod managed_native;
+use managed_native::{filesystem, identity, information, native, open, open_with_share};
 
 // Primitive probe only. The caller owns both private fixture parents and retains their handles.
 fn rename_probe(file: &File, destination: &Path) -> io::Result<()> {

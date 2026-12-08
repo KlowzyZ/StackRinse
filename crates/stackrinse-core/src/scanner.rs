@@ -24,6 +24,64 @@ pub enum ScanError {
     Workers(String),
 }
 
+#[derive(Clone, Copy)]
+enum Traversal {
+    Cli,
+    Desktop,
+    #[cfg(all(windows, feature = "managed-qualification"))]
+    Guarded((u64, [u8; 16])),
+}
+
+impl Traversal {
+    fn protected(self, path: &Path) -> io::Result<bool> {
+        #[cfg(all(windows, feature = "managed-qualification"))]
+        if let Self::Guarded(vault) = self {
+            let directory = crate::volumes::directory_handle(path)?;
+            let metadata = directory.metadata()?;
+            if !metadata.is_dir() || policy::linked(&metadata) {
+                return Err(io::Error::other("Unverified directory in the managed scan"));
+            }
+            return Ok(crate::managed::directory_identity(&directory)? == vault);
+        }
+        let _ = path;
+        Ok(false)
+    }
+
+    fn check_root(self, root: &Path) -> Result<(), ScanError> {
+        for ancestor in root.ancestors() {
+            match self.protected(ancestor) {
+                Ok(false) => {}
+                Ok(true) | Err(_) => {
+                    return Err(ScanError::InvalidRoot {
+                        path: root.into(),
+                        reason: "The selected root overlaps a vault or has an unverified ancestor"
+                            .into(),
+                    })
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(windows, feature = "managed-qualification"))]
+pub(crate) fn scan_with_vault(
+    roots: &[PathBuf],
+    options: &ScanOptions,
+    cancel: &AtomicBool,
+    vault: (u64, [u8; 16]),
+) -> Result<Report, ScanError> {
+    scan_impl(
+        roots,
+        options,
+        ScopeKind::Folders,
+        Traversal::Guarded(vault),
+        cancel,
+        |_| {},
+        crate::volumes::drive_root,
+    )
+}
+
 fn normalize_root(path: &Path) -> Result<PathBuf, ScanError> {
     let err = |reason: &str| ScanError::InvalidRoot {
         path: path.into(),
@@ -103,6 +161,7 @@ fn measure(
     options: &ScanOptions,
     cancel: &AtomicBool,
     protection: Option<&str>,
+    traversal: Traversal,
 ) -> (Candidate, Option<String>) {
     let project = path.parent().expect("candidate has an owning directory");
     let name = path
@@ -200,6 +259,13 @@ fn measure(
                 all_bytecode = false;
             }
         } else {
+            if !matches!(traversal.protected(&entry_path), Ok(false)) {
+                size_complete = false;
+                blocked.get_or_insert_with(|| {
+                    "Contains a managed vault or an unverified directory.".into()
+                });
+                continue;
+            }
             if bytecode && depth > 0 {
                 all_bytecode = false;
             }
@@ -361,7 +427,7 @@ pub fn scan(
         roots,
         options,
         ScopeKind::Folders,
-        false,
+        Traversal::Cli,
         cancel,
         progress,
         crate::volumes::drive_root,
@@ -380,7 +446,7 @@ pub fn scan_scoped(
         roots,
         options,
         kind,
-        true,
+        Traversal::Desktop,
         cancel,
         progress,
         crate::volumes::drive_root,
@@ -391,7 +457,7 @@ fn scan_impl(
     roots: &[PathBuf],
     options: &ScanOptions,
     kind: ScopeKind,
-    desktop: bool,
+    traversal: Traversal,
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
     resolve_drive: impl Fn(&crate::volumes::VolumeSelection, bool) -> io::Result<PathBuf>,
@@ -418,11 +484,12 @@ fn scan_impl(
         roots
             .iter()
             .map(|root| {
-                let path = if desktop {
+                let path = if matches!(traversal, Traversal::Desktop) {
                     folder_root(root)?
                 } else {
                     normalize_root(root)?
                 };
+                traversal.check_root(&path)?;
                 Ok((path, root.clone()))
             })
             .collect::<Result<Vec<_>, ScanError>>()?
@@ -532,6 +599,17 @@ fn scan_impl(
                     continue;
                 }
             }
+            match traversal.protected(path) {
+                Ok(true) => {
+                    report.skipped += 1;
+                    continue;
+                }
+                Err(error) => {
+                    warning(&mut report.warnings, format!("{}: {error}", path.display()));
+                    continue;
+                }
+                Ok(false) => {}
+            }
             let _guard = match crate::volumes::pin_drive_directory(path) {
                 Ok(guard) => guard,
                 Err(error) => {
@@ -578,8 +656,14 @@ fn scan_impl(
                         let protection = owner
                             .protected
                             .then_some("The owning project is protected.");
-                        let (candidate, read_error) =
-                            measure(path, Detection::Bytecode, &options, cancel, protection);
+                        let (candidate, read_error) = measure(
+                            path,
+                            Detection::Bytecode,
+                            &options,
+                            cancel,
+                            protection,
+                            traversal,
+                        );
                         if !stopped(cancel) {
                             if let Some(message) = read_error {
                                 warning(&mut report.warnings, message);
@@ -675,6 +759,9 @@ fn scan_impl(
                             return false;
                         }
                     }
+                    if !matches!(traversal.protected(artifact), Ok(false)) {
+                        return false;
+                    }
                     let mut matches = matching.filter_map(|rule| {
                         if matches!(rule.evidence, rules::Evidence::PythonBytecode) {
                             return Some(MarkerMatch {
@@ -711,7 +798,9 @@ fn scan_impl(
             let measurements: Vec<_> = pool.install(|| {
                 jobs.into_par_iter()
                     .map(|(artifact, detection)| {
-                        measure(&artifact, detection, &options, cancel, protection)
+                        measure(
+                            &artifact, detection, &options, cancel, protection, traversal,
+                        )
                     })
                     .collect()
             });
@@ -820,7 +909,7 @@ mod tests {
             &[],
             &ScanOptions::default(),
             scope.clone(),
-            true,
+            Traversal::Desktop,
             &cancel,
             |status| *last.lock().unwrap() = status,
             |_, fixed_only| {
@@ -850,7 +939,7 @@ mod tests {
             &[],
             &ScanOptions::default(),
             scope,
-            true,
+            Traversal::Desktop,
             &cancel,
             |_| cancel.store(true, Ordering::Relaxed),
             |_, _| Ok(volume_path.clone()),

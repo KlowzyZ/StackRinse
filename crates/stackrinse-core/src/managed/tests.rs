@@ -1,0 +1,293 @@
+use super::*;
+use crate::recovery::State;
+
+fn open_case(scope: &str) -> Area {
+    Area::open_area(fixture_volume().unwrap(), scope).unwrap()
+}
+
+fn approved(area: &Area, action: Action, ids: &[usize]) -> Approved<Selection> {
+    make_review(area.prepare(action, ids.to_vec()).unwrap()).approve()
+}
+
+fn run(area: &Area, plan: Approved<Selection>) -> Vec<Update> {
+    let mut progress = Vec::new();
+    area.execute(plan, &AtomicBool::new(false), |update| {
+        progress.push(update)
+    })
+    .unwrap();
+    progress
+}
+
+#[test]
+#[ignore = "requires a disposable hosted NTFS VHD and CPython"]
+fn cancellation_persists_completed_items_and_restoration_refuses_collision() {
+    let scope = "stage11-batch-cancel";
+    let area = open_case(scope);
+    assert_eq!(area.scan().unwrap().len(), 2);
+    let plan = approved(&area, Action::Quarantine, &[0, 1]);
+    let cancel = AtomicBool::new(false);
+    let mut progress = Vec::new();
+    area.execute(plan, &cancel, |entry| {
+        if entry.completed == 1 {
+            cancel.store(true, Ordering::Release);
+        }
+        progress.push(entry);
+    })
+    .unwrap();
+    assert_eq!(progress.last().unwrap().remaining, 1);
+    drop(area);
+
+    let area = open_case(scope);
+    let rows = area.view().unwrap();
+    assert_eq!(rows[0].state, "quarantined");
+    assert_eq!(rows[1].state, "available");
+    let plan = approved(&area, Action::Restore, &[0]);
+    fs::write(&rows[0].original, b"disposable unrelated content").unwrap();
+    assert_eq!(run(&area, plan).last().unwrap().refused, 1);
+    assert_eq!(
+        fs::read(&rows[0].original).unwrap(),
+        b"disposable unrelated content"
+    );
+    assert_eq!(
+        fixture::observe_slot(&rows[0].vault, &area.members[0].registration.artifact),
+        Slot::Matching
+    );
+    fs::remove_file(&rows[0].original).unwrap();
+    assert_eq!(
+        run(&area, approved(&area, Action::Restore, &[0]))
+            .last()
+            .unwrap()
+            .completed,
+        1
+    );
+    let row = area.view().unwrap().remove(0);
+    assert_eq!(row.state, "restored");
+    assert_eq!(
+        fixture::observe_slot(&row.original, &area.members[0].registration.artifact),
+        Slot::Matching
+    );
+}
+
+#[test]
+#[ignore = "requires a disposable hosted NTFS VHD and CPython"]
+fn scanner_refuses_ancestor_and_nested_vault_and_renamed_or_corrupt_enrollment() {
+    let scope = "stage11-vault-guard";
+    let area = open_case(scope);
+    let vault = area.root.join(VAULT);
+    // A project-shaped child would be detected by the ordinary project scanner.
+    let hidden = vault.join("unrelated-project");
+    fs::create_dir(&hidden).unwrap();
+    fs::write(hidden.join("Cargo.toml"), "[package]\nname='hidden'").unwrap();
+    fs::create_dir(hidden.join("target")).unwrap();
+    fs::write(hidden.join("target/.rustc_info.json"), b"{}").unwrap();
+    assert!(crate::scan(
+        std::slice::from_ref(&hidden),
+        &ScanOptions::default(),
+        &AtomicBool::new(false),
+        |_| {}
+    )
+    .unwrap()
+    .projects
+    .iter()
+    .any(|p| p.name == "unrelated-project"));
+    for root in [vault.clone(), hidden] {
+        assert!(crate::scanner::scan_with_vault(
+            &[root],
+            &ScanOptions::default(),
+            &AtomicBool::new(false),
+            area.enrollment.vault
+        )
+        .is_err());
+    }
+    assert_eq!(area.scan().unwrap().len(), 2);
+
+    let root = area.root.clone();
+    let volume = area.volume.clone();
+    let vault_id = area.enrollment.vault;
+    drop(area);
+    let renamed = root.join("renamed-vault");
+    fs::rename(&vault, &renamed).unwrap();
+    assert!(crate::scanner::scan_with_vault(
+        &[renamed.clone()],
+        &ScanOptions::default(),
+        &AtomicBool::new(false),
+        vault_id
+    )
+    .is_err());
+    fs::create_dir(&vault).unwrap();
+    assert!(Area::open_area(volume.clone(), scope).is_err());
+    assert!(renamed
+        .join("unrelated-project/target/.rustc_info.json")
+        .is_file());
+    fs::remove_dir(&vault).unwrap();
+    fs::rename(&renamed, &vault).unwrap();
+    fs::write(root.join(ENROLLMENT), b"malformed registration").unwrap();
+    assert!(Area::open_area(volume, scope).is_err());
+    assert!(vault
+        .join("unrelated-project/target/.rustc_info.json")
+        .is_file());
+}
+
+#[test]
+#[ignore = "requires a disposable hosted NTFS VHD and CPython"]
+fn removal_refuses_replaced_bytes_revocation_and_unresolved_records() {
+    let area = open_case("stage11-removal-refusal");
+    assert_eq!(
+        run(&area, approved(&area, Action::Quarantine, &[0, 1]))
+            .last()
+            .unwrap()
+            .completed,
+        2
+    );
+    let selection = approved(&area, Action::Remove, &[0]);
+    let vault = area.members[0].quarantined();
+    let saved = vault.with_file_name("preserve-original");
+    fs::rename(&vault, &saved).unwrap();
+    fs::write(&vault, b"replacement with different identity").unwrap();
+    assert_eq!(run(&area, selection).last().unwrap().refused, 1);
+    assert_eq!(
+        fs::read(&vault).unwrap(),
+        b"replacement with different identity"
+    );
+    assert_eq!(
+        fixture::observe_slot(&saved, &area.members[0].registration.artifact),
+        Slot::Matching
+    );
+    let selection = approved(&area, Action::Remove, &[1]);
+    fs::write(area.root.join("revoked"), b"qualification revocation").unwrap();
+    assert_eq!(run(&area, selection).last().unwrap().failed, 1);
+    let suspect = area.members[1].quarantined();
+    assert_eq!(
+        fixture::observe_slot(&suspect, &area.members[1].registration.artifact),
+        Slot::Matching
+    );
+    fs::remove_file(area.root.join("revoked")).unwrap();
+    let cancel = AtomicBool::new(false);
+    area.execute(approved(&area, Action::Remove, &[1]), &cancel, |update| {
+        if update.state == "remove_intent" {
+            cancel.store(true, Ordering::Release);
+        }
+    })
+    .unwrap();
+    let records = area.view().unwrap();
+    assert_eq!(records[1].state, "remove_refused");
+    assert_eq!(records[1].actions, [Action::Restore]);
+    assert_eq!(
+        fixture::observe_slot(&suspect, &area.members[1].registration.artifact),
+        Slot::Matching
+    );
+    let mut db = area.members[1].journal().unwrap();
+    record(
+        &mut db,
+        State::RestoreIntent,
+        "fixture interrupted before verification",
+    )
+    .unwrap();
+    record(&mut db, State::Ambiguous, "fixture evidence disagreed").unwrap();
+    assert!(area.unresolved().unwrap());
+    assert!(area
+        .view()
+        .unwrap()
+        .iter()
+        .all(|item| !item.actions.contains(&Action::Remove)));
+}
+
+const CHECKPOINT: &str = "STACKRINSE_MANAGED_REMOVE_CHECKPOINT";
+
+pub(super) fn checkpoint(reference: &str) {
+    if std::env::var(CHECKPOINT).as_deref() == Ok(reference) {
+        println!("Managed checkpoint {reference}");
+        io::stdout().flush().unwrap();
+        let mut input = String::new();
+        io::stdin().read_line(&mut input).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "internal worker stopped by the parent qualification process"]
+fn disposition_worker() {
+    let marker = std::env::var(CHECKPOINT).unwrap_or_default();
+    let scope = match marker.as_str() {
+        "before-disposition" => "stage11-remove-before",
+        "after-disposition" => "stage11-remove-after",
+        _ => return,
+    };
+    let area = open_case(scope);
+    run(&area, approved(&area, Action::Remove, &[1]));
+}
+
+#[test]
+#[ignore = "requires a disposable hosted NTFS VHD and CPython"]
+fn terminated_removal_is_ambiguous_before_and_after_native_disposition() {
+    use std::{
+        io::{BufRead, BufReader},
+        process::{Command, Stdio},
+        sync::mpsc,
+        time::Duration,
+    };
+    for (scope, marker, observed) in [
+        (
+            "stage11-remove-before",
+            "before-disposition",
+            Slot::Matching,
+        ),
+        ("stage11-remove-after", "after-disposition", Slot::Missing),
+    ] {
+        let area = open_case(scope);
+        assert_eq!(
+            run(&area, approved(&area, Action::Quarantine, &[1]))
+                .last()
+                .unwrap()
+                .completed,
+            1
+        );
+        let expected = area.members[1].registration.artifact.clone();
+        drop(area);
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "managed::tests::disposition_worker",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHECKPOINT, marker)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (notify, reached) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let signal = format!("Managed checkpoint {marker}");
+            for line in BufReader::new(stdout)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                if line == signal {
+                    let _ = notify.send(());
+                    break;
+                }
+            }
+        });
+        let signalled = reached.recv_timeout(Duration::from_secs(20));
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        reader.join().unwrap();
+        assert!(
+            signalled.is_ok() && !status.success(),
+            "worker did not stop at {marker}"
+        );
+        let area = open_case(scope);
+        let row = &area.view().unwrap()[1];
+        assert_eq!(row.state, "remove_ambiguous");
+        assert!(row.actions.is_empty());
+        assert_eq!(
+            fixture::observe_slot(&row.original, &expected),
+            Slot::Missing
+        );
+        assert_eq!(fixture::observe_slot(&row.vault, &expected), observed);
+        eprintln!(
+            "Stopped at {marker}, reopened and preserved the ambiguous record ({observed:?})."
+        );
+    }
+}
