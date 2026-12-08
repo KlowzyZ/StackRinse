@@ -80,16 +80,25 @@ function Capture([string]$Name) {
 }
 
 function Invoke-Workbench([string]$Phase) {
-    $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP ('stackrinse-stage11-webview-' + [Guid]::NewGuid().ToString('N'))
+    $profile = Join-Path $env:RUNNER_TEMP ('stackrinse-stage11-webview-' + [Guid]::NewGuid().ToString('N'))
+    $env:WEBVIEW2_USER_DATA_FOLDER = $profile
     $process = Start-Process -FilePath $Executable -PassThru
     $window = $null
     try {
-        $handle = Wait-Ready {
+        $window = Wait-Ready {
             $process.Refresh()
             if ($process.HasExited) { throw "Managed qualification process exited with $($process.ExitCode)." }
-            if ($process.MainWindowHandle -ne [IntPtr]::Zero) { $process.MainWindowHandle }
-        } 'The optimized Windows application did not create a window.'
-        $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero -or $process.MainWindowTitle -ne 'StackRinse' -or -not $process.Responding) {
+                return
+            }
+            $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            $bounds = $candidate.Current.BoundingRectangle
+            if ($bounds.Width -lt 320 -or $bounds.Height -lt 240) { return }
+            $webview = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($profile, [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
+                Select-Object -First 1
+            if ($webview) { $candidate }
+        } 'The optimized Windows application did not create its interactive window and isolated WebView2 process.' 30
         $pattern = $null
         if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$pattern) -and $pattern.Current.CanMaximize) {
             $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
