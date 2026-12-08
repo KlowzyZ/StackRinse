@@ -162,6 +162,20 @@ fn removal_refuses_replaced_bytes_revocation_and_unresolved_records() {
         Slot::Matching
     );
     fs::remove_file(area.root.join("revoked")).unwrap();
+    let cancel = AtomicBool::new(false);
+    area.execute(approved(&area, Action::Remove, &[1]), &cancel, |update| {
+        if update.state == "remove_intent" {
+            cancel.store(true, Ordering::Release);
+        }
+    })
+    .unwrap();
+    let records = area.view().unwrap();
+    assert_eq!(records[1].state, "remove_refused");
+    assert_eq!(records[1].actions, [Action::Restore]);
+    assert_eq!(
+        fixture::observe_slot(&suspect, &area.members[1].registration.artifact),
+        Slot::Matching
+    );
     let mut db = area.members[1].journal().unwrap();
     record(
         &mut db,

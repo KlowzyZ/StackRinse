@@ -29,6 +29,16 @@ impl Fixture {
         Ok(false)
     }
 
+    fn execute_with_progress(
+        &self,
+        approval: Approved<Plan>,
+        after_intent: impl FnOnce(),
+        after_move: impl FnOnce(),
+        observer: impl FnMut(&Progress),
+    ) -> Result<Vec<Progress>> {
+        self.execute_with_gate(approval, after_intent, after_move, observer, || true)
+    }
+
     fn execute(
         &self,
         approval: Approved<Plan>,

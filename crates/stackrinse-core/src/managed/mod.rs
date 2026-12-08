@@ -510,16 +510,9 @@ impl Area {
                 let _vault = directory(&self.root.join(VAULT))?;
                 let before = self.free_space().ok();
                 let state = if let Some(plan) = plan {
-                    let events = member.execute_with_progress(
+                    let events = member.execute_with_gate(
                         plan.approve(),
-                        || {
-                            if cancel.load(Ordering::Acquire)
-                                || !matches!(missing(&self.root.join("revoked")), Ok(true))
-                                || self.verify().is_err()
-                            {
-                                member.cancelled.store(true, Ordering::Release);
-                            }
-                        },
+                        || {},
                         || {},
                         |event| {
                             report(
@@ -531,6 +524,11 @@ impl Area {
                                 bytes,
                                 None,
                             )
+                        },
+                        || {
+                            self.verify().is_ok()
+                                && matches!(missing(&self.root.join("revoked")), Ok(true))
+                                && !cancel.load(Ordering::Acquire)
                         },
                     )?;
                     events
@@ -640,14 +638,14 @@ impl Area {
         after_intent();
         #[cfg(test)]
         tests::checkpoint("before-disposition");
-        if cancel.load(Ordering::Acquire)
-            || issued.elapsed() >= std::time::Duration::from_secs(30)
-            || !matches!(missing(&self.root.join("revoked")), Ok(true))
-            || stamp(&live.artifact).ok().as_ref() != Some(&member.registration.artifact)
+        if stamp(&live.artifact).ok().as_ref() != Some(&member.registration.artifact)
             || !matches!(missing(&member.original()), Ok(true))
             || self.verify().is_err()
             || member.verify_layout().is_err()
             || stamp(&live.source).ok().as_ref() != Some(&member.registration.source)
+            || !matches!(missing(&self.root.join("revoked")), Ok(true))
+            || issued.elapsed() >= std::time::Duration::from_secs(30)
+            || cancel.load(Ordering::Acquire)
         {
             append_disposition(
                 &mut db,

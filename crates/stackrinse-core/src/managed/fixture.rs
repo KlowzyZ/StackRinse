@@ -561,12 +561,13 @@ impl Fixture {
             .map(|path| observe_slot(&path, &self.registration.artifact))
     }
 
-    pub(super) fn execute_with_progress(
+    pub(super) fn execute_with_gate(
         &self,
         approval: Approved<Plan>,
         after_intent: impl FnOnce(),
         after_move: impl FnOnce(),
         mut observer: impl FnMut(&Progress),
+        authorized_at_dispatch: impl FnOnce() -> bool,
     ) -> Result<Vec<Progress>> {
         let root_pin = directory(&self.root)?;
         if identity(root_pin.leaf())? != self.registration.root {
@@ -632,7 +633,7 @@ impl Fixture {
             }
             approval.check(
                 *current,
-                self.cancelled.load(Ordering::Acquire),
+                !authorized_at_dispatch() || self.cancelled.load(Ordering::Acquire),
                 Instant::now(),
             )?;
             Ok(())

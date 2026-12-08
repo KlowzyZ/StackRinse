@@ -6,9 +6,15 @@ on:
       - '.github/workflows/managed-qualification.yml'
       - '.github/qualification/managed-desktop-*'
       - '.github/qualification/disposable-ntfs-volume.ps1'
+      - 'crates/stackrinse-core/Cargo.toml'
       - 'crates/stackrinse-core/src/managed/**'
       - 'crates/stackrinse-core/src/scanner.rs'
       - 'apps/stackrinse-desktop/src/managed-qualification.*'
+      - 'apps/stackrinse-desktop/src/main.tsx'
+      - 'apps/stackrinse-desktop/src-tauri/Cargo.toml'
+      - 'apps/stackrinse-desktop/src-tauri/build.rs'
+      - 'apps/stackrinse-desktop/src-tauri/managed-capabilities/**'
+      - 'apps/stackrinse-desktop/src-tauri/managed-permissions/**'
       - 'apps/stackrinse-desktop/src-tauri/src/managed.rs'
   workflow_dispatch:
 
