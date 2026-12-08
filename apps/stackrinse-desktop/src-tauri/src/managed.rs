@@ -12,7 +12,7 @@ use std::sync::{
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+pub(crate) fn handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     tauri::generate_handler![
         managed_open,
         managed_scan,
@@ -194,7 +194,7 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
             session.status.running = false;
             session.status.cancelled = backend.cancel.load(Ordering::Acquire);
             session.status.error = result.err().map(fault);
-        }
+        };
     });
     Ok(())
 }
