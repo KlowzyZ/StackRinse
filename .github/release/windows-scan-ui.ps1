@@ -47,13 +47,15 @@ if ($RecoveryState) {
     $nav = Find-Control 'Recovery Center'
     if (-not $nav) { throw 'Recovery Center navigation was not exposed.' }
     $nav.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $separator = [char]0x00B7
+    $recordName = "fixture.cpython-312.pyc $separator $RecoveryState"
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
-        $record = Find-Control "fixture.cpython-312.pyc · $RecoveryState"
+        $record = Find-Control $recordName
         if (-not $record) {
             $record = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                 [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-                $_.Current.Name -like "fixture.cpython-312.pyc · $RecoveryState *"
+                $_.Current.Name.StartsWith("$recordName ", [StringComparison]::Ordinal)
             } | Select-Object -First 1
         }
         if ($record) { break }
