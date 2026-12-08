@@ -287,11 +287,11 @@ fn journal_worker() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn run_worker(parent: &Path, stop: &str) -> Result<(PathBuf, String), Box<dyn std::error::Error>> {
-    let mut worker = Command::new(std::env::current_exe()?)
-        .args(["--exact", "interruption::journal_worker", "--nocapture"])
-        .env("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT", parent)
-        .env("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP", stop)
+pub(super) fn terminate_at(
+    command: &mut Command,
+    marker: &'static str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut worker = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -299,7 +299,7 @@ fn run_worker(parent: &Path, stop: &str) -> Result<(PathBuf, String), Box<dyn st
     let (send, receive) = mpsc::channel();
     let capture = std::thread::spawn(move || {
         for line in BufReader::new(output).lines().map_while(Result::ok) {
-            if let Some(data) = line.strip_prefix("STACKRINSE_NTFS_CHECKPOINT=") {
+            if let Some(data) = line.strip_prefix(marker) {
                 let _ = send.send(data.to_owned());
                 break;
             }
@@ -312,6 +312,17 @@ fn run_worker(parent: &Path, stop: &str) -> Result<(PathBuf, String), Box<dyn st
     let data = checkpoint?;
     termination?;
     assert!(!status.success());
+    Ok(data)
+}
+
+fn run_worker(parent: &Path, stop: &str) -> Result<(PathBuf, String), Box<dyn std::error::Error>> {
+    let data = terminate_at(
+        Command::new(std::env::current_exe()?)
+            .args(["--exact", "interruption::journal_worker", "--nocapture"])
+            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_PARENT", parent)
+            .env("STACKRINSE_WINDOWS_RECOVERY_TEST_STOP", stop),
+        "STACKRINSE_NTFS_CHECKPOINT=",
+    )?;
     let (component, identity) = data.split_once('\t').ok_or("missing fixture identity")?;
     assert!(
         component.starts_with(".tmp")
