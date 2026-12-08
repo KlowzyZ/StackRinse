@@ -104,6 +104,10 @@ struct FileStamp {
 }
 
 fn stamp(file: &File) -> Result<FileStamp> {
+    let standard = information!(file, FileStandardInfo, FILE_STANDARD_INFO);
+    if standard.Directory || standard.NumberOfLinks != 1 || standard.DeletePending {
+        return Err("unexpected bytecode kind, link count or delete state".into());
+    }
     let mut streams = [0u64; 512];
     // SAFETY: aligned fixed-size output buffer with lifetime beyond the native call.
     native(unsafe {
@@ -254,6 +258,10 @@ impl Fixture {
         let artifact = cache.join(BYTECODE);
         let witness = root.join("comparison.pyc");
         fs::write(&source, SOURCE_BYTES)?;
+        let producer_input = open(&source, false, READ_ACCESS)?;
+        if !byte_equal(&producer_input, SOURCE_BYTES)? {
+            return Err("producer input does not match the fixture".into());
+        }
         let version = run_tool(
             tool("STACKRINSE_STAGE10_PYTHON", &root)?
                 .args(["-I", "-S", "-B", "-c", include_str!("generated_fixture.py")])
@@ -261,14 +269,24 @@ impl Fixture {
                 .arg(&artifact)
                 .arg(&witness),
         )?;
-        let produced = fs::read(&artifact)?;
-        assert_eq!(produced, fs::read(&witness)?);
-        assert_eq!(produced[4..8], [3, 0, 0, 0], "checked-hash header");
+        let produced = open(&artifact, false, READ_ACCESS)?;
+        let witness = open(&witness, false, READ_ACCESS)?;
+        let mut regenerated = Vec::new();
+        (&witness)
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut regenerated)?;
+        if regenerated.len() as u64 > MAX_BYTES
+            || regenerated.get(4..8) != Some(&[3, 0, 0, 0])
+            || !byte_equal(&produced, &regenerated)?
+        {
+            return Err("bytecode does not match the producer witness".into());
+        }
+        let artifact_stamp = stamp(&produced)?;
         eprintln!(
-            "Producer {} emitted {BYTECODE}, {} bytes, SHA-256 {:x}",
+            "Producer {} emitted {BYTECODE}, {} bytes, SHA-256 {}",
             version.trim(),
-            produced.len(),
-            Sha256::digest(&produced)
+            artifact_stamp.size,
+            artifact_stamp.digest
         );
 
         let identify = |path: &Path| -> Result<Id> { Ok(identity(directory(path)?.leaf())?) };
@@ -277,8 +295,8 @@ impl Fixture {
             project: identify(&project)?,
             source_parent: identify(&cache)?,
             vault: identify(&vault)?,
-            source: stamp(&open(&source, false, READ_ACCESS)?)?,
-            artifact: stamp(&open(&artifact, false, READ_ACCESS)?)?,
+            source: stamp(&producer_input)?,
+            artifact: artifact_stamp,
         };
         let journal_id = identity(
             &OpenOptions::new()
