@@ -31,6 +31,8 @@ struct Item {
     operation: String,
     original: PathBuf,
     destination: PathBuf,
+    artifact_identity: String,
+    detection_evidence: String,
     logical_bytes: u64,
     recorded_at_ms: i64,
     state: State,
@@ -195,7 +197,7 @@ fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::err
 
     let mut query = db.prepare(
         "SELECT i.op,i.original,i.destination,i.bytes,i.created_ms,
-                e.seq,e.state,e.detail,i.plan_version,i.generation,i.rule
+                e.seq,e.state,e.detail,i.plan_version,i.generation,i.rule,i.identity,i.evidence
          FROM item i LEFT JOIN event e ON e.op=i.op
          ORDER BY i.op,e.seq LIMIT ?",
     )?;
@@ -221,6 +223,8 @@ fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::err
             let original = PathBuf::from(row.get::<_, String>(1)?);
             let destination = PathBuf::from(row.get::<_, String>(2)?);
             let recorded_at_ms = row.get::<_, String>(4)?.parse::<i64>()?;
+            let artifact_identity: String = row.get(11)?;
+            let detection_evidence: String = row.get(12)?;
             if !original.is_absolute()
                 || !destination.is_absolute()
                 || original == destination
@@ -228,6 +232,8 @@ fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::err
                 || row.get::<_, i64>(8)? != 1
                 || row.get::<_, i64>(9)? < 1
                 || row.get::<_, i64>(10)? < 1
+                || artifact_identity.len() > 512
+                || detection_evidence.len() > 2_048
             {
                 return Err("invalid journal item".into());
             }
@@ -235,6 +241,8 @@ fn inspect(db: &Connection) -> std::result::Result<JournalView, Box<dyn std::err
                 operation,
                 original,
                 destination,
+                artifact_identity,
+                detection_evidence,
                 state,
                 recorded_at_ms,
                 logical_bytes: row.get::<_, i64>(3)?.try_into()?,
@@ -343,6 +351,8 @@ mod tests {
         assert_eq!(view.quarantined_bytes, 7);
         assert_eq!(view.restored_bytes, 0);
         assert_eq!(view.items[0].events.len(), 3);
+        assert!(!view.items[0].artifact_identity.is_empty());
+        assert!(!view.items[0].detection_evidence.is_empty());
         assert_eq!(fs::read(&view.items[0].destination).unwrap(), b"fixture");
         assert!(!view.items[0].original.exists());
         assert_eq!(fs::read(tmp.path().join(FILE_NAME)).unwrap(), original);

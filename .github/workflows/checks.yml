@@ -115,6 +115,17 @@ jobs:
           path: ${{ runner.temp }}/native-windows-stage7.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Inspect genuine generated recovery records in the native workbench
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .github/qualification/recovery-ui-windows.ps1 -Executable target/debug/stackrinse-desktop.exe
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: windows-native-generated-recovery
+          path: ${{ runner.temp }}/stage10-recovery-*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Install Chromium for interaction tests
         if: runner.os == 'Linux'
         working-directory: apps/stackrinse-desktop

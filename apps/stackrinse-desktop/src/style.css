@@ -1750,6 +1750,10 @@ select,
 .recoveryItem ol { list-style: decimal; }
 .recoveryItem li, .reviewRefusals li { margin: 8px 0; }
 .reviewRefusals li p { color: var(--muted); font-size: 12px; }
+.reviewEffects { display: grid; gap: 8px; margin: 0 16px; padding: 12px 0; }
+.reviewEffects > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 8px; }
+.reviewEffects dt { color: var(--muted); font-size: 12px; }
+.reviewEffects dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 
 .storageSummary { margin-bottom: 16px; }
 .storageSummary .sectionHead { flex-wrap: wrap; gap: 7px; }
