@@ -931,8 +931,7 @@ function App() {
                       </span>
                     </div>
                     <dl className="reviewEffects" aria-label="Operation and storage effects">
-                      <div><dt>Current action</dt><dd>Dry-run review</dd></div>
-                      <div><dt>Effect on files</dt><dd>This review leaves every file in place.</dd></div>
+                      <div><dt>Effect on files</dt><dd>Files stay in place during this review.</dd></div>
                       <div><dt>Storage</dt><dd>Logical file lengths. Allocation is unmeasured. Same-volume quarantine generally keeps allocated storage in use.</dd></div>
                     </dl>
                     {plan.complete_inventory === false && <p className="prefHint">
@@ -960,7 +959,7 @@ function App() {
                               Remove from review
                             </button>
                           </div>
-                          <p><b>Review evidence</b> {c.evidence ? `${c.evidence}. ` : ""}{c.reason}</p>
+                          <p><b>Review evidence</b> {c.evidence && !c.reason.includes(c.evidence) ? `${c.evidence}. ` : ""}{c.reason}</p>
                           <p>
                             <b>Rebuild</b> {c.rebuild}
                           </p>
