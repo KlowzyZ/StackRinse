@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stackrinse_core::{
     recovery::{
-        reconcile, Approved, Epoch, Review, Slot, State, JOURNAL_APPLICATION_ID, JOURNAL_SCHEMA,
-        JOURNAL_VERSION,
+        operation_outcome, reconcile, Approved, Epoch, Review, Slot, State, JOURNAL_APPLICATION_ID,
+        JOURNAL_SCHEMA, JOURNAL_VERSION,
     },
     Classification, ScanOptions,
 };
@@ -422,20 +422,7 @@ impl Fixture {
         {
             return Err("registered root, project or slot parent changed".into());
         }
-        // A real project cannot rely on checks for mutable markers. This contract
-        // excludes Git entirely and additionally relies on exclusive fixture ownership.
-        for path in [&self.root, &project, &cache] {
-            for marker in [".git", ".hg", ".svn"] {
-                if !missing(&path.join(marker))? {
-                    return Err("repository metadata is outside the fixture contract".into());
-                }
-            }
-        }
-        for entry in fs::read_dir(cache)? {
-            if entry?.file_name() != BYTECODE {
-                return Err("unexpected cache entry".into());
-            }
-        }
+        self.verify_layout()?;
         let source = open(&project.join(SOURCE), false, READ_ACCESS)?;
         if stamp(&source)? != registration.source || !byte_equal(&source, SOURCE_BYTES)? {
             return Err("the producer input changed".into());
@@ -453,9 +440,29 @@ impl Fixture {
             _project: project_pins,
             original: from,
             vault,
-            _source: source,
+            source,
             artifact,
         })
+    }
+
+    fn verify_layout(&self) -> Result<()> {
+        let project = self.root.join(PROJECT);
+        let cache = project.join(CACHE);
+        // A real project cannot rely on checks for mutable markers. This contract
+        // excludes Git entirely and additionally relies on exclusive fixture ownership.
+        for path in [&self.root, &project, &cache] {
+            for marker in [".git", ".hg", ".svn"] {
+                if !missing(&path.join(marker))? {
+                    return Err("repository metadata is outside the fixture contract".into());
+                }
+            }
+        }
+        for entry in fs::read_dir(cache)? {
+            if entry?.file_name() != BYTECODE {
+                return Err("unexpected cache entry".into());
+            }
+        }
+        Ok(())
     }
 
     fn paths(&self, direction: Direction) -> (PathBuf, PathBuf) {
@@ -482,12 +489,13 @@ impl Fixture {
         }
         let _lease = self.lease()?;
         let epoch = *self.epoch.lock().unwrap();
-        let plan = approval.consume(
+        let approval = approval.authorize(
             epoch,
             self.cancelled.load(Ordering::Acquire),
             Instant::now(),
             TTL,
         )?;
+        let plan = approval.data();
         if plan.registration != self.registration {
             return Err("plan is outside this fixture session".into());
         }
@@ -529,20 +537,27 @@ impl Fixture {
         // Hold the policy writer gate across the rename. Cancellation is a
         // boundary between items, not a promise to interrupt an in-flight syscall.
         let current = self.epoch.lock().unwrap();
-        if *current != epoch
-            || self.cancelled.load(Ordering::Acquire)
-            || plan.issued.elapsed() >= TTL
-        {
+        let validate = || -> Result<()> {
+            self.verify_layout()?;
+            if stamp(&live.source)? != plan.registration.source
+                || stamp(&live.artifact)? != plan.registration.artifact
+            {
+                return Err("held evidence changed before movement".into());
+            }
+            approval.check(
+                *current,
+                self.cancelled.load(Ordering::Acquire),
+                Instant::now(),
+            )?;
+            Ok(())
+        };
+        if let Err(reason) = validate() {
             let state = if direction == Direction::Move {
                 State::Interrupted
             } else {
                 State::RestoreInterrupted
             };
-            record(
-                &mut db,
-                state,
-                "authorization changed, cancelled or expired before movement",
-            )?;
+            record(&mut db, state, &reason.to_string())?;
             events.push(Progress::new(self, direction, plan.issued, state));
             return Ok(events);
         }
@@ -555,13 +570,8 @@ impl Fixture {
         drop(current);
         after_move();
         let [original, vault] = self.observations();
-        let decision = reconcile(intent, original, vault).expect("intent decision");
-        let decision = match (result.is_ok(), decision) {
-            (false, State::Interrupted) => State::Failed,
-            (false, State::RestoreInterrupted) => State::RestoreFailed,
-            (false, _) | (true, State::Interrupted | State::RestoreInterrupted) => State::Ambiguous,
-            (true, other) => other,
-        };
+        let decision =
+            operation_outcome(intent, result.is_ok(), original, vault).expect("intent decision");
         let reason = result
             .err()
             .map(|error| format!("Native refusal ({:?})", error.raw_os_error()));
@@ -606,7 +616,7 @@ struct Live {
     _project: Ancestors,
     original: Ancestors,
     vault: Ancestors,
-    _source: File,
+    source: File,
     artifact: File,
 }
 

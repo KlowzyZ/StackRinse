@@ -137,6 +137,27 @@ pub fn reconcile(state: State, original: Slot, vault: Slot) -> Option<State> {
     }
 }
 
+/// Combine the native return value with observations made after the call.
+/// Only matching slot evidence and native success can complete an operation.
+pub fn operation_outcome(
+    intent: State,
+    succeeded: bool,
+    original: Slot,
+    vault: Slot,
+) -> Option<State> {
+    if !matches!(intent, State::MoveIntent | State::RestoreIntent) {
+        return None;
+    }
+    match (succeeded, reconcile(intent, original, vault)?) {
+        (false, State::Interrupted) => Some(State::Failed),
+        (false, State::RestoreInterrupted) => Some(State::RestoreFailed),
+        (false, _) | (true, State::Interrupted | State::RestoreInterrupted) => {
+            Some(State::Ambiguous)
+        }
+        (true, other) => Some(other),
+    }
+}
+
 /// An in-process monotonic snapshot. A new scan or any policy edit changes its
 /// epoch, including an edit that eventually restores the original preferences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,6 +200,41 @@ impl<T> Review<T> {
 
 pub struct Approved<T>(Review<T>);
 
+/// A single consumed approval and its monotonic authorization boundary. An
+/// executor must hold its policy lock while checking this value and dispatching.
+pub struct Execution<T> {
+    data: T,
+    epoch: Epoch,
+    issued: Instant,
+    ttl: Duration,
+}
+
+impl<T> Execution<T> {
+    pub fn data(&self) -> &T {
+        &self.data
+    }
+
+    pub fn check(
+        &self,
+        current: Epoch,
+        cancelled: bool,
+        now: Instant,
+    ) -> Result<(), AuthorizationError> {
+        if cancelled {
+            Err(AuthorizationError::Cancelled)
+        } else if self.epoch != current {
+            Err(AuthorizationError::Stale)
+        } else if now
+            .checked_duration_since(self.issued)
+            .is_none_or(|age| age >= self.ttl)
+        {
+            Err(AuthorizationError::Expired)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl<T> Approved<T> {
     pub fn data(&self) -> &T {
         &self.0.data
@@ -191,19 +247,25 @@ impl<T> Approved<T> {
         now: Instant,
         ttl: Duration,
     ) -> Result<T, AuthorizationError> {
+        Ok(self.authorize(current, cancelled, now, ttl)?.data)
+    }
+
+    pub fn authorize(
+        self,
+        current: Epoch,
+        cancelled: bool,
+        now: Instant,
+        ttl: Duration,
+    ) -> Result<Execution<T>, AuthorizationError> {
         let Self(review) = self;
-        if cancelled {
-            Err(AuthorizationError::Cancelled)
-        } else if review.epoch != current {
-            Err(AuthorizationError::Stale)
-        } else if now
-            .checked_duration_since(review.issued)
-            .is_none_or(|age| age >= ttl)
-        {
-            Err(AuthorizationError::Expired)
-        } else {
-            Ok(review.data)
-        }
+        let execution = Execution {
+            data: review.data,
+            epoch: review.epoch,
+            issued: review.issued,
+            ttl,
+        };
+        execution.check(current, cancelled, now)?;
+        Ok(execution)
     }
 }
 
@@ -255,5 +317,43 @@ mod tests {
             Err(AuthorizationError::Stale)
         );
         assert_eq!(approval().consume(epoch, false, now, ttl), Ok("disposable"));
+        let execution = approval().authorize(epoch, false, now, ttl).unwrap();
+        assert_eq!(
+            execution.check(epoch, false, now + ttl),
+            Err(AuthorizationError::Expired)
+        );
+        assert_eq!(
+            execution.check(Epoch { scan: 2, ..epoch }, false, now),
+            Err(AuthorizationError::Stale)
+        );
+        assert_eq!(
+            execution.check(epoch, true, now),
+            Err(AuthorizationError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn native_success_and_observed_slots_must_agree() {
+        use Slot::{Matching, Missing};
+        assert_eq!(
+            operation_outcome(State::MoveIntent, true, Missing, Matching),
+            Some(State::Quarantined)
+        );
+        assert_eq!(
+            operation_outcome(State::MoveIntent, false, Missing, Matching),
+            Some(State::Ambiguous)
+        );
+        assert_eq!(
+            operation_outcome(State::MoveIntent, true, Matching, Missing),
+            Some(State::Ambiguous)
+        );
+        assert_eq!(
+            operation_outcome(State::RestoreIntent, false, Missing, Matching),
+            Some(State::RestoreFailed)
+        );
+        assert_eq!(
+            operation_outcome(State::Quarantined, true, Matching, Missing),
+            None
+        );
     }
 }

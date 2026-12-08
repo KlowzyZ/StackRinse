@@ -113,7 +113,7 @@ fn generated_round_trip_and_conflict() -> Result<()> {
     completed(&progress, State::Restored);
     assert_eq!(fixture.observations(), [Slot::Matching, Slot::Missing]);
     assert_eq!(fs::read(fixture.original())?, original);
-    assert_eq!(latest(&fixture.journal()?)?, Some(State::Restored));
+    assert_eq!(latest(&*fixture.journal()?)?, Some(State::Restored));
     export_evidence(
         &fixture,
         "restored.sqlite3",
@@ -261,7 +261,7 @@ fn generated_authorization_cancellation_and_journal_refusal() -> Result<()> {
         .prepare(Direction::Move, &options, Instant::now() - TTL)?
         .approve();
     assert!(fixture.execute(expired, || {}, || {}).is_err());
-    assert!(latest(&fixture.journal()?)?.is_none());
+    assert!(latest(&*fixture.journal()?)?.is_none());
     let approval = fixture.review(Direction::Move, &options)?.approve();
     completed(
         &fixture.execute(
