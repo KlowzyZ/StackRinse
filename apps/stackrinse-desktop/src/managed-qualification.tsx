@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Archive, ClipboardCheck, ScanLine } from "lucide-react";
 import mark from "../src-tauri/icons/mark.svg";
@@ -54,12 +54,18 @@ export function ManagedWorkbench() {
   const [selection, setSelection] = useState<number[]>([]);
   const [scanned, setScanned] = useState(false);
   const [review, setReview] = useState<{ action: Action; token: string; items: Item[] } | null>(null);
+  const reviewPanel = useRef<HTMLElement>(null);
   const [monitor, setMonitor] = useState(false);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useLayoutEffect(() => {
+    if (!review) return;
+    reviewPanel.current?.focus({ preventScroll: true });
+    reviewPanel.current?.scrollIntoView({ block: "start" });
+  }, [review]);
   useEffect(() => {
     if (!monitor) return;
     let alive = true;
@@ -147,7 +153,7 @@ export function ManagedWorkbench() {
           {update?.measurementAvailable === false && <p>Volume free-space observation unavailable.</p>}
           {monitor && <button onClick={() => void invoke("managed_cancel").catch(reason => setError(String(reason)))}>Cancel pending items</button>}
         </section>}
-        {review && <section className="panel managedPanel" aria-label="Confirm operation">
+        {review && <section className="panel managedPanel" aria-label="Confirm operation" tabIndex={-1} ref={reviewPanel}>
           <h2><ClipboardCheck size={16} /> {labels[review.action]} review</h2>
           <p>{consequences[review.action]}</p>
           <ul>{review.items.map(item => <li key={item.id}>
