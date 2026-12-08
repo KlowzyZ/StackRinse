@@ -1,8 +1,6 @@
 //! NTFS qualification probes only. No public API or project path input.
 #![cfg(windows)]
 
-#[path = "windows_handles/generated.rs"]
-mod generated;
 #[path = "windows_handles/relative.rs"]
 mod relative;
 #[path = "windows_handles/vault.rs"]
@@ -42,6 +40,9 @@ macro_rules! information {
         info
     }};
 }
+
+#[path = "windows_handles/generated.rs"]
+mod generated;
 
 fn open(path: &Path, directory: bool, access: u32) -> io::Result<File> {
     open_with_share(path, directory, access, FILE_SHARE_READ)

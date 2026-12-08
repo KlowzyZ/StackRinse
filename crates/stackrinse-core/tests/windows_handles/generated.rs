@@ -346,6 +346,8 @@ impl Fixture {
             if !report.inventory_complete() || candidate.is_none() {
                 return Err("current complete, eligible fixture inventory required".into());
             }
+        } else if !options.exclusions.is_empty() || !options.protected_projects.is_empty() {
+            return Err("restore requires an unchanged private fixture policy".into());
         }
         Ok(Review::new(
             Plan {
@@ -417,24 +419,8 @@ impl Fixture {
     }
 
     fn observations(&self) -> [Slot; 2] {
-        [self.original(), self.quarantined()].map(|path| {
-            if matches!(missing(&path), Ok(true)) {
-                return Slot::Missing;
-            }
-            let live = open_with_share(
-                &path,
-                false,
-                READ_ACCESS,
-                FILE_SHARE_READ | FILE_SHARE_DELETE,
-            )
-            .ok()
-            .and_then(|file| stamp(&file).ok());
-            if live.as_ref() == Some(&self.registration.artifact) {
-                Slot::Matching
-            } else {
-                Slot::Uncertain
-            }
-        })
+        [self.original(), self.quarantined()]
+            .map(|path| observe_slot(&path, &self.registration.artifact))
     }
 
     fn execute(
@@ -664,6 +650,25 @@ fn record(db: &mut Connection, state: State, detail: &str) -> Result<()> {
     append(&tx, state, detail)?;
     tx.commit()?;
     Ok(())
+}
+
+fn observe_slot(path: &Path, expected: &FileStamp) -> Slot {
+    if matches!(missing(path), Ok(true)) {
+        return Slot::Missing;
+    }
+    let live = open_with_share(
+        path,
+        false,
+        READ_ACCESS,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
+    )
+    .ok()
+    .and_then(|file| stamp(&file).ok());
+    if live.as_ref() == Some(expected) {
+        Slot::Matching
+    } else {
+        Slot::Uncertain
+    }
 }
 
 fn read_registration(db: Connection, expected: &Registration) -> Result<Connection> {
@@ -963,5 +968,147 @@ fn generated_late_collision_preserves_both_slots() -> Result<()> {
         b"Late occupied destination"
     );
     assert!(perform(&fixture, Direction::Restore).is_err());
+    Ok(())
+}
+
+const GENERATED_CHECKPOINT: &str = "STACKRINSE_GENERATED_CHECKPOINT=";
+
+#[test]
+fn generated_worker() -> Result<()> {
+    let Some(stop) = std::env::var_os("STACKRINSE_STAGE10_TEST_STOP") else {
+        return Ok(());
+    };
+    let fixture = Fixture::create()?;
+    let stop = stop.to_str().ok_or("invalid checkpoint")?;
+    let direction = if stop == "restore_moved" {
+        completed(&perform(&fixture, Direction::Move)?, State::Quarantined);
+        Direction::Restore
+    } else {
+        Direction::Move
+    };
+    let checkpoint = || {
+        use std::io::Write;
+        let root = fixture.root.file_name().unwrap().to_str().unwrap();
+        let evidence = serde_json::to_string(&fixture.registration).unwrap();
+        println!("{GENERATED_CHECKPOINT}{root}\t{evidence}");
+        io::stdout().flush().unwrap();
+        io::stdin().read_line(&mut String::new()).unwrap();
+    };
+    let approval = fixture
+        .review(direction, &ScanOptions::default())?
+        .approve();
+    fixture.execute(
+        approval,
+        || {
+            if stop == "move_intent" {
+                checkpoint();
+            }
+        },
+        || {
+            if matches!(stop, "move_moved" | "restore_moved") {
+                checkpoint();
+            }
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires CPython 3.12 and disposable NTFS qualification"]
+fn generated_process_termination_reconciles_and_never_moves() -> Result<()> {
+    let parent = match std::env::var_os("STACKRINSE_VHD_FIXTURE_ROOT") {
+        Some(volume) => tempfile::tempdir_in(volume)?,
+        None => tempfile::tempdir()?,
+    };
+    for (stop, intent, expected, slots) in [
+        (
+            "move_intent",
+            State::MoveIntent,
+            State::Interrupted,
+            [Slot::Matching, Slot::Missing],
+        ),
+        (
+            "move_moved",
+            State::MoveIntent,
+            State::Quarantined,
+            [Slot::Missing, Slot::Matching],
+        ),
+        (
+            "restore_moved",
+            State::RestoreIntent,
+            State::Restored,
+            [Slot::Matching, Slot::Missing],
+        ),
+    ] {
+        let receipt = super::interruption::terminate_at(
+            Command::new(std::env::current_exe()?)
+                .args(["--exact", "generated::generated_worker", "--nocapture"])
+                .env("STACKRINSE_STAGE10_TEST_PARENT", parent.path())
+                .env("STACKRINSE_STAGE10_TEST_STOP", stop),
+            GENERATED_CHECKPOINT,
+        )?;
+        let (name, evidence) = receipt
+            .split_once('\t')
+            .ok_or("invalid child's checkpoint")?;
+        if !name.starts_with(".tmp")
+            || !matches!(
+                Path::new(name).components().collect::<Vec<_>>().as_slice(),
+                [Component::Normal(_)]
+            )
+        {
+            return Err("child did not report a fixture component".into());
+        }
+        let expected_registration: Registration = serde_json::from_str(evidence)?;
+        let root = parent.path().join(name).canonicalize()?;
+        let project = root.join(PROJECT);
+        let original_parent = project.join(CACHE);
+        let vault_parent = root.join(VAULT);
+        let pins = [
+            directory(&root)?,
+            directory(&project)?,
+            directory(&original_parent)?,
+            directory(&vault_parent)?,
+        ];
+        assert_eq!(identity(pins[0].leaf())?, expected_registration.root);
+        assert_eq!(identity(pins[1].leaf())?, expected_registration.project);
+        assert_eq!(
+            identity(pins[2].leaf())?,
+            expected_registration.source_parent
+        );
+        assert_eq!(identity(pins[3].leaf())?, expected_registration.vault);
+        let original = original_parent.join(BYTECODE);
+        let vault = vault_parent.join(BYTECODE);
+        let db = Connection::open_with_flags(
+            root.join(JOURNAL),
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;",
+        )?;
+        let mut db = read_registration(db, &expected_registration)?;
+        let item: (String, String, String, u64) = db.query_row(
+            "SELECT original,destination,identity,bytes FROM item WHERE op=?",
+            [OPERATION],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(Path::new(&item.0), original);
+        assert_eq!(Path::new(&item.1), vault);
+        assert_eq!(item.2, format!("{:?}", expected_registration.artifact.id));
+        assert_eq!(item.3, expected_registration.artifact.size);
+        let observe =
+            || [&original, &vault].map(|path| observe_slot(path, &expected_registration.artifact));
+        assert_eq!(observe(), slots);
+        assert_eq!(latest(&db)?, Some(intent));
+        let decision =
+            reconcile(intent, slots[0], slots[1]).ok_or("missing reconciliation result")?;
+        assert_eq!(decision, expected);
+        record(
+            &mut db,
+            decision,
+            "reopened after process termination and verified identity and SHA-256",
+        )?;
+        assert_eq!(observe(), slots);
+        println!("Terminated generated CPython fixture at {stop}. Reopened journal and verified {expected} without retrying movement.");
+    }
     Ok(())
 }
