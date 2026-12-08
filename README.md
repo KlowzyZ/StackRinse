@@ -49,6 +49,8 @@ The portable build is unsigned and does not need an installer or a development s
 
 The current workbench also includes clearer return navigation, a smaller startup bundle and verified native close behavior on Linux. [Desktop lifecycle](docs/native-lifecycle.md) · [Accessibility audit](docs/stage7-audit.md) · [Privacy](docs/privacy.md) · [Distribution support](docs/distribution.md) · [Product readiness](docs/stage9-readiness.md)
 
+The generated-artifact recovery work uses an isolated CPython and NTFS fixture. Normal discovery and Cleanup Review remain non-destructive. [Stage 10 contract](docs/stage10-cleanup-contract.md)
+
 These development features are not part of the public Windows alpha above. See the [changelog](CHANGELOG.md) for details.
 
 ## Safety and privacy

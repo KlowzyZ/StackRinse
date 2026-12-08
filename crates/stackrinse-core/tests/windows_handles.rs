@@ -41,6 +41,9 @@ macro_rules! information {
     }};
 }
 
+#[path = "windows_handles/generated.rs"]
+mod generated;
+
 fn open(path: &Path, directory: bool, access: u32) -> io::Result<File> {
     open_with_share(path, directory, access, FILE_SHARE_READ)
 }
@@ -49,11 +52,18 @@ fn open_with_share(path: &Path, directory: bool, access: u32, sharing: u32) -> i
     let file = OpenOptions::new()
         .access_mode(access)
         .share_mode(sharing)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .custom_flags(
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+        )
         .open(path)?;
     let tag = information!(file, FileAttributeTagInfo, FILE_ATTRIBUTE_TAG_INFO);
     let standard = information!(file, FileStandardInfo, FILE_STANDARD_INFO);
-    if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    if tag.FileAttributes
+        & (FILE_ATTRIBUTE_REPARSE_POINT
+            | FILE_ATTRIBUTE_OFFLINE
+            | FILE_ATTRIBUTE_RECALL_ON_OPEN
+            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+        != 0
         || standard.Directory != directory
         || (!directory && standard.NumberOfLinks != 1)
     {
