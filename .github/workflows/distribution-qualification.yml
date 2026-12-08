@@ -111,7 +111,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (-not (Select-String -LiteralPath "target/$env:TARGET/release/nsis/x64/installer.nsi" -Pattern '^!include .*[\\/]nsis[\\/]installer-hooks\.nsh"$' -Quiet)) {
+          $nsisScript = "target/$env:TARGET/release/nsis/x64/installer.nsi"
+          if (-not (Select-String -LiteralPath $nsisScript -Pattern '^!include .*[\\/]nsis[\\/]installer-hooks\.nsh"$' -Quiet) -or
+              -not (Select-String -LiteralPath $nsisScript -Pattern '^\s+!insertmacro NSIS_HOOK_PREINSTALL\s*$' -Quiet)) {
             throw 'The generated NSIS script does not include the StackRinse installer hook.'
           }
           node .github/release/verify-embedded.mjs target/$env:TARGET/release apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
