@@ -1,6 +1,8 @@
 //! Read-only artifact inventory. Plans are snapshots, never deletion capabilities.
 pub mod containers;
 pub mod insights;
+#[cfg(all(windows, feature = "managed-qualification"))]
+pub mod managed;
 pub mod monitoring;
 mod policy;
 pub mod recovery;
@@ -234,3 +236,6 @@ pub fn dry_run_selected(report: &Report, selected: impl Fn(&Project, &Candidate)
         logical_bytes,
     }
 }
+
+#[cfg(all(windows, feature = "managed-qualification"))]
+extern crate self as stackrinse_core;
