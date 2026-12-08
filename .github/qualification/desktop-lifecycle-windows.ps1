@@ -1,5 +1,7 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Executable
+    [Parameter(Mandatory = $true)][string]$Executable,
+    [string]$RecoveryState,
+    [string]$Screenshot = "$env:RUNNER_TEMP/native-windows-stage7.png"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,9 +41,9 @@ try {
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not $ready) { throw 'The native StackRinse window or isolated WebView2 process did not become ready.' }
 
-    & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/../release/windows-scan-ui.ps1" `
-        -Handle ($app.MainWindowHandle.ToInt64()) `
-        -Screenshot "$env:RUNNER_TEMP/native-windows-stage7.png" -Maximize
+    $arguments = @('-Handle', $app.MainWindowHandle.ToInt64(), '-Screenshot', $Screenshot, '-Maximize')
+    if ($RecoveryState) { $arguments += @('-RecoveryState', $RecoveryState) }
+    & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/../release/windows-scan-ui.ps1" @arguments
     if ($LASTEXITCODE -eq 2) {
         'Windows UI Automation could not inspect WebView2 controls on this runner.' |
             Add-Content $env:GITHUB_STEP_SUMMARY

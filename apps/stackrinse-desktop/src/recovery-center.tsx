@@ -25,6 +25,8 @@ export type Journal = {
     operation: string;
     original: string;
     destination: string;
+    artifactIdentity?: string;
+    detectionEvidence?: string;
     logicalBytes: number;
     recordedAtMs: number;
     state: State;
@@ -99,9 +101,15 @@ export function RecoveryCenter({ native }: { native: boolean }) {
               <div><dt>Last recorded location</dt><dd>{recordedInVault.has(item.state) ? item.destination :
                 ["restored", "interrupted"].includes(item.state) ? item.original : "Unverified"}</dd></div>
               <div><dt>Record created</dt><dd>{new Date(item.recordedAtMs).toLocaleString()}</dd></div>
+              {item.artifactIdentity && <div><dt>Recorded artifact identity</dt><dd className="mono">{item.artifactIdentity}</dd></div>}
+              {item.detectionEvidence && <div><dt>Recorded detection evidence</dt><dd>{item.detectionEvidence}</dd></div>}
+              <div><dt>Restoration review</dt><dd>{recordedInVault.has(item.state) ?
+                "The record places this item in quarantine. Restoration requires fresh verification of both locations." :
+                "The latest record does not establish a verified restoration candidate."}</dd></div>
               <div><dt>Storage evidence</dt><dd>Allocation and free-space change were not recorded.</dd></div>
             </dl>
-            <ol>{item.events.map((event) => (
+            <div className="recoveryPaths"><strong>Recorded operation steps</strong></div>
+            <ol aria-label="Recorded operation steps">{item.events.map((event) => (
               <li key={event.sequence}><strong>{labels[event.state]}</strong> · {event.detail}</li>
             ))}</ol>
             {inspectionNote[item.state] && <p className="prefHint">{inspectionNote[item.state]}</p>}

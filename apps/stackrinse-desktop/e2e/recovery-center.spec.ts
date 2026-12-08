@@ -36,6 +36,7 @@ test("restore refusal shows historical locations and explains inspection", async
         totalItems: 1, quarantinedBytes: 7, restoredBytes: 0, attention: 1,
         items: [{
           operation: "fixture", original, destination, logicalBytes: 7, recordedAtMs: 42,
+          artifactIdentity: "fixture file ID", detectionEvidence: "Verified producer output",
           state: "restore_refused",
           events: [
             { sequence: 1, state: "authorized", detail: "Fixture authorization" },
@@ -53,6 +54,9 @@ test("restore refusal shows historical locations and explains inspection", async
     await expect(journal.getByText("Original slot is occupied", { exact: false })).toBeVisible();
     await expect(journal.getByText("StackRinse has not inspected those locations", { exact: false })).toBeVisible();
     await expect(journal.getByText("preserve any file at the original location", { exact: false })).toBeVisible();
+    await expect(journal.getByText("fixture file ID", { exact: true })).toBeVisible();
+    await expect(journal.getByText("Verified producer output", { exact: true })).toBeVisible();
+    await expect(journal.getByRole("list", { name: "Recorded operation steps" }).getByRole("listitem")).toHaveCount(4);
     await expect(journal.getByRole("button")).toHaveCount(0);
   } finally {
     fixture.dispose();
