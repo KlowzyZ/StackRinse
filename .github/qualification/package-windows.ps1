@@ -105,8 +105,12 @@ if ($VerifyRefusedInstall) {
     $beforeSentinel = (Get-FileHash -LiteralPath $sentinel).Hash
     $blocked = "$sentinel\child"
     $status = Invoke-InstallerProcess $blocked 45000
-    if ((Get-FileHash -LiteralPath $sentinel).Hash -ne $beforeSentinel -or
-        (Test-Path -LiteralPath $blocked) -or (Test-Path -LiteralPath $shortcut)) {
+    $sentinelPreserved = (Test-Path -LiteralPath $sentinel -PathType Leaf) -and
+        (Get-FileHash -LiteralPath $sentinel).Hash -eq $beforeSentinel
+    $destinationCreated = Test-Path -LiteralPath $blocked
+    $shortcutCreated = Test-Path -LiteralPath $shortcut
+    Write-Output "Blocked install exit $status, sentinel preserved $sentinelPreserved, destination created $destinationCreated, shortcut created $shortcutCreated."
+    if (-not $sentinelPreserved -or $destinationCreated -or $shortcutCreated) {
         throw 'The blocked installer changed its sentinel, destination or Start Menu state.'
     }
     if ($status -eq 0) { throw 'The blocked installer returned success.' }
