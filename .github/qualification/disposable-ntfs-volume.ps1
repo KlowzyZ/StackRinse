@@ -20,7 +20,8 @@ New-Item -ItemType Directory -Path $scope, $mount | Out-Null
 if (Test-Path -LiteralPath $image) { throw 'The VHD fixture path already exists.' }
 try {
     try {
-        New-VHD -Path $image -Dynamic -SizeBytes 128MB | Out-Null
+        $diskSize = if ($ManagedDesktop) { 256MB } else { 128MB }
+        New-VHD -Path $image -Dynamic -SizeBytes $diskSize | Out-Null
         Mount-VHD -Path $image -PassThru | Out-Null
     } catch {
         "Isolated NTFS attachment unavailable on this runner. $($_.Exception.Message)" |

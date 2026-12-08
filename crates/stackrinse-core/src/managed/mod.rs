@@ -217,7 +217,7 @@ fn provision(root: &Path, volume: &Path) -> Result<()> {
              CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=1));
              INSERT INTO managed_version VALUES (1);
              CREATE TABLE observation (seq INTEGER PRIMARY KEY, action TEXT NOT NULL, before_bytes INTEGER NOT NULL, after_bytes INTEGER NOT NULL);
-             CREATE TABLE disposition (seq INTEGER PRIMARY KEY, state TEXT NOT NULL, detail TEXT NOT NULL);
+             CREATE TABLE disposition (seq INTEGER PRIMARY KEY, after_event INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL);
              COMMIT;",
         )?;
         members.push((fixture.registration, fixture.journal_id));
@@ -360,21 +360,27 @@ impl Area {
             self.check_db(&db)?;
             let current = latest(&db)?;
             let removal = disposition(&db)?;
-            let (mut steps, disposition_steps) = (
-                db.prepare("SELECT state, detail FROM event ORDER BY seq LIMIT 33")?
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?,
-                db.prepare("SELECT state, detail FROM disposition ORDER BY seq LIMIT 33")?
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?,
-            );
-            steps.extend(disposition_steps);
+            let steps = db.prepare(
+                "SELECT state, detail FROM (
+                    SELECT seq AS checkpoint, 0 AS kind, seq, state, detail FROM event
+                    UNION ALL
+                    SELECT after_event, 1, seq, state, detail FROM disposition
+                ) ORDER BY checkpoint, kind, seq LIMIT 36",
+            )?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
             let evidence = &member.registration.artifact;
-            let state = removal.clone().or_else(|| current.map(|value| value.to_string())).unwrap_or_else(|| "available".into());
-            let actions = if revoked || removal.is_some() {
+            let state = if current == Some(State::Restored) {
+                State::Restored.to_string()
+            } else {
+                removal.clone().or_else(|| current.map(|value| value.to_string())).unwrap_or_else(|| "available".into())
+            };
+            let actions = if revoked {
                 Vec::new()
             } else {
-                match current {
-                    None if member.observations() == [Slot::Matching, Slot::Missing] => vec![Action::Quarantine],
-                    Some(s) if s.recorded_in_vault() && member.observations() == [Slot::Missing, Slot::Matching] => if unresolved { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] },
+                match (current, removal.as_deref(), member.observations()) {
+                    (None, None, [Slot::Matching, Slot::Missing]) => vec![Action::Quarantine],
+                    (Some(s), None | Some("remove_refused"), [Slot::Missing, Slot::Matching]) if s.recorded_in_vault() => {
+                        if unresolved || removal.is_some() { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
+                    }
                     _ => Vec::new(),
                 }
             };
@@ -616,16 +622,24 @@ impl Area {
         if !latest(&db)?.is_some_and(State::recorded_in_vault) || disposition(&db)?.is_some() {
             return Err("A verified quarantine record is required.".into());
         }
-        let live = member.locked_pair(Direction::Restore, 0)?;
+        let live = match member.locked_pair(Direction::Restore, 0) {
+            Ok(live) => live,
+            Err(error) => {
+                append_disposition(&mut db, "remove_refused", &error.to_string())?;
+                return Ok("remove_refused".into());
+            }
+        };
         if stamp(&live.artifact)? != member.registration.artifact {
             return Err("The quarantined object changed.".into());
         }
         append_disposition(
             &mut db,
             "remove_intent",
-            "Separately approved. Fixture retention permits permanent removal.",
+            "Separately approved. The enrolled fixture policy permits immediate removal.",
         )?;
         after_intent();
+        #[cfg(test)]
+        tests::checkpoint("before-disposition");
         if cancel.load(Ordering::Acquire)
             || issued.elapsed() >= std::time::Duration::from_secs(30)
             || !matches!(missing(&self.root.join("revoked")), Ok(true))
@@ -654,6 +668,8 @@ impl Area {
             )
         });
         drop(live.artifact);
+        #[cfg(test)]
+        tests::checkpoint("after-disposition");
         let slots = member.observations();
         let (state, detail) = match (outcome, slots) {
             (Ok(()), [Slot::Missing, Slot::Missing]) => (
@@ -707,7 +723,7 @@ fn disposition(db: &rusqlite::Connection) -> Result<Option<String>> {
         .as_slice()
     {
         []
-        | ["remove_intent"]
+        | ["remove_intent" | "remove_refused"]
         | ["remove_intent", "removed" | "remove_ambiguous" | "remove_refused"] => {
             Ok(entries.last().cloned())
         }
@@ -720,7 +736,7 @@ fn append_disposition(db: &mut rusqlite::Connection, state: &str, detail: &str) 
     let current = disposition(&tx)?;
     if !matches!(
         (current.as_deref(), state),
-        (None, "remove_intent")
+        (None, "remove_intent" | "remove_refused")
             | (
                 Some("remove_intent"),
                 "removed" | "remove_ambiguous" | "remove_refused"
@@ -729,9 +745,12 @@ fn append_disposition(db: &mut rusqlite::Connection, state: &str, detail: &str) 
         return Err("Invalid permanent-removal transition.".into());
     }
     tx.execute(
-        "INSERT INTO disposition(state,detail) VALUES(?,?)",
+        "INSERT INTO disposition(after_event,state,detail) SELECT COALESCE(max(seq),0),?,? FROM event",
         params![state, detail],
     )?;
     tx.commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

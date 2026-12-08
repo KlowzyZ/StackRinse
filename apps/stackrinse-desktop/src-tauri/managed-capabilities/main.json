@@ -1,0 +1,7 @@
+{
+  "identifier": "managed-qualification-main",
+  "description": "The embedded Windows qualification renderer can review and operate on its enrolled fixture.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["registered-fixture"]
+}

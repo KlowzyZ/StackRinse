@@ -3,6 +3,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     -not $env:STACKRINSE_STAGE11_BOUND_VOLUME -or -not $env:STACKRINSE_VHD_FIXTURE_ROOT) {
     throw 'This executable is built exclusively for the bound disposable hosted VHD.'
 }
+$env:STACKRINSE_STAGE11_INITIALIZE = '1'
+cargo test --locked --release -p stackrinse-core --features managed-qualification --lib managed::tests:: -- --ignored --nocapture
+if ($LASTEXITCODE -ne 0) { throw 'Managed backend adversarial qualification failed.' }
 $evidence = Join-Path $env:RUNNER_TEMP 'stage11-evidence'
 New-Item -Path $evidence -ItemType Directory | Out-Null
 $env:TAURI_CONFIG = '{"identifier":"dev.klowzy.stackrinse.managed-qualification","bundle":{"active":false}}'

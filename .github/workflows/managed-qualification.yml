@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: managed-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   qualify:
     name: Optimized managed desktop on a disposable NTFS VHD
