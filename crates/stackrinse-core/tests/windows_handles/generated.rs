@@ -515,6 +515,16 @@ impl Fixture {
         after_intent: impl FnOnce(),
         after_move: impl FnOnce(),
     ) -> Result<Vec<Progress>> {
+        self.execute_with_progress(approval, after_intent, after_move, |_| {})
+    }
+
+    fn execute_with_progress(
+        &self,
+        approval: Approved<Plan>,
+        after_intent: impl FnOnce(),
+        after_move: impl FnOnce(),
+        mut observer: impl FnMut(&Progress),
+    ) -> Result<Vec<Progress>> {
         let root_pin = directory(&self.root)?;
         if identity(root_pin.leaf())? != self.registration.root {
             return Err("registered fixture root changed".into());
@@ -539,12 +549,13 @@ impl Fixture {
             Direction::Restore if previous.is_some_and(State::recorded_in_vault) => {}
             _ => return Err("operation is already present or not restorable".into()),
         }
-        let mut events = vec![Progress::new(
-            self,
-            direction,
-            plan.issued,
-            previous.unwrap_or(State::Authorized),
-        )];
+        let mut events = Vec::with_capacity(3);
+        let mut report = |state| {
+            let progress = Progress::new(self, direction, plan.issued, state);
+            observer(&progress);
+            events.push(progress);
+        };
+        report(previous.unwrap_or(State::Authorized));
         let live = match self.live(direction) {
             Ok(live) => live,
             Err(reason) => {
@@ -554,7 +565,7 @@ impl Fixture {
                     State::RestoreRefused
                 };
                 record(&mut db, refused, &reason.to_string())?;
-                events.push(Progress::new(self, direction, plan.issued, refused));
+                report(refused);
                 return Ok(events);
             }
         };
@@ -564,7 +575,7 @@ impl Fixture {
             State::RestoreIntent
         };
         record(&mut db, intent, "durable intent recorded")?;
-        events.push(Progress::new(self, direction, plan.issued, intent));
+        report(intent);
         after_intent();
         // Hold the policy writer gate across the rename. Cancellation is a
         // boundary between items, not a promise to interrupt an in-flight syscall.
@@ -590,7 +601,7 @@ impl Fixture {
                 State::RestoreInterrupted
             };
             record(&mut db, state, &reason.to_string())?;
-            events.push(Progress::new(self, direction, plan.issued, state));
+            report(state);
             return Ok(events);
         }
         let target = if direction == Direction::Move {
@@ -614,7 +625,7 @@ impl Fixture {
                 .as_deref()
                 .unwrap_or("verified both slots by file identity and SHA-256"),
         )?;
-        events.push(Progress::new(self, direction, plan.issued, decision));
+        report(decision);
         Ok(events)
     }
 
