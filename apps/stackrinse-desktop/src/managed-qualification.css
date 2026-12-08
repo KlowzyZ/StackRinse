@@ -6,6 +6,7 @@
 .managedPanel code, .managedPanel dd { overflow-wrap: anywhere; }
 .managedItem { padding-block: 12px; border-top: 1px solid var(--line); }
 .managedItem label { display: inline-flex; gap: 8px; align-items: center; margin-right: 12px; }
+.managedItem .pill { display: inline-flex; width: fit-content; }
 .managedItem summary { cursor: pointer; }
 .managedActions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .managedIrreversible { border-color: var(--bad); color: var(--bad); }

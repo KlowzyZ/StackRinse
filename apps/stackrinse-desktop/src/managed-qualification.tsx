@@ -41,7 +41,11 @@ const consequences: Record<Action, string> = {
   remove: "Permanently removes each selected vault file. This operation cannot be undone.",
 };
 
-const stateLabel = (state: string) => state.replaceAll("_", " ");
+const stateLabel = (state: string) => {
+  if (state === "removed") return "Permanently removed";
+  const words = state.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 export function ManagedWorkbench() {
   const [theme, setTheme] = useState("dark");
@@ -138,7 +142,7 @@ export function ManagedWorkbench() {
         {status && <section className="panel managedPanel" aria-label="Operation progress">
           <h2>Operation progress</h2>
           <p role="status">{monitor ? "Operation running" : status.cancelled ? "Cancellation requested" : "Operation ended"}
-            {update ? ` · ${labels[update.action]} · ${stateLabel(update.state)}` : ""}</p>
+            {update ? ` · ${labels[update.action]} · Sample ${update.id + 1} · ${stateLabel(update.state)}` : ""}</p>
           {update && <p>{update.completed} completed · {update.refused} refused · {update.failed} failed · {update.remaining} remaining · {bytes(update.logicalBytes)} logical · {update.elapsedMs} ms</p>}
           {update?.measurementAvailable === false && <p>Volume free-space observation unavailable.</p>}
           {monitor && <button onClick={() => void invoke("managed_cancel").catch(reason => setError(String(reason)))}>Cancel pending items</button>}
@@ -177,7 +181,7 @@ export function ManagedWorkbench() {
             </label>
             <span className="pill">{stateLabel(item.state)}</span>
             <p>{bytes(item.logicalBytes)} logical · {bytes(item.allocatedBytes)} allocated at registration</p>
-            <details open={screen === "recovery"}>
+            <details>
               <summary>Evidence and locations</summary>
               <dl className="recoveryPaths">
                 <div><dt>Original</dt><dd>{displayPath(item.original)}</dd></div>

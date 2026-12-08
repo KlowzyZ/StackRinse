@@ -133,6 +133,10 @@ function Invoke-Workbench([string]$Phase) {
                 Wait-Records 'restored' 'removed'
                 Click 'Recovery Center'
                 Click 'Light theme'
+                Wait-Ready {
+                    (Find-Control 'Restored' ([System.Windows.Automation.ControlType]::Text)) -and
+                    (Find-Control 'Permanently removed' ([System.Windows.Automation.ControlType]::Text))
+                } 'The reopened workbench did not render both persisted outcomes.' | Out-Null
                 Start-Sleep -Milliseconds 500
                 Capture '06-restart-light'
             }

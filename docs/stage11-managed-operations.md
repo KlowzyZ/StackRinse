@@ -20,6 +20,22 @@ The fixture contract excludes arbitrary project directories, external producers 
 
 The batch limit is two independently verified files. Cancellation prevents further dispatch when observed. Allocation at registration, logical operation bytes, and total volume free space are different observations. The VHD test measures volume free space around each operation and does not attribute unrelated metadata changes to the artifact. Same-volume quarantine leaves the artifact allocation in use.
 
+## Hosted evidence
+
+The optimized Windows workbench quarantined two CPython 3.12.10 artifacts in one reviewed batch, restarted, restored the first, and permanently removed the second after separate confirmation. The verification process independently matched the restored SHA-256 and confirmed both slots for the removed item were absent. Additional process termination tests stopped immediately before and after disposition and retained an ambiguous record without replay.
+
+| Operation | Logical bytes | Allocated at registration | VHD free space before | VHD free space after |
+| --- | ---: | ---: | ---: | ---: |
+| Quarantine and then restore sample A | 1,048,708 | 1,052,672 | 145,555,456 | 145,555,456 |
+| Quarantine sample B | 4,194,436 | 4,198,400 | 145,555,456 | 145,555,456 |
+| Permanently remove sample B | 4,194,436 | 4,198,400 | 145,555,456 | 149,753,856 |
+
+The increase of 4,198,400 bytes matched the removed file's allocation in this isolated NTFS observation. It does not establish host VHDX shrinkage or physical-device reclamation. In ordinary use, unrelated activity can affect a volume reading.
+
+Linux probes also generated unchecked-hash, timestamp-based, and optimization-level-1 bytecode, Rust compiler metadata, and an esbuild bundle. For this source, checked-hash optimization levels 0 and 1 produced identical bytes. The operation contract relies on the recorded producer and does not authorize these other classes.
+
+[Hosted Windows verification and screenshot artifacts](https://github.com/KlowzyZ/StackRinse/actions/runs/48186565180)
+
 ## Production approval boundary
 
 The Cargo feature `managed-qualification`, alternate Tauri identifier, compile-time disposable volume binding, and hosted guards define the exact present activation boundary. Removing those guards would exceed the fixture contract. Qualification on a hosted VHD does not verify physical hardware restart or power-loss ordering.
