@@ -18,4 +18,8 @@ A future installer needs an authenticated artifact manifest binding channel, ver
 
 Before enabling installation, verify signed metadata and payloads, rollback protection, trusted origins and redirects, bounded streaming and cancellation, modified and interrupted downloads, confirmation, upgrade rollback and data preservation. Portable ZIP replacement requires its own safely tested lifecycle. Review release workflow permissions and tag provenance before connecting signing credentials. The current public alpha and internal preview retain their existing distribution paths.
 
+## Stage 9 verification fixture
+
+CI uses the locked Tauri CLI signer with disposable keys and verifies the signatures separately with the Minisign verifier. It binds the artifact digest and byte length to signed version, architecture and channel metadata. A loopback-only HTTP fixture serves inert bytes for signature, downgrade, channel and architecture rejection, redirect refusal, response limits, cancellation, interruptions and timeouts. The fixture never launches the payload. It contributes no updater plugin, public key, URL, or installation command to production. Production publisher signing, operating-system signing and actual install failure and rollback still need separate qualification. [Verification run](https://github.com/KlowzyZ/StackRinse/actions/runs/47940021829)
+
 [Distribution qualification](distribution.md) · [Privacy](privacy.md)

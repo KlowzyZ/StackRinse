@@ -363,7 +363,7 @@ export async function connectDesktop(
           };
         }
         case "plugin:event|listen":
-          return 1;
+          return Number(args.handler);
         case "plugin:event|unlisten":
           return;
         default:
@@ -375,16 +375,23 @@ export async function connectDesktop(
   await page.addInitScript(() => {
     let handle = 0;
     const callbacks = new Map<number, (payload: unknown) => void>();
-    const listeners = new Map<string, number>();
+    const listeners = new Map<string, Set<number>>();
     Object.assign(window, {
       emitStackRinseEvent(event: string, payload: unknown) {
-        const handler = listeners.get(event);
-        if (handler !== undefined) callbacks.get(handler)?.({ event, payload });
+        for (const id of listeners.get(event) ?? []) {
+          callbacks.get(id)?.({ event, payload, id });
+        }
       },
+      stackRinseTestListenerCount: () => callbacks.size,
       __TAURI_INTERNALS__: {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         invoke: (command: string, args: Record<string, unknown> = {}) => {
-          if (command === "plugin:event|listen") listeners.set(String(args.event), Number(args.handler));
+          if (command === "plugin:event|listen") {
+            const event = String(args.event);
+            const handlers = listeners.get(event) ?? new Set<number>();
+            handlers.add(Number(args.handler));
+            listeners.set(event, handlers);
+          }
           return (
             window as unknown as {
               stackrinseTestInvoke: (
@@ -400,7 +407,14 @@ export async function connectDesktop(
         },
         unregisterCallback(id: number) { callbacks.delete(id); },
       },
-      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener(event: string, id: number) {
+          const handlers = listeners.get(event);
+          if (!handlers?.delete(id)) return;
+          callbacks.delete(id);
+          if (handlers.size === 0) listeners.delete(event);
+        },
+      },
     });
   });
   return commands;

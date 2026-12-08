@@ -52,9 +52,19 @@ try {
     if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(10000)) {
         throw 'StackRinse did not exit after a normal Windows close request.'
     }
+    $webViewClose = [Diagnostics.Stopwatch]::StartNew()
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
     while ((Get-TestWebView) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 250 }
-    if (Get-TestWebView) { throw 'A WebView2 process survived normal close.' }
+    $remaining = @(Get-TestWebView)
+    if ($remaining.Count) {
+        foreach ($process in $remaining) {
+            $kind = [regex]::Match($process.CommandLine, '(?:^|\s)--type=([a-z-]+)(?:\s|$)').Groups[1].Value
+            if (-not $kind) { $kind = 'browser-or-unclassified' }
+            Write-Warning "Isolated WebView2 process remained after host exit (kind $kind, PID $($process.ProcessId), parent $($process.ParentProcessId))."
+        }
+        throw 'A WebView2 process survived normal close.'
+    }
+    Write-Output ('Isolated WebView2 shutdown verified {0:F0} ms after host exit.' -f $webViewClose.Elapsed.TotalMilliseconds)
 
     'Windows native lifecycle passed. Normal close exited StackRinse and its isolated WebView2 process.' |
         Add-Content $env:GITHUB_STEP_SUMMARY

@@ -2,10 +2,13 @@ import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { connectDesktop, startFolderScan } from "./desktop-bridge";
 import { scanFixture } from "./workspace";
+import type { Report } from "../src/model";
 
 test("measure the first page and filters over a large synthetic inventory", async ({ page }) => {
   const output = process.env.STACKRINSE_INVENTORY_PERF;
   test.skip(!output, "Optional performance capture");
+  const repeatScans = process.env.STACKRINSE_REPEAT_INVENTORY === "1";
+  if (repeatScans) test.setTimeout(120_000);
   const fixture = scanFixture();
   try {
     const base = fixture.report.projects[0]!;
@@ -22,12 +25,33 @@ test("measure the first page and filters over a large synthetic inventory", asyn
       };
     });
     const total = projects.reduce((bytes, project) => bytes + project.logical_bytes, 0);
-    await connectDesktop(page, fixture, { scanReport: () => ({
+    const report = {
       ...fixture.report, insights: undefined, projects,
       warnings: Array.from({ length: 64 }, (_, i) => `Synthetic incomplete location ${i}`),
       totals: { logical_bytes: total, reviewable_bytes: total, protected_bytes: 0 },
-    }) });
+    };
+    await connectDesktop(page, fixture, { scanReport: () => report });
     await page.goto("/");
+    if (repeatScans) {
+      // Avoid a large JavaScript literal injected by the Playwright binding.
+      // The real renderer receives a new JSON inventory for every scan here.
+      await page.route("**/synthetic-inventory.json", (route) => route.fulfill({ json: report }));
+      await page.evaluate(() => {
+        const webview = window as unknown as {
+          __TAURI_INTERNALS__: { invoke: (name: string, args: unknown) => Promise<unknown> };
+          liveInventoryArrays: () => number;
+        };
+        const nativeInvoke = webview.__TAURI_INTERNALS__.invoke;
+        const inventories: WeakRef<Report["projects"]>[] = [];
+        webview.__TAURI_INTERNALS__.invoke = async (command, args) => {
+          if (command !== "scan") return nativeInvoke(command, args);
+          const current: Report = await (await fetch("/synthetic-inventory.json")).json();
+          inventories.push(new WeakRef(current.projects));
+          return current;
+        };
+        webview.liveInventoryArrays = () => inventories.filter((item) => item.deref()).length;
+      });
+    }
     await startFolderScan(page);
     await expect(page.getByText("Partial inventory", { exact: true })).toBeVisible({ timeout: 15000 });
 
@@ -96,9 +120,24 @@ test("measure the first page and filters over a large synthetic inventory", asyn
       repeat_navigation_ms.push(performance.now() - start);
     }
     const heap_after_kib = await heapKib();
+    const heap_after_replacement_scans_kib: number[] = [];
+    const live_inventory_arrays: number[] = [];
+    if (repeatScans) {
+      for (let i = 0; i < 6; i++) {
+        await startFolderScan(page);
+        await expect(page.getByText("Partial inventory", { exact: true })).toBeVisible();
+        await workspace.getByRole("button", { name: "Projects", exact: true }).click();
+        await expect(rows.first()).toContainText("synthetic-14000");
+        heap_after_replacement_scans_kib.push(await heapKib());
+        live_inventory_arrays.push(await page.evaluate(() =>
+          (window as unknown as { liveInventoryArrays: () => number }).liveInventoryArrays()));
+      }
+      // A GC boundary may leave the previous render live temporarily. Old reports must not accumulate.
+      expect(Math.max(...live_inventory_arrays)).toBeLessThanOrEqual(2);
+    }
     writeFileSync(output!, JSON.stringify({ input_projects: projects.length, input_candidates: projects.length * 3,
       rendered_page_rows: 40, first_page_ms, sort_ms, filter_ms, repeated_search_ms, repeat_navigation_ms,
-      heap_before_kib, heap_after_kib }, null, 2));
+      heap_before_kib, heap_after_kib, heap_after_replacement_scans_kib, live_inventory_arrays }, null, 2));
   } finally {
     fixture.dispose();
   }

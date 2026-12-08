@@ -30,6 +30,28 @@ const drives: VolumeInventory = {
 };
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+test("reopening scan setup releases its drag and drop listeners", async ({ page }) => {
+  const fixture = scanFixture();
+  const listenerCount = () => page.evaluate(() => (window as unknown as {
+    stackRinseTestListenerCount: () => number;
+  }).stackRinseTestListenerCount());
+  try {
+    await connectDesktop(page, fixture);
+    await page.goto("/");
+    await expect.poll(listenerCount).toBeGreaterThan(0);
+    const baseline = await listenerCount();
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await button(page, "New scan").click();
+      await expect.poll(listenerCount).toBe(baseline + 4);
+      await button(page, "Back to Overview").click();
+      await expect.poll(listenerCount).toBe(baseline);
+    }
+  } finally {
+    fixture.dispose();
+  }
+});
+
 async function capture(page: Page, name: string) {
   const target = process.env.STACKRINSE_SCAN_CAPTURE;
   if (!target) return;

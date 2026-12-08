@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
   testDir: ".",
@@ -12,7 +13,10 @@ export default defineConfig({
     launchOptions: { executablePath: process.env.CHROMIUM_PATH || undefined },
   },
   webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 1420 --strictPort",
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    command: process.env.STACKRINSE_PROD_BROWSER === "1"
+      ? "npx vite preview --host 127.0.0.1 --port 1420 --strictPort"
+      : "npm run dev -- --host 127.0.0.1 --port 1420 --strictPort",
     url: "http://127.0.0.1:1420",
     reuseExistingServer: !process.env.CI,
   },

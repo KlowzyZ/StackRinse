@@ -40,8 +40,8 @@ const recordedInVault = new Set<State>(["quarantined", "restore_refused", "resto
 
 const inspectionNote: Partial<Record<State, string>> = {
   authorized: "The record has no committed movement intent.",
-  move_intent: "The record ended during quarantine. Inspect both recorded locations and preserve any files you find.",
-  restore_intent: "The record ended during restoration. Inspect both recorded locations and preserve any files you find.",
+  move_intent: "The latest entry records quarantine intent. Inspect both recorded locations and preserve any files you find.",
+  restore_intent: "The latest entry records restoration intent. Inspect both recorded locations and preserve any files you find.",
   ambiguous: "The recorded evidence cannot establish where the item is. Preserve both locations for inspection.",
   restore_refused: "A restore attempt was refused. Read the event details and preserve any file at the original location.",
   restore_failed: "Restoration failed. Review the event details before doing anything at either location.",
