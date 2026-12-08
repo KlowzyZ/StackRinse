@@ -1,4 +1,4 @@
-param([string]$Installer)
+param([string]$Installer, [switch]$VerifyPublishedAlpha)
 
 $ErrorActionPreference = 'Stop'
 $destination = Join-Path $env:RUNNER_TEMP 'stackrinse-nsis'
@@ -15,6 +15,46 @@ function Invoke-Installer {
         throw 'The silent installer did not exit.'
     }
     if ($process.ExitCode -ne 0) { throw "Installation failed: $($process.ExitCode)" }
+}
+
+function Invoke-PublishedAlpha {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'Public-alpha migration requires a fresh disposable Windows runner.'
+    }
+    $fixture = Join-Path $env:RUNNER_TEMP "stackrinse-published-$([Guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $fixture | Out-Null
+    $archive = Join-Path $fixture 'published-alpha.zip'
+    $official = 'https://github.com/KlowzyZ/StackRinse/releases/download/v0.1.0-alpha.1/StackRinse-v0.1.0-alpha.1-Windows-x64-Portable.zip'
+    & curl.exe -fLsS --max-time 45 --max-filesize 35000000 --proto '=https' --proto-redir '=https' $official -o $archive
+    if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine
+        'd79e5ff5ec06cad184e4e6c05596cbd79b1f1a187a18c8e4ce3e59a4d259de83') {
+        throw 'The pinned public alpha archive did not verify.'
+    }
+    Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $fixture 'published')
+    $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $fixture 'webview'
+    $app = Start-Process -FilePath "$fixture/published/StackRinse.exe" -PassThru
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(35)
+        do {
+            $app.Refresh()
+            if ($app.HasExited) { throw "The public alpha stopped before readiness ($($app.ExitCode))." }
+            $ready = $app.MainWindowHandle -ne [IntPtr]::Zero -and $app.MainWindowTitle -eq 'StackRinse' -and $app.Responding -and
+                (Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object {
+                    $_.CommandLine -and $_.CommandLine.Contains($env:WEBVIEW2_USER_DATA_FOLDER, [StringComparison]::OrdinalIgnoreCase)
+                })
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (-not $ready) { throw 'The public alpha window and isolated WebView2 did not become ready.' }
+        if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(10000)) {
+            throw 'The public alpha did not exit after a normal window close.'
+        }
+    } finally {
+        if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+    }
+    python "$PSScriptRoot/package-history.py" $history legacy
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    'The hash-pinned public portable alpha launched and preserved the version-one history.' | Add-Content $env:GITHUB_STEP_SUMMARY
 }
 
 Invoke-Installer
@@ -35,14 +75,15 @@ New-Item -ItemType Directory -Path $config,$data | Out-Null
 $legacy = Join-Path $config 'settings.json'
 '{"appearance":"light","excludedNames":["fixture-only"]}' | Set-Content -LiteralPath $legacy -Encoding utf8NoBOM
 $history = Join-Path $data 'scan-history.sqlite3'
-python .github/qualification/package-history.py $history seed
+python "$PSScriptRoot/package-history.py" $history seed
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $recovery = Join-Path $data 'recovery-operations.sqlite3'
 'fixture for preserved unreadable recovery records' | Set-Content -LiteralPath $recovery -Encoding utf8NoBOM
 $beforeSettings = (Get-FileHash $legacy).Hash
 $beforeRecovery = (Get-FileHash $recovery).Hash
+if ($VerifyPublishedAlpha) { Invoke-PublishedAlpha }
 & "$PSScriptRoot/desktop-lifecycle-windows.ps1" -Executable $exe
-python .github/qualification/package-history.py $history migrated
+python "$PSScriptRoot/package-history.py" $history migrated
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $beforeHistory = (Get-FileHash $history).Hash
 Invoke-Installer

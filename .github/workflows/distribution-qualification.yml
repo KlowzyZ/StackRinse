@@ -14,6 +14,10 @@ on:
         description: Run the Windows HTTPS probe against the official public release feed
         type: boolean
         default: false
+      published_alpha:
+        description: Verify migration from the hash-pinned published portable alpha on the disposable Windows runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -108,7 +112,7 @@ jobs:
           $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
           if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0].FullName).Status -ne 'NotSigned') { throw 'Expected one unsigned installer.' }
           (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash | Add-Content $env:GITHUB_STEP_SUMMARY
-          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName
+          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName -VerifyPublishedAlpha:$${{ inputs.published_alpha == true }}
           .github/release/smoke-windows.ps1
       - name: Verify Debian package contents, installed native app and removal
         if: runner.os == 'Linux'
