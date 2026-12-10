@@ -18,7 +18,7 @@ pub use scanner::{folder_root, scan, scan_scoped, ScanError};
 
 /// Increment when discovery, artifact attribution, or measurement semantics change.
 pub const DISCOVERY_RULE_VERSION: u32 = 3;
-pub const TRAVERSAL_POLICY_VERSION: u32 = 2;
+pub const TRAVERSAL_POLICY_VERSION: u32 = 3;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
@@ -46,7 +46,7 @@ impl ScopeKind {
     }
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct ScanOptions {
     /// Absolute path prefixes or directory basenames.
     pub exclusions: Vec<PathBuf>,

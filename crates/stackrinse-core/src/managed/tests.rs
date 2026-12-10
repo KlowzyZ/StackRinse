@@ -291,3 +291,122 @@ fn terminated_removal_is_ambiguous_before_and_after_native_disposition() {
         );
     }
 }
+
+#[test]
+#[ignore = "requires the disposable Stage 12 ordinary projects"]
+fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_policy() {
+    if std::env::var("STACKRINSE_STAGE12_PRACTICAL").as_deref() != Ok("1") {
+        return;
+    }
+    let volume = fixture_volume().unwrap();
+    let projects = volume.join(PRACTICAL_PROJECTS);
+    let qualification = tempfile::tempdir_in(&volume).unwrap();
+    let root = qualification.path().canonicalize().unwrap();
+    for (case, expected) in [
+        ("protected", "unprotected"),
+        ("tracked", "Repository-managed"),
+        ("modified", "does not reproduce"),
+        ("changed-source", "does not reproduce"),
+        ("unexpected", "mixed"),
+        ("timestamp", "does not reproduce"),
+        ("unchecked", "does not reproduce"),
+    ] {
+        let project = projects.join(case);
+        let item = root.join(case);
+        fs::create_dir(&item).unwrap();
+        let cache = project.join("__pycache__/real_module.cpython-312.pyc");
+        let original = fs::read(&cache).unwrap();
+        let options = ScanOptions {
+            protected_projects: if case == "protected" {
+                vec![project.clone()]
+            } else {
+                vec![]
+            },
+            ..ScanOptions::default()
+        };
+        let vault = item.join("vault");
+        let result = Fixture::enroll_project(item, vault.clone(), project, &options);
+        let error = result
+            .err()
+            .unwrap_or_else(|| panic!("{case} unexpectedly enrolled"));
+        assert!(error.to_string().contains(expected), "{case}: {error}");
+        assert_eq!(fs::read(&cache).unwrap(), original);
+        assert!(missing(&vault).unwrap());
+        eprintln!("Refused ordinary {case} cache: {error}");
+    }
+
+    let scope = "stage12-policy-check";
+    let area = Area::open_area_variant(volume, scope, true, &ScanOptions::default()).unwrap();
+    let plan = approved(&area, Action::Quarantine, &[0]);
+    let original = area.members[0].original();
+    let expected = fs::read(&original).unwrap();
+    let rule_changed = AtomicBool::new(false);
+    let mut events = Vec::new();
+    area.execute_with_policy(
+        plan,
+        &AtomicBool::new(false),
+        |update| {
+            if update.state == "move_intent" {
+                rule_changed.store(true, Ordering::Release);
+            }
+            events.push(update);
+        },
+        || !rule_changed.load(Ordering::Acquire),
+    )
+    .unwrap();
+    assert_eq!(events.last().unwrap().state, "interrupted");
+    assert_eq!(fs::read(&original).unwrap(), expected);
+    assert!(missing(&area.members[0].quarantined()).unwrap());
+
+    // The source slot is absent in the vault state. A normal DOS-spelled
+    // exclusion must still apply to its backend-generated verbatim spelling.
+    let second = area.members[1].original();
+    assert_eq!(
+        run(&area, approved(&area, Action::Quarantine, &[1]))
+            .last()
+            .unwrap()
+            .completed,
+        1
+    );
+    let display = second.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+    let options = ScanOptions {
+        exclusions: vec![PathBuf::from(display)],
+        ..ScanOptions::default()
+    };
+    assert!(area
+        .prepare_with_options(Action::Restore, vec![1], &options)
+        .is_err());
+    assert!(area
+        .prepare_with_options(Action::Remove, vec![1], &options)
+        .is_err());
+    assert_eq!(
+        run(&area, approved(&area, Action::Restore, &[1]))
+            .last()
+            .unwrap()
+            .completed,
+        1
+    );
+
+    let path = projects.join("late");
+    let item = root.join("late");
+    fs::create_dir(&item).unwrap();
+    let file = Fixture::enroll_project(
+        item.clone(),
+        item.join("vault"),
+        path,
+        &ScanOptions::default(),
+    )
+    .unwrap();
+    let source = file.project_dir().join("real_module.py");
+    let before = fs::read(file.original()).unwrap();
+    let review = file
+        .review(Direction::Move, &ScanOptions::default())
+        .unwrap();
+    fs::write(source, b"USER_CODE = 523").unwrap();
+    let progress = file
+        .execute_with_gate(review.approve(), || {}, || {}, |_| {}, || true)
+        .unwrap();
+    assert_eq!(progress.last().unwrap().journal_state, State::Refused);
+    assert_eq!(fs::read(file.original()).unwrap(), before);
+    assert!(missing(&file.quarantined()).unwrap());
+}
