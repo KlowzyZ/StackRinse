@@ -394,7 +394,7 @@ mod tests {
     #[test]
     fn bun_measures_only_verified_packages_under_normal_and_scoped_names() {
         let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path();
+        let root = fixture.path().canonicalize().unwrap();
         for name in ["is-number@7.0.0@@@1", "@types/node@20.0.0@@@1"] {
             let package = root.join(name);
             fs::create_dir_all(&package).unwrap();
@@ -413,7 +413,7 @@ mod tests {
         }
         fs::write(root.join("b3.npm"), b"registry metadata").unwrap();
         let report = measure(
-            vec![location("bun-packages", root)],
+            vec![location("bun-packages", &root)],
             &ScanOptions::default(),
             &AtomicBool::new(false),
             |_| {},
