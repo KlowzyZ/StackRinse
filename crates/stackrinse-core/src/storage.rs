@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn recovery_objects_cannot_inflate_developer_storage() {
         let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().join("known-cache");
+        let root = fixture.path().canonicalize().unwrap().join("known-cache");
         let vault = root.join(crate::policy::VAULT_DIRECTORY);
         fs::create_dir_all(&vault).unwrap();
         fs::write(vault.join("private"), b"private vault bytes").unwrap();

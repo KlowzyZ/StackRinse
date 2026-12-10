@@ -889,7 +889,7 @@ mod tests {
     #[test]
     fn recovery_vaults_and_held_files_stay_out_of_project_review() {
         let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path();
+        let root = fixture.path().canonicalize().unwrap();
         let vault = root.join(".stackrinse-quarantine");
         let hidden = vault.join("private");
         fixture_project(&hidden, b"do not inventory");
@@ -901,7 +901,13 @@ mod tests {
             |_| {}
         )
         .is_err());
-        let report = scan(&[root.to_owned()], &ScanOptions::default(), &ec, |_| {}).unwrap();
+        let report = scan(
+            std::slice::from_ref(&root),
+            &ScanOptions::default(),
+            &ec,
+            |_| {},
+        )
+        .unwrap();
         assert!(report.inventory_complete());
         assert!(report.projects.is_empty());
 
@@ -917,7 +923,13 @@ mod tests {
                 |_| {}
             )
             .is_err());
-            let report = scan(&[root.to_owned()], &ScanOptions::default(), &ec, |_| {}).unwrap();
+            let report = scan(
+                std::slice::from_ref(&root),
+                &ScanOptions::default(),
+                &ec,
+                |_| {},
+            )
+            .unwrap();
             assert!(report.projects.is_empty());
         }
 
