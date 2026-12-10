@@ -382,6 +382,24 @@ test("page and filter artifact paths, then revise the dry-run selection", async 
   }
 });
 
+test("clear a multi-item cleanup review without another backend plan", async ({ page }) => {
+  const calls = await connectDesktop(page, fixture);
+  await page.goto("/");
+  await startFolderScan(page);
+  await page.getByRole("button", { name: /^signal-notebook/ }).first().click();
+  const candidates = page.getByRole("button", { name: "Select for review" });
+  await candidates.first().click();
+  await candidates.first().click();
+  await page.getByRole("button", { name: "Review selection" }).click();
+  await expect(page.locator(".planTotal")).toContainText("2 candidates");
+  const clear = page.getByRole("button", { name: "Clear review selection" });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Your review is empty")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Browse projects" })).toBeFocused();
+  expect(calls.filter(command => command === "dry_run")).toHaveLength(1);
+});
+
 test("a failed exclusion save preserves the draft for retry", async ({ page }) => {
   await connectDesktop(page, fixture, { rejectPreferences: true });
   await page.goto("/");

@@ -124,6 +124,9 @@ jobs:
         env:
           STACKRINSE_CONTAINER_REPORT: ${{ runner.temp }}/container-storage.json
         run: bash .github/qualification/container-storage.sh --ci-fixture
+      - name: Verify Developer Storage against a Bun-generated cache
+        if: runner.os == 'Linux'
+        run: bash .github/qualification/bun-storage.sh
       - name: Compile native desktop with embedded frontend
         run: cargo build --locked -p stackrinse-desktop --features custom-protocol
       - name: Verify Windows native window and normal close

@@ -124,6 +124,21 @@ fn discover(
     let cargo = resolve(read, &["CARGO_HOME"], at_home(".cargo"));
     let choices = [
         (
+            resolve(
+                read,
+                &["BUN_INSTALL_CACHE_DIR"],
+                at_home(".bun/install/cache"),
+            ),
+            &[section(
+                "bun-packages",
+                "Bun",
+                "Extracted package cache",
+                SharedDependencies,
+                "",
+                "Versioned Bun package directories with regular package manifests",
+            )][..],
+        ),
+        (
             resolve(read, &["npm_config_cache", "NPM_CONFIG_CACHE"], npm_default),
             &[section(
                 "npm-content",
@@ -280,6 +295,44 @@ fn discover(
     locations
 }
 
+fn bun_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 214
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+pub(super) fn bun_scope(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix('@'))
+        .is_some_and(bun_name)
+}
+
+pub(super) fn bun_package(path: &Path) -> bool {
+    let Some((package, generation)) = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.rsplit_once("@@@"))
+    else {
+        return false;
+    };
+    let Some((name, version)) = package.rsplit_once('@') else {
+        return false;
+    };
+    bun_name(name)
+        && !generation.is_empty()
+        && generation.bytes().all(|b| b.is_ascii_digit())
+        && version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && version.contains('.')
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_'))
+        && fs::symlink_metadata(path.join("package.json"))
+            .is_ok_and(|meta| meta.is_file() && !crate::policy::linked(&meta))
+}
+
 fn has_evidence(location: &DeveloperLocation) -> bool {
     let path = &location.key.path;
     let regular = |path: &Path| {
@@ -295,6 +348,17 @@ fn has_evidence(location: &DeveloperLocation) -> bool {
         })
     };
     match location.key.id.as_str() {
+        "bun-packages" => any_child(&|child| {
+            bun_package(child)
+                || (bun_scope(child)
+                    && fs::read_dir(child).is_ok_and(|entries| {
+                        entries.take(128).filter_map(Result::ok).any(|entry| {
+                            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                                && safe_directory(&entry.path()).is_ok()
+                                && bun_package(&entry.path())
+                        })
+                    }))
+        }),
         "npm-content" => safe_directory(&path.join("sha512")).is_ok(),
         "go-build" => regular(&path.join("README")) && regular(&path.join("trim.txt")),
         "rustup-toolchains" => any_child(&|child| {

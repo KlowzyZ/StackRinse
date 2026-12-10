@@ -36,7 +36,7 @@ pub fn profile_root(path: &Path) -> io::Result<ProfileRoot> {
     })
 }
 
-pub const STORAGE_RULE_VERSION: u32 = 1;
+pub const STORAGE_RULE_VERSION: u32 = 2;
 pub const STORAGE_TRAVERSAL_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -338,6 +338,20 @@ fn walk(
                 continue;
             }
         };
+        // Bun's root also contains registry metadata and alias trees. Only
+        // regular extracted package entries reflect this catalog row.
+        if row.location.key.id == "bun-packages" {
+            let at_root = logical_path.as_path() == root;
+            let at_scope = logical_path.parent() == Some(root) && catalog::bun_scope(logical_path);
+            if (at_root || at_scope)
+                && !(info.directory
+                    && ((at_root && catalog::bun_scope(&path))
+                        || catalog::bun_package(&entry_path)))
+            {
+                row.skipped += 1;
+                continue;
+            }
+        }
         if info.directory {
             if directories.len() >= 128 {
                 row.incomplete += 1;
@@ -375,6 +389,39 @@ mod tests {
             provenance: "disposable fixture".into(),
             evidence: "known test tree".into(),
         }
+    }
+
+    #[test]
+    fn bun_measures_only_verified_packages_under_normal_and_scoped_names() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        for name in ["is-number@7.0.0@@@1", "@types/node@20.0.0@@@1"] {
+            let package = root.join(name);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(package.join("package.json"), b"{}").unwrap();
+            fs::write(package.join("index.js"), b"12345").unwrap();
+        }
+        for name in [
+            "is-number",
+            "wrong@1.2.3@@@x",
+            "missing@1.2.3@@@1",
+            "@types/ordinary",
+        ] {
+            let unrelated = root.join(name);
+            fs::create_dir_all(&unrelated).unwrap();
+            fs::write(unrelated.join("unrelated"), b"private sentinel").unwrap();
+        }
+        fs::write(root.join("b3.npm"), b"registry metadata").unwrap();
+        let report = measure(
+            vec![location("bun-packages", root)],
+            &ScanOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.complete);
+        assert_eq!(report.unique_logical_bytes, 14);
+        assert_eq!(report.observations[0].files, 4);
     }
 
     #[test]
