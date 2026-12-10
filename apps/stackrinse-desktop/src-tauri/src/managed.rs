@@ -104,10 +104,11 @@ pub(crate) async fn managed_open(app: AppHandle) -> Result<Vec<Item>> {
         if session.status.running {
             return Err("An operation is active.".into());
         }
+        let policy = current_policy(&app)?;
         if session.area.is_none() {
             let volume = env!("STACKRINSE_STAGE11_BOUND_VOLUME");
             let opened = if option_env!("STACKRINSE_STAGE12_PRACTICAL") == Some("1") {
-                Area::open_practical_bound(volume)
+                Area::open_practical_bound(volume, &policy.options)
             } else {
                 Area::open_bound(volume)
             };
@@ -117,7 +118,7 @@ pub(crate) async fn managed_open(app: AppHandle) -> Result<Vec<Item>> {
             .area
             .as_ref()
             .expect("area initialized")
-            .view_with_options(&current_policy(&app)?.options)
+            .view_with_options(&policy.options)
             .map_err(fault)
     })
     .await
@@ -137,9 +138,8 @@ pub(crate) async fn managed_scan(app: AppHandle) -> Result<Vec<Item>> {
             .area
             .as_ref()
             .ok_or("Open the enrolled area first.")?;
-        area.scan().map_err(fault)?;
         let items = area
-            .view_with_options(&current_policy(&app)?.options)
+            .scan_with_options(&current_policy(&app)?.options)
             .map_err(fault)?;
         session.inventory_current = true;
         Ok(items)
@@ -225,16 +225,20 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
     };
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
-        let result = area.execute_with_policy(
-            plan,
-            &backend.cancel,
-            |update| {
-                if let Ok(mut session) = backend.session.lock() {
-                    session.status.update = Some(update);
-                }
-            },
-            || current_policy(&app).is_ok_and(|current| current == policy),
-        );
+        let result = (|| -> Result<()> {
+            let _policy_lock = store(&app)?.review_lock()?;
+            area.execute_with_policy(
+                plan,
+                &backend.cancel,
+                |update| {
+                    if let Ok(mut session) = backend.session.lock() {
+                        session.status.update = Some(update);
+                    }
+                },
+                || current_policy(&app).is_ok_and(|current| current == policy),
+            )
+            .map_err(fault)
+        })();
         if let Ok(mut session) = backend.session.lock() {
             session.status.running = false;
             session.status.cancelled = backend.cancel.load(Ordering::Acquire);

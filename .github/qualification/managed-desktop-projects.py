@@ -29,7 +29,7 @@ def project(name, module, mode=py_compile.PycInvalidationMode.CHECKED_HASH, size
     source.write_text(
         '"""An ordinary project module built before StackRinse registration."""\n'
         "from pathlib import Path\n"
-        "Path('unexpected-import').write_text('project code must never run')\n"
+        f"Path({str(directory / 'unexpected-import')!r}).write_text('project code must never run')\n"
         "def classify(value):\n"
         "    return 'positive' if value > 0 else 'other'\n"
         "NAME_TABLE = " + repr("name,description;" * size) + "\n",

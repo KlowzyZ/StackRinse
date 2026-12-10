@@ -30,7 +30,10 @@ def read_rows():
             ]
         record = enrollment["members"][index][0]
         if practical:
-            original = volume / "stage12-projects" / name / "__pycache__" / f"{record['module']}.cpython-312.pyc"
+            module = ("classify", "normalize")[index]
+            assert record["module"] == module
+            project = volume / "stage12-projects" / name
+            original = project / "__pycache__" / f"{module}.cpython-312.pyc"
             vault = directory / ".stackrinse-quarantine" / name / "artifact.stackrinse-held"
         else:
             original = root / "project/__pycache__/fixture.cpython-312.pyc"
@@ -76,9 +79,11 @@ elif mode == "verify":
     assert removed["allocatedBytes"] >= removed["logicalBytes"]
     if practical:
         evidence = json.loads((volume / "stage12-projects/producer-evidence.json").read_text())
-        for row, original in zip(rows, evidence["items"], strict=True):
+        for index, (row, original) in enumerate(zip(rows, evidence["items"], strict=True)):
             assert row["original"] == original["original"] and row["sha256"] == original["sha256"]
-            source = Path(original["source"])
+            name, module = (("sample-a", "classify"), ("sample-b", "normalize"))[index]
+            source = volume / "stage12-projects" / name / f"{module}.py"
+            assert str(source) == original["source"]
             assert hashlib.sha256(source.read_bytes()).hexdigest() == original["sourceSha256"]
             assert not (source.parent / "unexpected-import").exists()
     with (Path(sys.argv[3]) / "operation-records.json").open("x") as output:

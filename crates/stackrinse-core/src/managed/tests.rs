@@ -336,7 +336,7 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
     }
 
     let scope = "stage12-policy-check";
-    let area = Area::open_area_variant(volume, scope, true).unwrap();
+    let area = Area::open_area_variant(volume, scope, true, &ScanOptions::default()).unwrap();
     let plan = approved(&area, Action::Quarantine, &[0]);
     let original = area.members[0].original();
     let expected = fs::read(&original).unwrap();
@@ -357,6 +357,35 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
     assert_eq!(events.last().unwrap().state, "interrupted");
     assert_eq!(fs::read(&original).unwrap(), expected);
     assert!(missing(&area.members[0].quarantined()).unwrap());
+
+    // The source slot is absent in the vault state. A normal DOS-spelled
+    // exclusion must still apply to its backend-generated verbatim spelling.
+    let second = area.members[1].original();
+    assert_eq!(
+        run(&area, approved(&area, Action::Quarantine, &[1]))
+            .last()
+            .unwrap()
+            .completed,
+        1
+    );
+    let display = second.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+    let options = ScanOptions {
+        exclusions: vec![PathBuf::from(display)],
+        ..ScanOptions::default()
+    };
+    assert!(area
+        .prepare_with_options(Action::Restore, vec![1], &options)
+        .is_err());
+    assert!(area
+        .prepare_with_options(Action::Remove, vec![1], &options)
+        .is_err());
+    assert_eq!(
+        run(&area, approved(&area, Action::Restore, &[1]))
+            .last()
+            .unwrap()
+            .completed,
+        1
+    );
 
     let path = projects.join("late");
     let item = root.join("late");

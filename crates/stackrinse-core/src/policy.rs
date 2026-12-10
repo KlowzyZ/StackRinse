@@ -13,20 +13,28 @@ pub const VAULT_MARKER: &str = ".stackrinse-recovery-vault";
 
 /// The reserved directory is outside both inventory domains. On Windows a
 /// marker also protects the tree after an ordinary same-volume rename.
-pub fn reserved_vault(path: &Path) -> bool {
+pub fn reserved_vault(path: &Path) -> std::io::Result<bool> {
     if path
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY))
     {
-        return true;
+        return Ok(true);
     }
     #[cfg(windows)]
     return match fs::symlink_metadata(path.join(VAULT_MARKER)) {
-        Ok(_) => true,
-        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     };
     #[cfg(not(windows))]
-    false
+    Ok(false)
+}
+
+pub const VAULT_LEAF: &str = "artifact.stackrinse-held";
+
+pub fn held_vault_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_LEAF))
 }
 
 pub fn linked(meta: &Metadata) -> bool {

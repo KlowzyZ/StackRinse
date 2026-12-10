@@ -24,21 +24,21 @@ use std::{
 
 pub(super) const BYTECODE: &str = "fixture.cpython-312.pyc";
 const SOURCE: &str = "fixture.py";
-const CACHE: &str = "__pycache__";
+pub(super) const CACHE: &str = "__pycache__";
 const PROJECT: &str = "project";
 const OPERATION: &str = "cpython-bytecode";
 const JOURNAL: &str = "recovery-operations.sqlite3";
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const TTL: Duration = Duration::from_secs(30);
 const WRITE_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE;
-const READ_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES;
+pub(super) const READ_ACCESS: u32 = FILE_READ_DATA | FILE_READ_ATTRIBUTES;
 const EVIDENCE: &str =
     "CPython 3.12 py_compile, checked hash, optimization 0, byte-for-byte regeneration";
 type Fault = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Fault>;
 pub(super) type Id = (u64, [u8; 16]);
 
-fn tool(variable: &str, root: &Path) -> Result<Command> {
+pub(super) fn tool(variable: &str, root: &Path) -> Result<Command> {
     let path =
         PathBuf::from(std::env::var_os(variable).ok_or("qualification tool path not supplied")?);
     if !path.is_absolute() || !path.is_file() {
@@ -52,7 +52,7 @@ fn tool(variable: &str, root: &Path) -> Result<Command> {
     Ok(command)
 }
 
-fn run_tool(command: &mut Command) -> Result<String> {
+pub(super) fn run_tool(command: &mut Command) -> Result<String> {
     let mut process = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -154,7 +154,7 @@ pub(super) fn stamp(file: &File) -> Result<FileStamp> {
     })
 }
 
-fn byte_equal(file: &File, expected: &[u8]) -> Result<bool> {
+pub(super) fn byte_equal(file: &File, expected: &[u8]) -> Result<bool> {
     let mut reader = file;
     reader.seek(SeekFrom::Start(0))?;
     let mut observed = Vec::new();
@@ -214,8 +214,10 @@ impl Ancestors {
 
 pub(super) fn directory(path: &Path) -> Result<Ancestors> {
     let pins = Ancestors::open(path)?;
-    if information!(pins.leaf(), FileCaseSensitiveInfo, FILE_CASE_SENSITIVE_INFO).Flags != 0 {
-        return Err("case-sensitive fixture slots are outside the contract".into());
+    for handle in &pins.0 {
+        if information!(handle, FileCaseSensitiveInfo, FILE_CASE_SENSITIVE_INFO).Flags != 0 {
+            return Err("case-sensitive fixture slots are outside the contract".into());
+        }
     }
     Ok(pins)
 }
@@ -233,9 +235,9 @@ pub(super) struct Fixture {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct Registration {
-    root: Id,
-    project: Id,
-    source_parent: Id,
+    pub(super) root: Id,
+    pub(super) project: Id,
+    pub(super) source_parent: Id,
     pub(super) vault: Id,
     pub(super) source: FileStamp,
     pub(super) artifact: FileStamp,
@@ -312,107 +314,7 @@ impl Fixture {
         Self::register(root, vault, project, registration, owner)
     }
 
-    #[cfg(feature = "managed-qualification")]
-    pub(super) fn enroll_project(
-        root: PathBuf,
-        vault: PathBuf,
-        project: PathBuf,
-        options: &ScanOptions,
-    ) -> Result<Self> {
-        let _root = directory(&root)?;
-        // Validate the original spelling before canonicalizing it.
-        let project_pin = directory(&project)?;
-        let project = project.canonicalize()?;
-        let cache = project.join(CACHE);
-        let cache_pin = directory(&cache)?;
-        verify_layout(&project, &cache, None, true)?;
-        let mut entries = fs::read_dir(&cache)?;
-        let entry = entries.next().ok_or("The bytecode cache is empty.")??;
-        if entries.next().transpose()?.is_some() {
-            return Err(
-                "A mixed or multi-item bytecode cache is outside the first contract.".into(),
-            );
-        }
-        let leaf = entry.file_name();
-        let leaf = leaf
-            .to_str()
-            .ok_or("The bytecode name is not representable.")?;
-        let module = relative::bytecode_module(leaf)
-            .ok_or("Only a plain CPython 3.12 cache leaf is supported.")?;
-        let source_path = project.join(format!("{module}.py"));
-        let source = open(&source_path, false, READ_ACCESS)?;
-        let artifact = open(&cache.join(leaf), false, READ_ACCESS)?;
-        let source_stamp = stamp(&source)?;
-        let artifact_stamp = stamp(&artifact)?;
-        let cancel = AtomicBool::new(false);
-        eligible_inventory(&project, &cache, artifact_stamp.size, options, &cancel)?;
-
-        // Compile a snapshot in private scratch, never import or run project code.
-        let scratch = tempfile::tempdir_in(&root)?;
-        let snapshot = scratch.path().join("source.py");
-        let witness_path = scratch.path().join("witness.pyc");
-        let mut reader = &source;
-        reader.seek(SeekFrom::Start(0))?;
-        let mut copy = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&snapshot)?;
-        if io::copy(&mut reader.take(MAX_BYTES + 1), &mut copy)? != source_stamp.size {
-            return Err(
-                "The held project source changed while taking the witness snapshot.".into(),
-            );
-        }
-        drop(copy);
-        let filename = source_path
-            .to_str()
-            .ok_or("The source path is not representable.")?;
-        let filename = filename.strip_prefix(r"\\?\").unwrap_or(filename);
-        run_tool(
-            tool("STACKRINSE_STAGE10_PYTHON", scratch.path())?
-                .args(["-I", "-S", "-B", "-c", include_str!("project_witness.py")])
-                .arg(&snapshot)
-                .arg(&witness_path)
-                .arg(filename),
-        )?;
-        let witness = open(&witness_path, false, READ_ACCESS)?;
-        let mut bytes = Vec::new();
-        (&witness).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_BYTES
-            || bytes.get(4..8) != Some(&[3, 0, 0, 0])
-            || !byte_equal(&artifact, &bytes)?
-            || stamp(&source)? != source_stamp
-            || stamp(&artifact)? != artifact_stamp
-        {
-            return Err("Existing bytecode does not reproduce exactly as checked-hash CPython 3.12.10 output.".into());
-        }
-        verify_layout(&project, &cache, Some(leaf), true)?;
-        fs::create_dir(&vault)?;
-        let vault_pin = directory(&vault)?;
-        let registration = Registration {
-            root: identity(_root.leaf())?,
-            project: identity(project_pin.leaf())?,
-            source_parent: identity(cache_pin.leaf())?,
-            vault: identity(vault_pin.leaf())?,
-            source: source_stamp,
-            artifact: artifact_stamp,
-            allocation_at_registration: information!(
-                artifact,
-                FileStandardInfo,
-                FILE_STANDARD_INFO
-            )
-            .AllocationSize
-            .try_into()?,
-            module: Some(module.into()),
-        };
-        if registration.root.0 != registration.project.0
-            || registration.root.0 != registration.vault.0
-        {
-            return Err("The project and vault must be on the same NTFS volume.".into());
-        }
-        Self::register(root, vault, project, registration, None)
-    }
-
-    fn register(
+    pub(super) fn register(
         root: PathBuf,
         vault: PathBuf,
         project: PathBuf,
@@ -831,7 +733,7 @@ impl Fixture {
     }
 }
 
-fn eligible_inventory(
+pub(super) fn eligible_inventory(
     project: &Path,
     cache: &Path,
     bytes: u64,
@@ -866,7 +768,12 @@ fn verify_markers(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn verify_layout(project: &Path, cache: &Path, leaf: Option<&str>, ordinary: bool) -> Result<()> {
+pub(super) fn verify_layout(
+    project: &Path,
+    cache: &Path,
+    leaf: Option<&str>,
+    ordinary: bool,
+) -> Result<()> {
     if ordinary {
         for ancestor in project.ancestors() {
             verify_markers(ancestor)?;

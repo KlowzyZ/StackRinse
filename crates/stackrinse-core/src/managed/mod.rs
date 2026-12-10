@@ -7,7 +7,8 @@ use crate::{
     ScanOptions,
 };
 use fixture::{
-    directory, latest, missing, record, stamp, Direction, Fixture, Id, Plan, Registration,
+    byte_equal, directory, eligible_inventory, latest, missing, record, run_tool, stamp, tool,
+    verify_layout, Direction, Fixture, Id, Plan, Registration, CACHE, MAX_BYTES, READ_ACCESS,
 };
 use native as relative;
 use native::{filesystem, identity, information, native, open, open_with_share};
@@ -15,7 +16,7 @@ use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     mem::size_of,
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
@@ -202,7 +203,7 @@ fn source(sample: usize) -> Vec<u8> {
     source
 }
 
-fn provision(root: &Path, volume: &Path, practical: bool) -> Result<()> {
+fn provision(root: &Path, volume: &Path, practical: bool, options: &ScanOptions) -> Result<()> {
     fs::create_dir(root)?;
     let root_pin = directory(root)?;
     let root = root.canonicalize()?;
@@ -229,7 +230,7 @@ fn provision(root: &Path, volume: &Path, practical: bool) -> Result<()> {
                 folder,
                 vault.join(slot),
                 volume.join(PRACTICAL_PROJECTS).join(slot),
-                &ScanOptions::default(),
+                options,
             )?
         } else {
             Fixture::provision(folder, vault.join(slot), None, &source(id))?
@@ -270,41 +271,197 @@ fn vault_path(root: &Path, practical: bool) -> PathBuf {
     })
 }
 
-impl Fixture {
-    pub(super) fn permits(&self, options: &ScanOptions) -> Result<()> {
-        let options = crate::scanner::normalize_options(options, false)?;
-        let cache = self.project_dir().join("__pycache__");
-        if cache
-            .ancestors()
-            .any(|path| crate::policy::excluded(path, &options))
-            || options
-                .protected_projects
-                .iter()
-                .any(|p| crate::within(&cache, p) || crate::within(p, &cache))
-            || options
-                .exclusions
-                .iter()
-                .any(|p| p.is_absolute() && crate::within(p, &cache))
-            || crate::policy::excluded(&self.original(), &options)
-            || crate::policy::excluded(&self.project_dir().join(self.source_leaf()), &options)
-        {
-            return Err("The project, source, or cache overlaps a protection or exclusion.".into());
+fn policy_target(path: &Path) -> Result<PathBuf> {
+    if !path.is_absolute() {
+        return Ok(path.to_owned());
+    }
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Err("Parent-relative cleanup policies are unsupported.".into());
+    }
+    // A quarantined original is absent. Resolve the nearest existing parent
+    // so DOS and verbatim spellings still refer to the same original slot.
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(meta) if !crate::policy::linked(&meta) => {
+                let actual = ancestor.canonicalize()?;
+                let rest = path.strip_prefix(ancestor)?;
+                return if rest.as_os_str().is_empty() {
+                    Ok(actual)
+                } else {
+                    Ok(actual.join(rest))
+                };
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err("A cleanup protection path could not be verified.".into()),
         }
-        Ok(())
+    }
+    Err("A cleanup protection path has no verified ancestor.".into())
+}
+
+fn permit_project(path: &Path, cache: &Path, options: &ScanOptions) -> Result<()> {
+    let rules = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|path| policy_target(path))
+            .collect::<Result<Vec<_>>>()
+    };
+    let options = ScanOptions {
+        exclusions: rules(&options.exclusions)?,
+        protected_projects: rules(&options.protected_projects)?,
+    };
+    if path
+        .ancestors()
+        .chain(cache.ancestors())
+        .any(|item| crate::policy::excluded(item, &options))
+        || options
+            .protected_projects
+            .iter()
+            .any(|p| crate::within(cache, p) || crate::within(p, cache) || crate::within(path, p))
+        || options
+            .exclusions
+            .iter()
+            .any(|p| p.is_absolute() && crate::within(p, cache))
+    {
+        return Err(
+            "An unprotected project, source, and cache are required by the cleanup contract."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+impl Fixture {
+    pub(super) fn enroll_project(
+        root: PathBuf,
+        vault: PathBuf,
+        project: PathBuf,
+        options: &ScanOptions,
+    ) -> Result<Self> {
+        let root_pin = directory(&root)?;
+        // Validate the original spelling before canonicalizing it.
+        let project_pin = directory(&project)?;
+        let project = project.canonicalize()?;
+        let cache = project.join(CACHE);
+        permit_project(&project, &cache, options)?;
+        let cache_pin = directory(&cache)?;
+        verify_layout(&project, &cache, None, true)?;
+        let mut entries = fs::read_dir(&cache)?;
+        let entry = entries.next().ok_or("The bytecode cache is empty.")??;
+        if entries.next().transpose()?.is_some() {
+            return Err(
+                "A mixed or multi-item bytecode cache is outside the first contract.".into(),
+            );
+        }
+        let leaf = entry.file_name();
+        let leaf = leaf
+            .to_str()
+            .ok_or("The bytecode name is not representable.")?;
+        let module = relative::bytecode_module(leaf)
+            .ok_or("Only a plain CPython 3.12 cache leaf is supported.")?;
+        let source_path = project.join(format!("{module}.py"));
+        permit_project(&source_path, &cache, options)?;
+        permit_project(&cache.join(leaf), &cache, options)?;
+        let source = open(&source_path, false, READ_ACCESS)?;
+        let artifact = open(&cache.join(leaf), false, READ_ACCESS)?;
+        let source_stamp = stamp(&source)?;
+        let artifact_stamp = stamp(&artifact)?;
+        let cancel = AtomicBool::new(false);
+        eligible_inventory(&project, &cache, artifact_stamp.size, options, &cancel)?;
+
+        // Compile a snapshot in private scratch, never import or run project code.
+        let scratch = tempfile::tempdir_in(&root)?;
+        let snapshot = scratch.path().join("source.py");
+        let witness_path = scratch.path().join("witness.pyc");
+        let mut reader = &source;
+        reader.seek(SeekFrom::Start(0))?;
+        let mut copy = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&snapshot)?;
+        if io::copy(&mut reader.take(MAX_BYTES + 1), &mut copy)? != source_stamp.size {
+            return Err(
+                "The held project source changed while taking the witness snapshot.".into(),
+            );
+        }
+        drop(copy);
+        let filename = source_path
+            .to_str()
+            .ok_or("The source path is not representable.")?;
+        let filename = filename.strip_prefix(r"\\?\").unwrap_or(filename);
+        run_tool(
+            tool("STACKRINSE_STAGE10_PYTHON", scratch.path())?
+                .args(["-I", "-S", "-B", "-c", include_str!("project_witness.py")])
+                .arg(&snapshot)
+                .arg(&witness_path)
+                .arg(filename),
+        )?;
+        let witness = open(&witness_path, false, READ_ACCESS)?;
+        let mut bytes = Vec::new();
+        (&witness).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES
+            || bytes.get(4..8) != Some(&[3, 0, 0, 0])
+            || !byte_equal(&artifact, &bytes)?
+            || stamp(&source)? != source_stamp
+            || stamp(&artifact)? != artifact_stamp
+        {
+            return Err("Existing bytecode does not reproduce exactly as checked-hash CPython 3.12.10 output.".into());
+        }
+        verify_layout(&project, &cache, Some(leaf), true)?;
+        fs::create_dir(&vault)?;
+        let vault_pin = directory(&vault)?;
+        let registration = Registration {
+            root: identity(root_pin.leaf())?,
+            project: identity(project_pin.leaf())?,
+            source_parent: identity(cache_pin.leaf())?,
+            vault: identity(vault_pin.leaf())?,
+            source: source_stamp,
+            artifact: artifact_stamp,
+            allocation_at_registration: information!(
+                artifact,
+                FileStandardInfo,
+                FILE_STANDARD_INFO
+            )
+            .AllocationSize
+            .try_into()?,
+            module: Some(module.into()),
+        };
+        if registration.root.0 != registration.project.0
+            || registration.root.0 != registration.vault.0
+        {
+            return Err("The project and vault must be on the same NTFS volume.".into());
+        }
+        Self::register(root, vault, project, registration, None)
+    }
+
+    fn permits(&self, options: &ScanOptions) -> Result<()> {
+        let cache = self.project_dir().join("__pycache__");
+        permit_project(&self.original(), &cache, options)?;
+        permit_project(
+            &self.project_dir().join(self.source_leaf()),
+            &cache,
+            options,
+        )
     }
 }
 
 impl Area {
     /// The qualification driver chooses one of its two compile-time fixture variants.
     pub fn open_bound(expected_volume: &str) -> Result<Self> {
-        Self::open_on_bound_volume(expected_volume, false)
+        Self::open_on_bound_volume(expected_volume, false, &ScanOptions::default())
     }
 
-    pub fn open_practical_bound(expected_volume: &str) -> Result<Self> {
-        Self::open_on_bound_volume(expected_volume, true)
+    pub fn open_practical_bound(expected_volume: &str, options: &ScanOptions) -> Result<Self> {
+        Self::open_on_bound_volume(expected_volume, true, options)
     }
 
-    fn open_on_bound_volume(expected_volume: &str, practical: bool) -> Result<Self> {
+    fn open_on_bound_volume(
+        expected_volume: &str,
+        practical: bool,
+        options: &ScanOptions,
+    ) -> Result<Self> {
         let volume = fixture_volume()?;
         if !volume_identity(&volume)?.eq_ignore_ascii_case(expected_volume) {
             return Err(
@@ -315,18 +472,24 @@ impl Area {
             volume,
             if practical { PRACTICAL_AREA } else { AREA },
             practical,
+            options,
         )
     }
 
     #[cfg(test)]
     fn open_area(volume: PathBuf, scope: &str) -> Result<Self> {
-        Self::open_area_variant(volume, scope, false)
+        Self::open_area_variant(volume, scope, false, &ScanOptions::default())
     }
 
-    fn open_area_variant(volume: PathBuf, scope: &str, practical: bool) -> Result<Self> {
+    fn open_area_variant(
+        volume: PathBuf,
+        scope: &str,
+        practical: bool,
+        options: &ScanOptions,
+    ) -> Result<Self> {
         let root = volume.join(scope);
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
-            provision(&root, &volume, practical)?;
+            provision(&root, &volume, practical, options)?;
         }
         let root_pin = directory(&root)?;
         let root = root.canonicalize()?;
@@ -393,7 +556,7 @@ impl Area {
             _vault_pin: vault_pin,
             _scan_marker: marker,
         };
-        result.recover()?;
+        result.recover(options)?;
         Ok(result)
     }
 
@@ -411,13 +574,16 @@ impl Area {
         Ok(())
     }
 
-    fn recover(&self) -> Result<()> {
+    fn recover(&self, options: &ScanOptions) -> Result<()> {
         self.verify()?;
         for member in &self.members {
             let _pins = member.pin_ancestry()?;
             let mut db = member.journal()?;
             self.check_db(&db)?;
             if let Some(state) = latest(&db)?.filter(|state| state.pending()) {
+                if member.permits(options).is_err() {
+                    continue;
+                }
                 let [source, vault] = member.observations();
                 let result = reconcile(state, source, vault).ok_or("invalid recovery intent")?;
                 record(
@@ -503,6 +669,10 @@ impl Area {
     }
 
     pub fn scan(&self) -> Result<Vec<Item>> {
+        self.scan_with_options(&ScanOptions::default())
+    }
+
+    pub fn scan_with_options(&self, options: &ScanOptions) -> Result<Vec<Item>> {
         self.verify()?;
         let cancel = AtomicBool::new(false);
         let roots = if self.members[0].registration.module.is_some() {
@@ -513,12 +683,8 @@ impl Area {
         } else {
             vec![self.root.clone()]
         };
-        let report = crate::scanner::scan_with_vault(
-            &roots,
-            &ScanOptions::default(),
-            &cancel,
-            self.enrollment.vault,
-        )?;
+        let report =
+            crate::scanner::scan_with_vault(&roots, options, &cancel, self.enrollment.vault)?;
         if !report.inventory_complete()
             || report
                 .projects
@@ -529,7 +695,7 @@ impl Area {
                 "Managed scanner coverage or vault isolation could not be verified.".into(),
             );
         }
-        self.view()
+        self.view_with_options(options)
     }
 
     pub fn prepare(&self, action: Action, selected: Vec<usize>) -> Result<Selection> {
