@@ -12,6 +12,8 @@ type Item = {
   original: string;
   vault: string;
   identity: string;
+  producer: string;
+  refusal?: string;
   sha256: string;
   state: string;
   logicalBytes: number;
@@ -131,7 +133,7 @@ export function ManagedWorkbench() {
       <main className="managedContent">
         <div className="pageHead">
           <div><h1>{screen === "scan" ? "Managed artifacts" : "Recovery Center"}</h1>
-            <p>{screen === "scan" ? "Inspect source-matched CPython 3.12 checked-hash bytecode generated in this registered workspace." : "Inspect committed outcomes and prepare a separate restoration or removal review."}</p>
+            <p>{screen === "scan" ? "Inspect reproducible CPython 3.12 checked-hash bytecode in registered development projects." : "Inspect committed outcomes and prepare a separate restoration or removal review."}</p>
           </div>
           {screen === "scan" && <button className="primary" disabled={busy} onClick={() => void perform(async () => {
             if (items === null) setItems(await invoke<Item[]>("managed_open"));
@@ -174,7 +176,7 @@ export function ManagedWorkbench() {
           </div>
         </section>}
         {available && <section className="panel managedPanel" aria-label={screen === "scan" ? "Discovered artifacts" : "Operation records"}>
-          <h2>{screen === "scan" ? "Enrolled artifacts" : "Operation records"}</h2>
+          <h2>{screen === "scan" ? "Enrolled project files" : "Operation records"}</h2>
           {!available.length && <p>No committed operations.</p>}
           {available.map(item => <article className="managedItem" key={item.id} data-id={item.id} data-state={item.state}>
             <label>
@@ -187,6 +189,7 @@ export function ManagedWorkbench() {
             </label>
             <span className="pill">{stateLabel(item.state)}</span>
             <p>{bytes(item.logicalBytes)} logical · {bytes(item.allocatedBytes)} allocated at registration</p>
+            {item.refusal && <p className="prefHint">{item.refusal}</p>}
             <details>
               <summary>Evidence and locations</summary>
               <dl className="recoveryPaths">
@@ -194,7 +197,7 @@ export function ManagedWorkbench() {
                 <div><dt>Vault location</dt><dd>{displayPath(item.vault)}</dd></div>
                 <div><dt>Artifact identity</dt><dd className="mono">{item.identity}</dd></div>
                 <div><dt>SHA-256</dt><dd className="mono">{item.sha256}</dd></div>
-                <div><dt>Regeneration</dt><dd>App-managed CPython 3.12 compiled the enrolled source twice in checked-hash mode with optimization disabled.</dd></div>
+                <div><dt>Regeneration</dt><dd>{item.producer}. Python can recreate this bytecode from the adjacent source.</dd></div>
               </dl>
               {!!item.steps.length && <ol aria-label="Recorded operation steps">{item.steps.map(([state, detail], index) =>
                 <li key={index}><strong>{stateLabel(state)}</strong> · {detail}</li>)}</ol>}

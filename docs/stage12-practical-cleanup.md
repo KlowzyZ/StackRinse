@@ -1,0 +1,17 @@
+# Practical cleanup on Windows NTFS
+
+The first contract covers one existing CPython 3.12.10 checked-hash bytecode file per opted-in ordinary project, with optimization level zero and the original absolute source filename. The hosted driver creates the project and runs `compileall` before StackRinse starts. The application sees an existing cache, takes a bounded snapshot from a held adjacent source, and compiles only that snapshot in private scratch. Full byte equality and native identities are required. This never imports the project module. A source change, modified output, timestamp or unchecked-hash format, a mixed cache, or a recognized repository anywhere in the project ancestry refuses enrollment.
+
+The workbench uses the existing recovery engine. A fresh project scan and single-use reviewed selection bind exact known files. It rechecks source, artifact, ancestry, vault and applicable exclusions or protections before dispatch. NTFS moves the open object into a held same-volume vault with no replacement. A separate restore review can return the verified object to its original held parent while the slot is empty. Permanent removal is separately confirmed and uses the existing native disposition and journal. Vault entries use an opaque extension. The reserved vault directory is excluded from project scans and Developer Storage. On Windows, a marker protects the tree after an ordinary same-volume rename.
+
+The threat model covers accidental selection, ordinary concurrent writers, repository markers, protected locations, path and object replacement, application interruption, and restore collisions. External tooling still needs compatible file sharing. Enrollments, vaults and source parents are pinned through affected calls. Ambiguous outcomes are preserved. A hostile process running as the same user can edit application files or deliberately remove an on-disk vault marker. Machine restart and power-loss behavior are outside the hosted process-restart evidence.
+
+Windows Shell recycling was considered. `IFileOperation::DeleteItem` accepts an `IShellItem`, so its Recycle Bin mode would lose the retained-handle identity and no-replace restore boundary that StackRinse already verifies. The same-volume handle-based vault remains the supported operation path.
+
+## Activation decision
+
+The regular executable and installer remain read-only. The hosted executor is gated by the qualification Cargo feature, isolated Tauri capabilities and app identifier, and the build-time VHD GUID. The first installed contract should use an explicit one-project enrollment, a trusted CPython 3.12.10 path and the same reserved same-volume vault below user-writable storage. An installed app must persist the selected scope and validate it before displaying a plan. Opening a normal scan must confer no authorization.
+
+Approve quarantine and restore together for the exact existing-file class only once a standard-user installation proves the enrollment route and recovery persistence. Permanent removal can remain off independently and requires approval of its irreversible confirmation and retention policy. Ordinary timestamp bytecode, tracked projects, Rust targets, JavaScript outputs and shared stores remain read-only discovery. Unsupported files stay in place.
+
+[Stage 11 engine evidence](stage11-managed-operations.md) · [Windows Shell DeleteItem](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifileoperation-deleteitem)

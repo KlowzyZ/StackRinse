@@ -1,11 +1,14 @@
 """Read fixture journals and final artifact evidence from the disposable NTFS VHD."""
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
 
-directory = Path(sys.argv[1]) / "stackrinse-stage11"
+volume = Path(sys.argv[1])
+practical = os.environ.get("STACKRINSE_STAGE12_PRACTICAL") == "1"
+directory = volume / ("stackrinse-stage12" if practical else "stackrinse-stage11")
 mode = sys.argv[2]
 
 
@@ -26,11 +29,17 @@ def read_rows():
                 )
             ]
         record = enrollment["members"][index][0]
+        if practical:
+            original = volume / "stage12-projects" / name / "__pycache__" / f"{record['module']}.cpython-312.pyc"
+            vault = directory / ".stackrinse-quarantine" / name / "artifact.stackrinse-held"
+        else:
+            original = root / "project/__pycache__/fixture.cpython-312.pyc"
+            vault = directory / "managed-vault" / name / "fixture.cpython-312.pyc"
         rows.append({
             "id": index,
             "state": (removal or events or [("available", "")])[-1][0],
-            "original": str(root / "project/__pycache__/fixture.cpython-312.pyc"),
-            "vault": str(directory / "managed-vault" / name / "fixture.cpython-312.pyc"),
+            "original": str(original),
+            "vault": str(vault),
             "logicalBytes": record["artifact"]["size"],
             "allocatedBytes": record["allocation_at_registration"],
             "identity": record["artifact"]["id"],
@@ -63,7 +72,15 @@ elif mode == "verify":
         quarantine = next(item for item in row["observations"] if item["action"] == "quarantine")
         assert abs(quarantine["freeAfter"] - quarantine["freeBefore"]) < 64 * 1024
     removal = next(item for item in removed["observations"] if item["action"] == "remove")
-    assert removed["logicalBytes"] > 4_000_000 and removed["allocatedBytes"] >= removed["logicalBytes"]
+    assert removed["logicalBytes"] > (128_000 if practical else 4_000_000)
+    assert removed["allocatedBytes"] >= removed["logicalBytes"]
+    if practical:
+        evidence = json.loads((volume / "stage12-projects/producer-evidence.json").read_text())
+        for row, original in zip(rows, evidence["items"], strict=True):
+            assert row["original"] == original["original"] and row["sha256"] == original["sha256"]
+            source = Path(original["source"])
+            assert hashlib.sha256(source.read_bytes()).hexdigest() == original["sourceSha256"]
+            assert not (source.parent / "unexpected-import").exists()
     with (Path(sys.argv[3]) / "operation-records.json").open("x") as output:
         json.dump(rows, output, indent=2)
         output.write("\n")

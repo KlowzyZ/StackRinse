@@ -339,6 +339,10 @@ fn walk(
             }
         };
         if info.directory {
+            if crate::policy::reserved_vault(&entry_path) {
+                row.skipped += 1;
+                continue;
+            }
             if directories.len() >= 128 {
                 row.incomplete += 1;
             } else if let Ok(entries) = filesystem::Directory::open(&entry_path, info, false) {

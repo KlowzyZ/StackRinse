@@ -7,6 +7,28 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const VAULT_DIRECTORY: &str = ".stackrinse-quarantine";
+#[cfg(windows)]
+pub const VAULT_MARKER: &str = ".stackrinse-recovery-vault";
+
+/// The reserved directory is outside both inventory domains. On Windows a
+/// marker also protects the tree after an ordinary same-volume rename.
+pub fn reserved_vault(path: &Path) -> bool {
+    if path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY))
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    return match fs::symlink_metadata(path.join(VAULT_MARKER)) {
+        Ok(_) => true,
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    };
+    #[cfg(not(windows))]
+    false
+}
+
 pub fn linked(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {

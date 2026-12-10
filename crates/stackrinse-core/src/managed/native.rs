@@ -107,11 +107,33 @@ pub(super) fn filesystem(file: &File) -> io::Result<String> {
 
 pub(super) use information;
 
+pub(super) fn bytecode_module(leaf: &str) -> Option<&str> {
+    let module = leaf.strip_suffix(".cpython-312.pyc")?;
+    let (first, rest) = module.as_bytes().split_first()?;
+    if module.len() > 64
+        || !(first.is_ascii_alphabetic() || *first == b'_')
+        || !rest
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        return None;
+    }
+    let upper = module.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit())
+    {
+        return None;
+    }
+    Some(module)
+}
+
 pub(super) fn rename_fixture_leaf(file: &File, parent: &File, leaf: &str) -> io::Result<()> {
-    // The only two names are compile-time fixture constants. This test helper is
-    // never reached with a renderer, journal, CLI, or environment-supplied leaf.
-    if !matches!(leaf, "cache" | "fixture.cpython-312.pyc") {
-        return Err(io::Error::other("unexpected fixture leaf"));
+    // Caller has already pinned the registered parents and artifact. At the
+    // native boundary only a single constrained ASCII leaf is accepted.
+    if !matches!(leaf, "cache" | "artifact.stackrinse-held") && bytecode_module(leaf).is_none() {
+        return Err(io::Error::other("unexpected managed artifact leaf"));
     }
     if identity(file)?.0 != identity(parent)?.0 {
         return Err(io::Error::other("fixture identities span volumes"));

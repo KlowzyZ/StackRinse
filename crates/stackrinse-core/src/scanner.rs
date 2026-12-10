@@ -34,6 +34,9 @@ enum Traversal {
 
 impl Traversal {
     fn protected(self, path: &Path) -> io::Result<bool> {
+        if policy::reserved_vault(path) {
+            return Ok(true);
+        }
         #[cfg(all(windows, feature = "managed-qualification"))]
         if let Self::Guarded(vault) = self {
             let directory = crate::volumes::directory_handle(path)?;
@@ -48,18 +51,23 @@ impl Traversal {
     }
 
     fn check_root(self, root: &Path) -> Result<(), ScanError> {
-        for ancestor in root.ancestors() {
-            match self.protected(ancestor) {
-                Ok(false) => {}
-                Ok(true) | Err(_) => {
-                    return Err(ScanError::InvalidRoot {
-                        path: root.into(),
-                        reason: "The selected root overlaps a vault or has an unverified ancestor"
-                            .into(),
-                    })
+        #[cfg(all(windows, feature = "managed-qualification"))]
+        if matches!(self, Self::Guarded(_)) {
+            for ancestor in root.ancestors() {
+                match self.protected(ancestor) {
+                    Ok(false) => {}
+                    Ok(true) | Err(_) => {
+                        return Err(ScanError::InvalidRoot {
+                            path: root.into(),
+                            reason:
+                                "The selected root overlaps a vault or has an unverified ancestor"
+                                    .into(),
+                        })
+                    }
                 }
             }
         }
+        let _ = root;
         Ok(())
     }
 }
@@ -91,11 +99,17 @@ fn normalize_root(path: &Path) -> Result<PathBuf, ScanError> {
         return Err(err("empty or parent-relative path"));
     }
     let absolute = std::path::absolute(path).map_err(|e| err(&e.to_string()))?;
-    for ancestor in absolute.ancestors() {
+    let ancestors: Vec<_> = absolute.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
         let meta = fs::symlink_metadata(ancestor).map_err(|e| err(&e.to_string()))?;
         if !meta.is_dir() || policy::linked(&meta) {
             return Err(err(
                 "root or ancestor is a link, reparse point, or non-directory",
+            ));
+        }
+        if policy::reserved_vault(ancestor) {
+            return Err(err(
+                "the selected location is inside a StackRinse recovery vault",
             ));
         }
     }

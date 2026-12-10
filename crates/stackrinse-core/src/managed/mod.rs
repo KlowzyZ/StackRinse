@@ -29,6 +29,8 @@ pub(crate) fn directory_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
 }
 
 const AREA: &str = "stackrinse-stage11";
+const PRACTICAL_AREA: &str = "stackrinse-stage12";
+const PRACTICAL_PROJECTS: &str = "stage12-projects";
 const VAULT: &str = "managed-vault";
 const ENROLLMENT: &str = "enrollment.json";
 const LEASE: &str = "managed.lock";
@@ -54,10 +56,12 @@ pub struct Area {
     volume: PathBuf,
     enrollment: Enrollment,
     members: [Fixture; 2],
+    vault_path: PathBuf,
     _lease: File,
     _enrollment_pin: File,
     _root_pin: fixture::Ancestors,
     _vault_pin: fixture::Ancestors,
+    _scan_marker: Option<File>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -85,6 +89,8 @@ pub struct Item {
     pub original: PathBuf,
     pub vault: PathBuf,
     pub identity: String,
+    pub producer: &'static str,
+    pub refusal: Option<String>,
     pub sha256: String,
     pub logical_bytes: u64,
     pub allocated_bytes: u64,
@@ -196,12 +202,19 @@ fn source(sample: usize) -> Vec<u8> {
     source
 }
 
-fn provision(root: &Path, volume: &Path) -> Result<()> {
+fn provision(root: &Path, volume: &Path, practical: bool) -> Result<()> {
     fs::create_dir(root)?;
     let root_pin = directory(root)?;
     let root = root.canonicalize()?;
-    let vault = root.join(VAULT);
+    let vault = vault_path(&root, practical);
     fs::create_dir(&vault)?;
+    if practical {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(vault.join(crate::policy::VAULT_MARKER))?
+            .sync_all()?;
+    }
     let vault_pin = directory(&vault)?;
     let lock = OpenOptions::new()
         .write(true)
@@ -211,7 +224,16 @@ fn provision(root: &Path, volume: &Path) -> Result<()> {
     for (id, slot) in SLOTS.into_iter().enumerate() {
         let folder = root.join(slot);
         fs::create_dir(&folder)?;
-        let fixture = Fixture::provision(folder, vault.join(slot), None, &source(id))?;
+        let fixture = if practical {
+            Fixture::enroll_project(
+                folder,
+                vault.join(slot),
+                volume.join(PRACTICAL_PROJECTS).join(slot),
+                &ScanOptions::default(),
+            )?
+        } else {
+            Fixture::provision(folder, vault.join(slot), None, &source(id))?
+        };
         fixture.journal()?.execute_batch(
             "BEGIN IMMEDIATE;
              CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=1));
@@ -240,22 +262,71 @@ fn provision(root: &Path, volume: &Path) -> Result<()> {
     Ok(())
 }
 
+fn vault_path(root: &Path, practical: bool) -> PathBuf {
+    root.join(if practical {
+        crate::policy::VAULT_DIRECTORY
+    } else {
+        VAULT
+    })
+}
+
+impl Fixture {
+    pub(super) fn permits(&self, options: &ScanOptions) -> Result<()> {
+        let options = crate::scanner::normalize_options(options, false)?;
+        let cache = self.project_dir().join("__pycache__");
+        if cache
+            .ancestors()
+            .any(|path| crate::policy::excluded(path, &options))
+            || options
+                .protected_projects
+                .iter()
+                .any(|p| crate::within(&cache, p) || crate::within(p, &cache))
+            || options
+                .exclusions
+                .iter()
+                .any(|p| p.is_absolute() && crate::within(p, &cache))
+            || crate::policy::excluded(&self.original(), &options)
+            || crate::policy::excluded(&self.project_dir().join(self.source_leaf()), &options)
+        {
+            return Err("The project, source, or cache overlaps a protection or exclusion.".into());
+        }
+        Ok(())
+    }
+}
+
 impl Area {
-    /// Fixed driver-owned scope. No renderer or user directory is accepted.
+    /// The qualification driver chooses one of its two compile-time fixture variants.
     pub fn open_bound(expected_volume: &str) -> Result<Self> {
+        Self::open_on_bound_volume(expected_volume, false)
+    }
+
+    pub fn open_practical_bound(expected_volume: &str) -> Result<Self> {
+        Self::open_on_bound_volume(expected_volume, true)
+    }
+
+    fn open_on_bound_volume(expected_volume: &str, practical: bool) -> Result<Self> {
         let volume = fixture_volume()?;
         if !volume_identity(&volume)?.eq_ignore_ascii_case(expected_volume) {
             return Err(
                 "The disposable volume does not match the binary's qualification binding.".into(),
             );
         }
-        Self::open_area(volume, AREA)
+        Self::open_area_variant(
+            volume,
+            if practical { PRACTICAL_AREA } else { AREA },
+            practical,
+        )
     }
 
+    #[cfg(test)]
     fn open_area(volume: PathBuf, scope: &str) -> Result<Self> {
+        Self::open_area_variant(volume, scope, false)
+    }
+
+    fn open_area_variant(volume: PathBuf, scope: &str, practical: bool) -> Result<Self> {
         let root = volume.join(scope);
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
-            provision(&root, &volume)?;
+            provision(&root, &volume, practical)?;
         }
         let root_pin = directory(&root)?;
         let root = root.canonicalize()?;
@@ -277,25 +348,50 @@ impl Area {
             return Err("The enrollment lease was replaced.".into());
         }
         let [first, second] = enrollment.members.clone();
-        let reopen = |slot, (registration, journal_id)| {
+        let vault_path = vault_path(&root, practical);
+        let reopen = |slot, (registration, journal_id): (Registration, Id)| {
+            if practical != registration.module.is_some() {
+                return Err(
+                    "The persisted registration belongs to another operation contract.".into(),
+                );
+            }
+            let project = if practical {
+                let path = volume.join(PRACTICAL_PROJECTS).join(slot);
+                directory(&path)?;
+                path.canonicalize()?
+            } else {
+                root.join(slot).join("project")
+            };
             Fixture::reopen(
                 root.join(slot),
-                root.join(VAULT).join(slot),
+                vault_path.join(slot),
+                project,
                 registration,
                 journal_id,
             )
         };
         let members = [reopen(SLOTS[0], first)?, reopen(SLOTS[1], second)?];
-        let vault_pin = directory(&root.join(VAULT))?;
+        let vault_pin = directory(&vault_path)?;
+        let marker = practical
+            .then(|| {
+                open(
+                    &vault_path.join(crate::policy::VAULT_MARKER),
+                    false,
+                    LEAF_ACCESS,
+                )
+            })
+            .transpose()?;
         let result = Self {
             root,
             volume,
             enrollment,
             members,
+            vault_path,
             _lease: lease,
             _enrollment_pin: enrollment_pin,
             _root_pin: root_pin,
             _vault_pin: vault_pin,
+            _scan_marker: marker,
         };
         result.recover()?;
         Ok(result)
@@ -305,7 +401,7 @@ impl Area {
         if read_enrollment(&self.root)? != self.enrollment
             || volume_identity(&self.volume)? != self.enrollment.volume
             || identity(directory(&self.root)?.leaf())? != self.enrollment.root
-            || identity(directory(&self.root.join(VAULT))?.leaf())? != self.enrollment.vault
+            || identity(directory(&self.vault_path)?.leaf())? != self.enrollment.vault
         {
             return Err("The registered producer or vault identity changed.".into());
         }
@@ -352,6 +448,10 @@ impl Area {
     }
 
     pub fn view(&self) -> Result<Vec<Item>> {
+        self.view_with_options(&ScanOptions::default())
+    }
+
+    pub fn view_with_options(&self, options: &ScanOptions) -> Result<Vec<Item>> {
         self.verify()?;
         let revoked = !missing(&self.root.join("revoked"))?;
         let unresolved = self.unresolved()?;
@@ -373,7 +473,12 @@ impl Area {
             } else {
                 removal.clone().or_else(|| current.map(|value| value.to_string())).unwrap_or_else(|| "available".into())
             };
-            let actions = if revoked {
+            let blocked = if revoked {
+                Some("The producer registration is revoked.".into())
+            } else {
+                member.permits(options).and_then(|_| member.verify_layout()).err().map(|e| e.to_string())
+            };
+            let actions = if blocked.is_some() {
                 Vec::new()
             } else {
                 match (current, removal.as_deref(), member.observations()) {
@@ -388,6 +493,10 @@ impl Area {
                 .query_map([], |r| Ok(Observation { action: r.get(0)?, free_before: r.get(1)?, free_after: r.get(2)? }))?
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Item { id, original: member.original(), vault: member.quarantined(), state, steps, observations,
+                refusal: blocked.or_else(|| (actions.is_empty() && (current.is_none() || current.is_some_and(State::recorded_in_vault)) && removal.is_none())
+                    .then(|| "The current file or destination does not match the recorded evidence.".into())),
+                producer: if member.registration.module.is_some() { "CPython 3.12.10 checked-hash bytecode reproduced from held project source" }
+                    else { "App-managed CPython 3.12 checked-hash bytecode" },
                 identity: format!("{:?}", evidence.id), sha256: evidence.digest.clone(),
                 logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions })
         }).collect()
@@ -396,8 +505,16 @@ impl Area {
     pub fn scan(&self) -> Result<Vec<Item>> {
         self.verify()?;
         let cancel = AtomicBool::new(false);
+        let roots = if self.members[0].registration.module.is_some() {
+            self.members
+                .iter()
+                .map(|item| item.project_dir().to_owned())
+                .collect()
+        } else {
+            vec![self.root.clone()]
+        };
         let report = crate::scanner::scan_with_vault(
-            std::slice::from_ref(&self.root),
+            &roots,
             &ScanOptions::default(),
             &cancel,
             self.enrollment.vault,
@@ -406,7 +523,7 @@ impl Area {
             || report
                 .projects
                 .iter()
-                .any(|project| crate::within(&project.path, &self.root.join(VAULT)))
+                .any(|project| crate::within(&project.path, &self.vault_path))
         {
             return Err(
                 "Managed scanner coverage or vault isolation could not be verified.".into(),
@@ -415,7 +532,16 @@ impl Area {
         self.view()
     }
 
-    pub fn prepare(&self, action: Action, mut selected: Vec<usize>) -> Result<Selection> {
+    pub fn prepare(&self, action: Action, selected: Vec<usize>) -> Result<Selection> {
+        self.prepare_with_options(action, selected, &ScanOptions::default())
+    }
+
+    pub fn prepare_with_options(
+        &self,
+        action: Action,
+        mut selected: Vec<usize>,
+        options: &ScanOptions,
+    ) -> Result<Selection> {
         selected.sort_unstable();
         if selected.is_empty()
             || selected.len() > SLOTS.len()
@@ -423,19 +549,21 @@ impl Area {
         {
             return Err("Select a bounded set of distinct enrolled items.".into());
         }
-        let rows = self.view()?;
+        let rows = self.view_with_options(options)?;
         let mut plans = Vec::with_capacity(selected.len());
         for id in selected {
             let item = rows.get(id).ok_or("Unknown enrolled item.")?;
             if !item.actions.contains(&action) {
-                return Err("Current evidence does not permit that operation.".into());
+                return Err(item
+                    .refusal
+                    .clone()
+                    .unwrap_or_else(|| "Current evidence does not permit that operation.".into())
+                    .into());
             }
             let member = &self.members[id];
             member.cancelled.store(false, Ordering::Release);
             let plan = match action {
-                Action::Quarantine => {
-                    Some(member.review(Direction::Move, &ScanOptions::default())?)
-                }
+                Action::Quarantine => Some(member.review(Direction::Move, options)?),
                 Action::Restore => {
                     Some(member.review(Direction::Restore, &ScanOptions::default())?)
                 }
@@ -455,7 +583,17 @@ impl Area {
         &self,
         selection: Approved<Selection>,
         cancel: &AtomicBool,
+        progress: impl FnMut(Update),
+    ) -> Result<()> {
+        self.execute_with_policy(selection, cancel, progress, || true)
+    }
+
+    pub fn execute_with_policy(
+        &self,
+        selection: Approved<Selection>,
+        cancel: &AtomicBool,
         mut progress: impl FnMut(Update),
+        current_policy: impl Fn() -> bool,
     ) -> Result<()> {
         let started = Instant::now();
         let selection = selection.consume(
@@ -503,11 +641,14 @@ impl Area {
             let member = &self.members[id];
             let outcome = (|| -> Result<(String, bool)> {
                 self.verify()?;
+                if !current_policy() {
+                    return Err("Project protections or exclusions changed after review.".into());
+                }
                 if !missing(&self.root.join("revoked"))? {
                     return Err("Managed producer registration was revoked.".into());
                 }
                 let _root = directory(&self.root)?;
-                let _vault = directory(&self.root.join(VAULT))?;
+                let _vault = directory(&self.vault_path)?;
                 let before = self.free_space().ok();
                 let state = if let Some(plan) = plan {
                     let events = member.execute_with_gate(
@@ -528,6 +669,7 @@ impl Area {
                         || {
                             self.verify().is_ok()
                                 && matches!(missing(&self.root.join("revoked")), Ok(true))
+                                && current_policy()
                                 && !cancel.load(Ordering::Acquire)
                         },
                     )?;
@@ -537,7 +679,7 @@ impl Area {
                         .journal_state
                         .to_string()
                 } else {
-                    self.remove(member, cancel, issued, || {
+                    self.remove(member, cancel, issued, &current_policy, || {
                         report(
                             "remove_intent".into(),
                             total - index,
@@ -611,6 +753,7 @@ impl Area {
         member: &Fixture,
         cancel: &AtomicBool,
         issued: Instant,
+        current_policy: impl FnOnce() -> bool,
         after_intent: impl FnOnce(),
     ) -> Result<String> {
         if self.unresolved()? {
@@ -649,6 +792,7 @@ impl Area {
             || member.verify_layout().is_err()
             || stamp(&live.source).ok().as_ref() != Some(&member.registration.source)
             || !matches!(missing(&self.root.join("revoked")), Ok(true))
+            || !current_policy()
             || issued.elapsed() >= std::time::Duration::from_secs(30)
             || cancel.load(Ordering::Acquire)
         {

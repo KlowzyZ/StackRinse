@@ -224,6 +224,7 @@ pub(super) struct Fixture {
     _owner: Option<tempfile::TempDir>,
     pub(super) root: PathBuf,
     vault_path: PathBuf,
+    project: PathBuf,
     epoch: Mutex<Epoch>,
     pub(super) cancelled: AtomicBool,
     pub(super) registration: Registration,
@@ -239,6 +240,8 @@ pub(super) struct Registration {
     pub(super) source: FileStamp,
     pub(super) artifact: FileStamp,
     pub(super) allocation_at_registration: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) module: Option<String>,
 }
 
 impl Fixture {
@@ -304,7 +307,118 @@ impl Fixture {
             source: stamp(&producer_input)?,
             artifact: artifact_stamp,
             allocation_at_registration,
+            module: None,
         };
+        Self::register(root, vault, project, registration, owner)
+    }
+
+    #[cfg(feature = "managed-qualification")]
+    pub(super) fn enroll_project(
+        root: PathBuf,
+        vault: PathBuf,
+        project: PathBuf,
+        options: &ScanOptions,
+    ) -> Result<Self> {
+        let _root = directory(&root)?;
+        // Validate the original spelling before canonicalizing it.
+        let project_pin = directory(&project)?;
+        let project = project.canonicalize()?;
+        let cache = project.join(CACHE);
+        let cache_pin = directory(&cache)?;
+        verify_layout(&project, &cache, None, true)?;
+        let mut entries = fs::read_dir(&cache)?;
+        let entry = entries.next().ok_or("The bytecode cache is empty.")??;
+        if entries.next().transpose()?.is_some() {
+            return Err(
+                "A mixed or multi-item bytecode cache is outside the first contract.".into(),
+            );
+        }
+        let leaf = entry.file_name();
+        let leaf = leaf
+            .to_str()
+            .ok_or("The bytecode name is not representable.")?;
+        let module = relative::bytecode_module(leaf)
+            .ok_or("Only a plain CPython 3.12 cache leaf is supported.")?;
+        let source_path = project.join(format!("{module}.py"));
+        let source = open(&source_path, false, READ_ACCESS)?;
+        let artifact = open(&cache.join(leaf), false, READ_ACCESS)?;
+        let source_stamp = stamp(&source)?;
+        let artifact_stamp = stamp(&artifact)?;
+        let cancel = AtomicBool::new(false);
+        eligible_inventory(&project, &cache, artifact_stamp.size, options, &cancel)?;
+
+        // Compile a snapshot in private scratch, never import or run project code.
+        let scratch = tempfile::tempdir_in(&root)?;
+        let snapshot = scratch.path().join("source.py");
+        let witness_path = scratch.path().join("witness.pyc");
+        let mut reader = &source;
+        reader.seek(SeekFrom::Start(0))?;
+        let mut copy = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&snapshot)?;
+        if io::copy(&mut reader.take(MAX_BYTES + 1), &mut copy)? != source_stamp.size {
+            return Err(
+                "The held project source changed while taking the witness snapshot.".into(),
+            );
+        }
+        drop(copy);
+        let filename = source_path
+            .to_str()
+            .ok_or("The source path is not representable.")?;
+        let filename = filename.strip_prefix(r"\\?\").unwrap_or(filename);
+        run_tool(
+            tool("STACKRINSE_STAGE10_PYTHON", scratch.path())?
+                .args(["-I", "-S", "-B", "-c", include_str!("project_witness.py")])
+                .arg(&snapshot)
+                .arg(&witness_path)
+                .arg(filename),
+        )?;
+        let witness = open(&witness_path, false, READ_ACCESS)?;
+        let mut bytes = Vec::new();
+        (&witness).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_BYTES
+            || bytes.get(4..8) != Some(&[3, 0, 0, 0])
+            || !byte_equal(&artifact, &bytes)?
+            || stamp(&source)? != source_stamp
+            || stamp(&artifact)? != artifact_stamp
+        {
+            return Err("Existing bytecode does not reproduce exactly as checked-hash CPython 3.12.10 output.".into());
+        }
+        verify_layout(&project, &cache, Some(leaf), true)?;
+        fs::create_dir(&vault)?;
+        let vault_pin = directory(&vault)?;
+        let registration = Registration {
+            root: identity(_root.leaf())?,
+            project: identity(project_pin.leaf())?,
+            source_parent: identity(cache_pin.leaf())?,
+            vault: identity(vault_pin.leaf())?,
+            source: source_stamp,
+            artifact: artifact_stamp,
+            allocation_at_registration: information!(
+                artifact,
+                FileStandardInfo,
+                FILE_STANDARD_INFO
+            )
+            .AllocationSize
+            .try_into()?,
+            module: Some(module.into()),
+        };
+        if registration.root.0 != registration.project.0
+            || registration.root.0 != registration.vault.0
+        {
+            return Err("The project and vault must be on the same NTFS volume.".into());
+        }
+        Self::register(root, vault, project, registration, None)
+    }
+
+    fn register(
+        root: PathBuf,
+        vault: PathBuf,
+        project: PathBuf,
+        registration: Registration,
+        owner: Option<tempfile::TempDir>,
+    ) -> Result<Self> {
         let journal_id = identity(
             &OpenOptions::new()
                 .read(true)
@@ -316,6 +430,7 @@ impl Fixture {
             _owner: owner,
             root,
             vault_path: vault,
+            project,
             epoch: Mutex::new(Epoch { scan: 1, policy: 1 }),
             cancelled: AtomicBool::new(false),
             registration,
@@ -329,13 +444,20 @@ impl Fixture {
     pub(super) fn reopen(
         root: PathBuf,
         vault_path: PathBuf,
+        project: PathBuf,
         registration: Registration,
         journal_id: Id,
     ) -> Result<Self> {
+        if registration.module.as_ref().is_some_and(|module| {
+            relative::bytecode_module(&format!("{module}.cpython-312.pyc")) != Some(module.as_str())
+        }) {
+            return Err("Invalid enrolled source module.".into());
+        }
         let result = Self {
             _owner: None,
             root,
             vault_path,
+            project,
             epoch: Mutex::new(Epoch { scan: 1, policy: 1 }),
             cancelled: AtomicBool::new(false),
             registration,
@@ -353,11 +475,11 @@ impl Fixture {
 
     #[cfg(feature = "managed-qualification")]
     pub(super) fn pin_ancestry(&self) -> Result<Vec<Ancestors>> {
-        let project = self.root.join(PROJECT);
+        let project = &self.project;
         let mut held = Vec::with_capacity(4);
         for (path, expected) in [
             (self.root.clone(), self.registration.root),
-            (project.clone(), self.registration.project),
+            (project.to_owned(), self.registration.project),
             (project.join(CACHE), self.registration.source_parent),
             (self.vault_path.clone(), self.registration.vault),
         ] {
@@ -371,11 +493,38 @@ impl Fixture {
     }
 
     pub(super) fn original(&self) -> PathBuf {
-        self.root.join(PROJECT).join(CACHE).join(BYTECODE)
+        self.project.join(CACHE).join(self.artifact_leaf())
     }
 
     pub(super) fn quarantined(&self) -> PathBuf {
-        self.vault_path.join(BYTECODE)
+        self.vault_path.join(self.vault_leaf())
+    }
+
+    #[cfg(feature = "managed-qualification")]
+    pub(super) fn project_dir(&self) -> &Path {
+        &self.project
+    }
+
+    fn artifact_leaf(&self) -> String {
+        self.registration.module.as_ref().map_or_else(
+            || BYTECODE.to_owned(),
+            |module| format!("{module}.cpython-312.pyc"),
+        )
+    }
+
+    fn vault_leaf(&self) -> &str {
+        if self.registration.module.is_some() {
+            "artifact.stackrinse-held"
+        } else {
+            BYTECODE
+        }
+    }
+
+    pub(super) fn source_leaf(&self) -> String {
+        self.registration
+            .module
+            .as_ref()
+            .map_or_else(|| SOURCE.to_owned(), |module| format!("{module}.py"))
     }
 
     pub(super) fn db_path(&self) -> PathBuf {
@@ -448,28 +597,15 @@ impl Fixture {
             }
             *current
         };
-        let project = self.root.join(PROJECT);
+        let project = &self.project;
         if direction == Direction::Move {
-            let report = stackrinse_core::scan(
-                std::slice::from_ref(&project),
+            eligible_inventory(
+                project,
+                &project.join(CACHE),
+                self.registration.artifact.size,
                 options,
                 &self.cancelled,
-                |_| {},
             )?;
-            let expected_cache = project.join(CACHE);
-            let candidate = report
-                .projects
-                .iter()
-                .filter(|owner| owner.path == project && !owner.protected)
-                .flat_map(|p| &p.candidates)
-                .find(|c| {
-                    c.path == expected_cache
-                        && c.classification == Classification::Rebuildable
-                        && c.logical_bytes == self.registration.artifact.size
-                });
-            if !report.inventory_complete() || candidate.is_none() {
-                return Err("current complete, eligible fixture inventory required".into());
-            }
         } else if !options.exclusions.is_empty() || !options.protected_projects.is_empty() {
             return Err("restore requires an unchanged private fixture policy".into());
         }
@@ -492,10 +628,10 @@ impl Fixture {
     }
 
     pub(super) fn locked_pair(&self, direction: Direction, sharing: u32) -> Result<Live> {
-        let project = self.root.join(PROJECT);
+        let project = &self.project;
         let cache = project.join(CACHE);
         let root = directory(&self.root)?;
-        let project_pins = directory(&project)?;
+        let project_pins = directory(project)?;
         let from = directory(&cache)?;
         let vault = directory(&self.vault_path)?;
         let registration = &self.registration;
@@ -507,7 +643,7 @@ impl Fixture {
             return Err("registered root, project or slot parent changed".into());
         }
         self.verify_layout()?;
-        let source = open(&project.join(SOURCE), false, READ_ACCESS)?;
+        let source = open(&project.join(self.source_leaf()), false, READ_ACCESS)?;
         if stamp(&source)? != registration.source {
             return Err("the producer input changed".into());
         }
@@ -530,23 +666,15 @@ impl Fixture {
     }
 
     pub(super) fn verify_layout(&self) -> Result<()> {
-        let project = self.root.join(PROJECT);
-        let cache = project.join(CACHE);
-        // A real project cannot rely on checks for mutable markers. This contract
-        // excludes Git entirely and additionally relies on exclusive fixture ownership.
-        for path in [&self.root, &project, &cache] {
-            for marker in [".git", ".hg", ".svn"] {
-                if !missing(&path.join(marker))? {
-                    return Err("repository metadata is outside the fixture contract".into());
-                }
-            }
+        if self.registration.module.is_none() {
+            verify_markers(&self.root)?;
         }
-        for entry in fs::read_dir(cache)? {
-            if entry?.file_name() != BYTECODE {
-                return Err("unexpected cache entry".into());
-            }
-        }
-        Ok(())
+        verify_layout(
+            &self.project,
+            &self.project.join(CACHE),
+            Some(&self.artifact_leaf()),
+            self.registration.module.is_some(),
+        )
     }
 
     pub(super) fn paths(&self, direction: Direction) -> (PathBuf, PathBuf) {
@@ -654,7 +782,11 @@ impl Fixture {
         } else {
             live.original.leaf()
         };
-        let result = relative::rename_fixture_leaf(&live.artifact, target, BYTECODE);
+        let leaf = match direction {
+            Direction::Move => self.vault_leaf().to_owned(),
+            Direction::Restore => self.artifact_leaf(),
+        };
+        let result = relative::rename_fixture_leaf(&live.artifact, target, &leaf);
         drop(current);
         after_move();
         let [original, vault] = self.observations();
@@ -697,6 +829,60 @@ impl Fixture {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn eligible_inventory(
+    project: &Path,
+    cache: &Path,
+    bytes: u64,
+    options: &ScanOptions,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let report = stackrinse_core::scan(&[project.to_owned()], options, cancel, |_| {})?;
+    let candidate = report
+        .projects
+        .iter()
+        .filter(|owner| owner.path == project && !owner.protected)
+        .flat_map(|owner| &owner.candidates)
+        .find(|candidate| {
+            candidate.path == cache
+                && candidate.classification == Classification::Rebuildable
+                && candidate.logical_bytes == bytes
+        });
+    if !report.inventory_complete() || candidate.is_none() {
+        return Err("A complete, unprotected scan of the exact bytecode cache is required.".into());
+    }
+    Ok(())
+}
+
+fn verify_markers(path: &Path) -> Result<()> {
+    for marker in [".git", ".hg", ".svn"] {
+        if !missing(&path.join(marker))? {
+            return Err(
+                "Repository-managed projects are outside the first cleanup contract.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn verify_layout(project: &Path, cache: &Path, leaf: Option<&str>, ordinary: bool) -> Result<()> {
+    if ordinary {
+        for ancestor in project.ancestors() {
+            verify_markers(ancestor)?;
+        }
+    } else {
+        verify_markers(project)?;
+    }
+    verify_markers(cache)?;
+    if let Some(leaf) = leaf {
+        for entry in fs::read_dir(cache)? {
+            if entry?.file_name() != leaf {
+                return Err("The cache contains unexpected entries.".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct Live {
