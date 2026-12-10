@@ -425,6 +425,11 @@ pub(super) fn safe_directory(path: &Path) -> io::Result<()> {
                 "Storage location contains a link or non-directory",
             ));
         }
+        if crate::policy::reserved_vault(ancestor)? {
+            return Err(io::Error::other(
+                "Storage location is inside a StackRinse recovery vault",
+            ));
+        }
     }
     Ok(())
 }

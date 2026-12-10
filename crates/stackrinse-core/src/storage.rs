@@ -37,7 +37,7 @@ pub fn profile_root(path: &Path) -> io::Result<ProfileRoot> {
 }
 
 pub const STORAGE_RULE_VERSION: u32 = 2;
-pub const STORAGE_TRAVERSAL_VERSION: u32 = 2;
+pub const STORAGE_TRAVERSAL_VERSION: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,6 +338,10 @@ fn walk(
                 continue;
             }
         };
+        if policy::held_vault_file(&path) {
+            row.incomplete += 1;
+            continue;
+        }
         // Bun's root also contains registry metadata and alias trees. Only
         // regular extracted package entries reflect this catalog row.
         if row.location.key.id == "bun-packages" {
@@ -353,6 +357,17 @@ fn walk(
             }
         }
         if info.directory {
+            match policy::reserved_vault(&entry_path) {
+                Ok(true) => {
+                    row.skipped += 1;
+                    continue;
+                }
+                Err(_) => {
+                    row.incomplete += 1;
+                    continue;
+                }
+                Ok(false) => {}
+            }
             if directories.len() >= 128 {
                 row.incomplete += 1;
             } else if let Ok(entries) = filesystem::Directory::open(&entry_path, info, false) {
@@ -389,6 +404,31 @@ mod tests {
             provenance: "disposable fixture".into(),
             evidence: "known test tree".into(),
         }
+    }
+
+    #[test]
+    fn recovery_objects_cannot_inflate_developer_storage() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap().join("known-cache");
+        let vault = root.join(crate::policy::VAULT_DIRECTORY);
+        fs::create_dir_all(&vault).unwrap();
+        fs::write(vault.join("private"), b"private vault bytes").unwrap();
+        fs::write(
+            root.join(crate::policy::VAULT_LEAF),
+            b"file that escaped the vault",
+        )
+        .unwrap();
+        fs::write(root.join("ordinary"), b"cache").unwrap();
+        assert!(catalog::safe_directory(&vault).is_err());
+        let report = measure(
+            vec![location("fixture", &root)],
+            &ScanOptions::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(report.unique_logical_bytes, 5);
+        assert!(!report.complete);
     }
 
     #[test]

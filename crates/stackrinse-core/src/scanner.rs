@@ -34,6 +34,9 @@ enum Traversal {
 
 impl Traversal {
     fn protected(self, path: &Path) -> io::Result<bool> {
+        if policy::reserved_vault(path)? {
+            return Ok(true);
+        }
         #[cfg(all(windows, feature = "managed-qualification"))]
         if let Self::Guarded(vault) = self {
             let directory = crate::volumes::directory_handle(path)?;
@@ -48,18 +51,23 @@ impl Traversal {
     }
 
     fn check_root(self, root: &Path) -> Result<(), ScanError> {
-        for ancestor in root.ancestors() {
-            match self.protected(ancestor) {
-                Ok(false) => {}
-                Ok(true) | Err(_) => {
-                    return Err(ScanError::InvalidRoot {
-                        path: root.into(),
-                        reason: "The selected root overlaps a vault or has an unverified ancestor"
-                            .into(),
-                    })
+        #[cfg(all(windows, feature = "managed-qualification"))]
+        if matches!(self, Self::Guarded(_)) {
+            for ancestor in root.ancestors() {
+                match self.protected(ancestor) {
+                    Ok(false) => {}
+                    Ok(true) | Err(_) => {
+                        return Err(ScanError::InvalidRoot {
+                            path: root.into(),
+                            reason:
+                                "The selected root overlaps a vault or has an unverified ancestor"
+                                    .into(),
+                        })
+                    }
                 }
             }
         }
+        let _ = root;
         Ok(())
     }
 }
@@ -91,11 +99,17 @@ fn normalize_root(path: &Path) -> Result<PathBuf, ScanError> {
         return Err(err("empty or parent-relative path"));
     }
     let absolute = std::path::absolute(path).map_err(|e| err(&e.to_string()))?;
-    for ancestor in absolute.ancestors() {
+    let ancestors: Vec<_> = absolute.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
         let meta = fs::symlink_metadata(ancestor).map_err(|e| err(&e.to_string()))?;
         if !meta.is_dir() || policy::linked(&meta) {
             return Err(err(
                 "root or ancestor is a link, reparse point, or non-directory",
+            ));
+        }
+        if policy::reserved_vault(ancestor).map_err(|e| err(&e.to_string()))? {
+            return Err(err(
+                "the selected location is inside a StackRinse recovery vault",
             ));
         }
     }
@@ -219,6 +233,11 @@ fn measure(
         {
             size_complete = false;
             blocked = Some("Godot export credentials are outside the measured cache.".into());
+            continue;
+        }
+        if policy::held_vault_file(&entry_path) {
+            size_complete = false;
+            blocked = Some("Contains a reserved recovery object.".into());
             continue;
         }
         if policy::has_git_marker(&entry_path)
@@ -865,6 +884,67 @@ mod tests {
         fs::create_dir_all(root.join("node_modules")).unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         fs::write(root.join("node_modules/.package-lock.json"), contents).unwrap();
+    }
+
+    #[test]
+    fn recovery_vaults_and_held_files_stay_out_of_project_review() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let vault = root.join(".stackrinse-quarantine");
+        let hidden = vault.join("private");
+        fixture_project(&hidden, b"do not inventory");
+        let ec = AtomicBool::new(false);
+        assert!(scan(
+            std::slice::from_ref(&hidden),
+            &ScanOptions::default(),
+            &ec,
+            |_| {}
+        )
+        .is_err());
+        let report = scan(
+            std::slice::from_ref(&root),
+            &ScanOptions::default(),
+            &ec,
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.inventory_complete());
+        assert!(report.projects.is_empty());
+
+        #[cfg(windows)]
+        {
+            fs::write(vault.join(policy::VAULT_MARKER), b"").unwrap();
+            let renamed = root.join("renamed-storage");
+            fs::rename(&vault, &renamed).unwrap();
+            assert!(scan(
+                &[renamed.join("private")],
+                &ScanOptions::default(),
+                &ec,
+                |_| {}
+            )
+            .is_err());
+            let report = scan(
+                std::slice::from_ref(&root),
+                &ScanOptions::default(),
+                &ec,
+                |_| {},
+            )
+            .unwrap();
+            assert!(report.projects.is_empty());
+        }
+
+        let project = root.join("unrelated-project");
+        fixture_project(&project, b"{}");
+        fs::write(
+            project.join("node_modules").join(policy::VAULT_LEAF),
+            b"private held bytes",
+        )
+        .unwrap();
+        let report = scan(&[project], &ScanOptions::default(), &ec, |_| {}).unwrap();
+        let item = &report.projects[0].candidates[0];
+        assert_eq!(item.logical_bytes, 2);
+        assert_eq!(item.classification, Classification::Protected);
+        assert!(!report.inventory_complete());
     }
 
     #[test]

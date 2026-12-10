@@ -1,9 +1,10 @@
 //! IPC for the Windows hosted qualification build. No paths or command strings.
-use crate::{lock, Result};
+use crate::{lock, store, Result};
 use serde::Serialize;
 use stackrinse_core::{
     managed::{self, Action, Area, Item, Selection, Update},
     recovery::Review,
+    ScanOptions,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -34,9 +35,31 @@ pub(crate) struct Backend {
 #[derive(Default)]
 struct Session {
     area: Option<Arc<Area>>,
-    pending: Option<(Uuid, Review<Selection>)>,
+    pending: Option<(Uuid, Review<Selection>, ProtectionPolicy)>,
     inventory_current: bool,
     status: Status,
+}
+
+#[derive(PartialEq, Eq)]
+struct ProtectionPolicy {
+    revision: u64,
+    options: ScanOptions,
+}
+
+fn current_policy(app: &AppHandle) -> Result<ProtectionPolicy> {
+    let settings = store(app)?.read()?;
+    Ok(ProtectionPolicy {
+        revision: settings.review_policy_version,
+        options: ScanOptions {
+            exclusions: settings
+                .excluded_names
+                .into_iter()
+                .map(Into::into)
+                .chain(settings.excluded_paths)
+                .collect(),
+            protected_projects: settings.protected_projects,
+        },
+    })
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -81,16 +104,21 @@ pub(crate) async fn managed_open(app: AppHandle) -> Result<Vec<Item>> {
         if session.status.running {
             return Err("An operation is active.".into());
         }
+        let policy = current_policy(&app)?;
         if session.area.is_none() {
-            session.area = Some(Arc::new(
-                Area::open_bound(env!("STACKRINSE_STAGE11_BOUND_VOLUME")).map_err(fault)?,
-            ));
+            let volume = env!("STACKRINSE_STAGE11_BOUND_VOLUME");
+            let opened = if option_env!("STACKRINSE_STAGE12_PRACTICAL") == Some("1") {
+                Area::open_practical_bound(volume, &policy.options)
+            } else {
+                Area::open_bound(volume)
+            };
+            session.area = Some(Arc::new(opened.map_err(fault)?));
         }
         session
             .area
             .as_ref()
             .expect("area initialized")
-            .view()
+            .view_with_options(&policy.options)
             .map_err(fault)
     })
     .await
@@ -106,11 +134,12 @@ pub(crate) async fn managed_scan(app: AppHandle) -> Result<Vec<Item>> {
         }
         session.pending = None;
         session.inventory_current = false;
-        let items = session
+        let area = session
             .area
             .as_ref()
-            .ok_or("Open the enrolled area first.")?
-            .scan()
+            .ok_or("Open the enrolled area first.")?;
+        let items = area
+            .scan_with_options(&current_policy(&app)?.options)
             .map_err(fault)?;
         session.inventory_current = true;
         Ok(items)
@@ -144,15 +173,18 @@ pub(crate) async fn managed_plan(
             .area
             .as_ref()
             .ok_or("Open the enrolled area first.")?;
+        let policy = current_policy(&app)?;
         let items = area
-            .view()
+            .view_with_options(&policy.options)
             .map_err(fault)?
             .into_iter()
             .filter(|item| selection.contains(&item.id))
             .collect();
-        let plan = area.prepare(action, selection).map_err(fault)?;
+        let plan = area
+            .prepare_with_options(action, selection, &policy.options)
+            .map_err(fault)?;
         let token = Uuid::new_v4();
-        session.pending = Some((token, managed::make_review(plan)));
+        session.pending = Some((token, managed::make_review(plan), policy));
         Ok(Preview {
             token: token.to_string(),
             items,
@@ -164,13 +196,21 @@ pub(crate) async fn managed_plan(
 #[tauri::command]
 pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()> {
     let backend = backend(&app)?;
-    let (plan, area) = {
+    let (plan, area, policy) = {
         let mut session = lock(&backend.session)?;
         let token = Uuid::parse_str(&token).map_err(|_| "Review is stale or already used.")?;
-        if session.status.running || session.pending.as_ref().is_none_or(|(id, _)| token != *id) {
+        if session.status.running
+            || session
+                .pending
+                .as_ref()
+                .is_none_or(|(id, _, _)| token != *id)
+        {
             return Err("Review is stale or already used.".into());
         }
-        let (_, review) = session.pending.take().expect("review token verified");
+        let (_, review, policy) = session.pending.take().expect("review token verified");
+        if current_policy(&app)? != policy {
+            return Err("Project protections or exclusions changed after review.".into());
+        }
         let area = session
             .area
             .clone()
@@ -181,15 +221,24 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
             running: true,
             ..Status::default()
         };
-        (review.approve(), area)
+        (review.approve(), area, policy)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let backend = app.state::<Backend>();
-        let result = area.execute(plan, &backend.cancel, |update| {
-            if let Ok(mut session) = backend.session.lock() {
-                session.status.update = Some(update);
-            }
-        });
+        let result = (|| -> Result<()> {
+            let _policy_lock = store(&app)?.review_lock()?;
+            area.execute_with_policy(
+                plan,
+                &backend.cancel,
+                |update| {
+                    if let Ok(mut session) = backend.session.lock() {
+                        session.status.update = Some(update);
+                    }
+                },
+                || current_policy(&app).is_ok_and(|current| current == policy),
+            )
+            .map_err(fault)
+        })();
         if let Ok(mut session) = backend.session.lock() {
             session.status.running = false;
             session.status.cancelled = backend.cancel.load(Ordering::Acquire);

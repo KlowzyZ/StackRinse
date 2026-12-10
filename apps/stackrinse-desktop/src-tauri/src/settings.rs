@@ -224,6 +224,30 @@ impl Store {
         builder.create(&self.0).map_err(|e| e.to_string())
     }
 
+    #[cfg(all(windows, feature = "managed-qualification"))]
+    pub(crate) fn review_lock(&self) -> Result<File> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        };
+
+        self.ensure_directory()?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.0.join("settings.lock"))
+            .map_err(|e| e.to_string())?;
+        let info = file.metadata().map_err(|e| e.to_string())?;
+        if !info.is_file() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("The review policy lock must be a regular local file.".into());
+        }
+        FileExt::try_lock_shared(&file).map_err(|_| "Settings are busy. Try again.".to_string())?;
+        Ok(file)
+    }
+
     pub(crate) fn try_update(
         &self,
         change: impl FnOnce(&mut Settings) -> Result<()>,

@@ -1,4 +1,6 @@
 //! Candidate native operation on one fixed-name application-owned fixture file.
+#[cfg(feature = "managed-qualification")]
+pub(super) use super::managed_native::bytecode_module;
 pub(super) use super::managed_native::{parent, rename_fixture_leaf};
 use super::*;
 pub(super) const NAME: &str = "cache";
