@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Measure verified Bun package caches in Developer Storage, including scoped packages.
+- Clear all entries in a read-only Cleanup Review in one action.
+
 - Read recovery journals through an isolated, bounded SQLite snapshot and explain historical restore conflicts without implying live location validation.
 - Qualify directory-relative, collision-safe NTFS movement and interrupted recovery in disposable single-file fixtures. Production remains read-only.
 - Verify Tauri-signed update metadata and payloads in a separate test pipeline with disposable keys.

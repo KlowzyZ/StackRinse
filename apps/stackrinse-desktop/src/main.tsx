@@ -553,13 +553,16 @@ function App() {
     navigate("Cleanup review");
     void preview(selected);
   }
-  function removeFromReview(path: string) {
+  function reviseReview(next: Set<string>) {
     if (settingLock.current || scanLock.current) return;
-    const next = new Set(selected);
-    next.delete(path);
     restoreReviewFocus.current = true;
     setSelected(next);
     void preview(next);
+  }
+  function removeFromReview(path: string) {
+    const next = new Set(selected);
+    next.delete(path);
+    reviseReview(next);
   }
   useEffect(() => {
     if (!restoreReviewFocus.current || saving) return;
@@ -929,6 +932,9 @@ function App() {
                           ? "candidate"
                           : "candidates"}
                       </span>
+                      <button className="linkBtn" disabled={busy} onClick={() => reviseReview(new Set())}>
+                        Clear review selection
+                      </button>
                     </div>
                     <dl className="reviewEffects" aria-label="Operation and storage effects">
                       <div><dt>Effect on files</dt><dd>Files stay in place during this review.</dd></div>

@@ -6,6 +6,7 @@ Open Developer Storage from the workbench to list recognized locations. The cata
 
 | Tool | Configured location | Portion inventoried |
 | --- | --- | --- |
+| Bun | BUN_INSTALL_CACHE_DIR or ~/.bun/install/cache | Recognized extracted packages with regular manifests, including scoped packages. Registry metadata and alias directories stay outside the measurement. |
 | npm | npm_config_cache or NPM_CONFIG_CACHE, otherwise the npm platform default | Content objects under _cacache/content-v2 with its sha512 directory. |
 | pnpm | npm_config_store_dir, NPM_CONFIG_STORE_DIR, PNPM_HOME/store, or the platform store | v10 and v11 content-addressed files. Projects, indexes, and logs stay outside this scope. |
 | pip | PIP_CACHE_DIR or the platform cache | The versioned http-v2 cache and wheels directory. |
@@ -17,9 +18,9 @@ Open Developer Storage from the workbench to list recognized locations. The cata
 
 Overrides are limited to known environment variables. Relative or inaccessible paths are omitted. Configuration files, package manager commands, authentication settings and registry tokens are outside discovery. A custom location set only through a configuration file or invocation flag may be absent.
 
-Sources: [npm cache](https://docs.npmjs.com/cli/commands/npm-cache) · [pnpm settings](https://pnpm.io/settings) · [pip caching](https://pip.pypa.io/en/stable/topics/caching/) · [uv cache](https://docs.astral.sh/uv/concepts/cache/) · [Cargo home](https://doc.rust-lang.org/cargo/guide/cargo-home.html) · [rustup environment variables](https://rust-lang.github.io/rustup/environment-variables.html) · [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) · [Android environment variables](https://developer.android.com/tools/variables)
+Sources: [Bun global cache](https://bun.com/docs/pm/global-cache) · [npm cache](https://docs.npmjs.com/cli/commands/npm-cache) · [pnpm settings](https://pnpm.io/settings) · [pip caching](https://pip.pypa.io/en/stable/topics/caching/) · [uv cache](https://docs.astral.sh/uv/concepts/cache/) · [Cargo home](https://doc.rust-lang.org/cargo/guide/cargo-home.html) · [rustup environment variables](https://rust-lang.github.io/rustup/environment-variables.html) · [Go build cache](https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching) · [Android environment variables](https://developer.android.com/tools/variables)
 
-Cloud used npm pack and cache add on an authored package, pnpm 11.25 to install the same local tarball, pip to download the public packaging 25.0 wheel into a fresh HTTP cache and build a wheel for six 1.17.0 in a separate wheel cache, uv 0.13.9 to provision Meson and Ninja in a fresh cache, and Go 1.27.4 to compile a disposable program with its own build cache. A separate Cargo home downloaded and compiled itoa 1.0.19 to qualify registry archives and unpacked sources. Tests also exercise synthetic path, hard-link and exclusion cases. Qt, Android Studio, Flutter, Unity, Unreal, and Xcode are outside this catalog. Android observations are limited to the two documented SDK folder shapes. Cloud verified the publisher-listed checksums for Google's Android 35 platform revision 2 and Linux Build Tools 35.0.0 archives, extracted them into a disposable SDK root, and measured both layouts. The tests did not build an Android app or qualify Gradle Plugin output. [Google SDK repository metadata](https://dl.google.com/android/repository/repository2-3.xml)
+Bun 1.3.5 produced the cache for is-number 7.0.0 and @types/node 20.0.0 from a disposable local project. The qualification checks both package path shapes and independently sums the files. Cloud used npm pack and cache add on an authored package, pnpm 11.25 to install the same local tarball, pip to download the public packaging 25.0 wheel into a fresh HTTP cache and build a wheel for six 1.17.0 in a separate wheel cache, uv 0.13.9 to provision Meson and Ninja in a fresh cache, and Go 1.27.4 to compile a disposable program with its own build cache. A separate Cargo home downloaded and compiled itoa 1.0.19 to qualify registry archives and unpacked sources. Tests also exercise synthetic path, hard-link and exclusion cases. Qt, Android Studio, Flutter, Unity, Unreal, and Xcode are outside this catalog. Android observations are limited to the two documented SDK folder shapes. Cloud verified the publisher-listed checksums for Google's Android 35 platform revision 2 and Linux Build Tools 35.0.0 archives, extracted them into a disposable SDK root, and measured both layouts. The tests did not build an Android app or qualify Gradle Plugin output. [Google SDK repository metadata](https://dl.google.com/android/repository/repository2-3.xml)
 
 ## Measurements and safety
 
@@ -29,7 +30,7 @@ Per-location logical bytes add file lengths for the paths inspected. Repeated ha
 
 ## Deferred integrations
 
-Yarn, Bun, Poetry, Gradle and Maven user caches, NuGet, Composer, Pub, Ruby/Bundler, Go module sources, Android emulator storage and custom Android SDK components need separately qualified location and ownership rules. Local dependencies can be active or privately authored.
+Yarn, Poetry, Gradle and Maven user caches, NuGet, Composer, Pub, Ruby/Bundler, Go module sources, Android emulator storage and custom Android SDK components need separately qualified location and ownership rules. Local dependencies can be active or privately authored.
 
 Container storage is a separate, explicitly measured domain in the Linux desktop app. It uses a read-only request to a supported local Docker Engine and displays daemon-reported categories independently. [Container storage guide](container-storage.md)
 
