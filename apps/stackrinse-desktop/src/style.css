@@ -1468,9 +1468,10 @@ select,
 .confirmationDialog h2 { font-weight: 630; font-size: 19px; }
 .confirmationDialog p { margin: 9px 0 17px; color: var(--muted); }
 .confirmationDialog .historyActions, .confirmationDialog .reviewActions { justify-content: end; }
-.managedConfirmation { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; }
+.managedConfirmation { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); }
+.managedConfirmation[open] { display: flex; flex-direction: column; }
 .managedConfirmationTotal { display: block; font-size: 13px; }
-.managedConfirmationItems { margin: 12px 0 16px; padding: 0; list-style: none; }
+.managedConfirmationItems { overflow: auto; margin: 12px 0 16px; padding: 0; list-style: none; }
 .managedConfirmationItems li { padding: 8px 0; border-top: 1px solid var(--line); }
 .managedConfirmationItems dd { overflow-wrap: anywhere; }
 .managedDestructive { border-color: var(--bad); color: var(--bad); }

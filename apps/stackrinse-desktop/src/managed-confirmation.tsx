@@ -15,7 +15,7 @@ type SelectedFile = {
 const operation = {
   quarantine: { label: "Quarantine", warning: "Moves the files into the vault on the same volume. Their storage generally stays in use." },
   restore: { label: "Restore", warning: "Returns the files to their original locations. If a destination is occupied, its file stays in the vault." },
-  remove: { label: "Permanently remove", warning: "This deletes the files from the vault. You will no longer be able to restore them. This action cannot be undone." },
+  remove: { label: "Permanently remove", warning: "This deletes the selected files from the vault. This action cannot be undone." },
 } satisfies Record<ManagedAction, { label: string; warning: string }>;
 
 export function ManagedConfirmation({ action, items, opener, disabled, cancel, confirm }: {
@@ -51,13 +51,13 @@ export function ManagedConfirmation({ action, items, opener, disabled, cancel, c
     <strong className="managedConfirmationTotal">
       {`${items.length} ${items.length === 1 ? "item" : "items"} · ${bytes(logicalBytes)} logical · ${bytes(allocatedBytes)} allocated at enrollment`}
     </strong>
-    <ul className="managedConfirmationItems">
+    <ul className="managedConfirmationItems" aria-label="Selected files" tabIndex={0}>
       {items.map(item => <li key={item.original}>
         <dl className="recoveryPaths">
           <div><dt>Original location</dt><dd>{locationPath(item.original)}</dd></div>
           <div><dt>Vault location</dt><dd>{locationPath(item.vault)}</dd></div>
           <div><dt>Size</dt><dd>{bytes(item.logicalBytes)} logical · {bytes(item.allocatedBytes)} allocated at enrollment</dd></div>
-          <div><dt>Producer evidence</dt><dd>{item.producer}</dd></div>
+          {action === "quarantine" && <div><dt>Producer evidence</dt><dd>{item.producer}</dd></div>}
         </dl>
       </li>)}
     </ul>

@@ -775,7 +775,7 @@ impl Area {
         }
         // Verify that the exact operation committed custody. Its timestamp is audit evidence.
         Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM quarantine_clock WHERE recorded_ms > 0 AND event =
+            "SELECT EXISTS(SELECT 1 FROM quarantine_clock WHERE typeof(recorded_ms)='integer' AND recorded_ms > 0 AND event =
                (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1))",
             [OPERATION], |row| row.get(0),
         )?)

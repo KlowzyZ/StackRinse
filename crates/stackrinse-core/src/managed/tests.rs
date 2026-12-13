@@ -149,6 +149,15 @@ fn bulk_removal_has_no_wait_and_requires_each_custody_checkpoint() {
         1
     );
     assert!(area.prepare(Action::Remove, vec![0, 1]).is_ok());
+    assert_eq!(
+        db.execute("UPDATE quarantine_clock SET recorded_ms=?", ["invalid"])
+            .unwrap(),
+        1
+    );
+    assert!(area.prepare(Action::Remove, vec![0, 1]).is_err());
+    assert_eq!(area.view().unwrap()[0].actions, [Action::Restore]);
+    db.execute("UPDATE quarantine_clock SET recorded_ms=?", [i64::MAX])
+        .unwrap();
 
     // Each member still needs its own committed custody record. Preparing a plan moves nothing.
     let db = area.members[1].journal().unwrap();
