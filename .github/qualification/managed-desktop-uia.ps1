@@ -34,13 +34,13 @@ function Find-Control([string]$Name, $Type) {
     } | Select-Object -First 1
 }
 
-function Invoke-Control($button, [string]$Name) {
+function Invoke-Control($button, [string]$Name, $owner = $window) {
     Write-Host "Activate '$Name'."
     if ($Shell) {
         $button.SetFocus()
         $point = [System.Windows.Point]::new(0.0, 0.0)
         if ($button.TryGetClickablePoint([ref]$point) -and
-            [StackRinseQualificationToken]::Click([IntPtr]$window.Current.NativeWindowHandle, [int]$point.X, [int]$point.Y)) {
+            [StackRinseQualificationToken]::Click([IntPtr]$owner.Current.NativeWindowHandle, [int]$point.X, [int]$point.Y)) {
             return
         }
     }
@@ -101,9 +101,11 @@ function Select-Folder([int]$ProcessId) {
     $keys.SendKeys($folder + '{ENTER}')
     $select = Wait-Ready {
         $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'Select Folder')
-        $dialog.FindFirst($descendants, $condition)
+        $dialog.FindAll($descendants, $condition) | Where-Object {
+            $_.Current.IsEnabled -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+        } | Select-Object -First 1
     } 'The picker select button is unavailable.'
-    $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Invoke-Control $select 'Select Folder' $dialog
 }
 
 function Wait-RenderedOutcome {
