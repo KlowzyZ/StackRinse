@@ -12,6 +12,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 
 # Use Windows UI Automation with the actual optimized application's renderer.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+if ($Shell) { . "$PSScriptRoot/managed-token.ps1" }
 $descendants = [System.Windows.Automation.TreeScope]::Descendants
 $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
 $readEvidence = "$PSScriptRoot/managed-desktop-evidence.py"
@@ -35,7 +36,15 @@ function Find-Control([string]$Name, $Type) {
 
 function Click([string]$Name) {
     $button = Wait-Ready { Find-Control $Name ([System.Windows.Automation.ControlType]::Button) } "Missing enabled '$Name' button."
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Host "Invoke '$Name'."
+    $pattern = $null
+    if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } elseif ($Shell -and $button.Current.IsKeyboardFocusable) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $button.SetFocus()
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    } else { throw "'$Name' does not expose an invocation pattern." }
 }
 
 function Select-Sample([int]$Number) {
@@ -72,7 +81,7 @@ function Select-Folder([int]$ProcessId) {
             Where-Object { $_.Current.ProcessId -eq $ProcessId } | Select-Object -First 1
     } 'The native folder picker did not open.'
     $keys = New-Object -ComObject WScript.Shell
-    if (-not $keys.AppActivate($title)) { throw 'Could not focus the native folder picker.' }
+    if (-not [StackRinseQualificationToken]::Focus([IntPtr]$dialog.Current.NativeWindowHandle)) { throw 'Could not focus the resolved native folder picker.' }
     $folder = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage12-projects\sample-a'
     if ($folder -notmatch '^[A-Z]:\\stage12-projects\\sample-a$') { throw 'Unexpected fixture picker path.' }
     $keys.SendKeys('%d')
@@ -125,6 +134,9 @@ function Invoke-Workbench([string]$Phase) {
                 Select-Object -First 1
             if ($webview) { $candidate }
         } 'The optimized Windows application did not create its interactive window and isolated WebView2 process.' 30
+        if ($Shell) {
+            [StackRinseQualificationToken]::Inspect($process.Id) | ConvertTo-Json | Set-Content "$evidence/$Phase-token.json"
+        }
         $pattern = $null
         if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$pattern) -and $pattern.Current.CanMaximize) {
             $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
@@ -177,7 +189,6 @@ function Invoke-Workbench([string]$Phase) {
             }
             'shell-quarantine' {
                 Click 'New scan'
-                Click 'Scan Folders'
                 Select-Folder $process.Id
                 Click 'Start scan'
                 Click 'Projects'

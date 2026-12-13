@@ -24,13 +24,10 @@ if ($installer.Count -ne 1) { throw 'Expected one per-user qualification install
 $destination = Join-Path $env:RUNNER_TEMP 'stackrinse-installed-qualification'
 if (Test-Path $destination) { throw 'The installed fixture already exists.' }
 
-$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-$groups = whoami.exe /groups /fo csv /nh | ConvertFrom-Csv -Header Group,Type,Sid,Attributes
-$integrity = @($groups | Where-Object Sid -like 'S-1-16-*' | ForEach-Object Sid)
+. "$PSScriptRoot/managed-token.ps1"
 $known = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
 $token = [ordered]@{
-    integrity = $integrity
-    administratorEnabled = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    launcher = [StackRinseQualificationToken]::Inspect($PID)
     interactive = [Environment]::UserInteractive
     roamingProfileAvailable = [IO.Directory]::Exists($known)
     installerSha256 = (Get-FileHash -Algorithm SHA256 $installer[0].FullName).Hash
@@ -39,7 +36,12 @@ $token | ConvertTo-Json | Set-Content "$evidence/hosted-token.json"
 if (-not $token.interactive -or -not $token.roamingProfileAvailable) { throw 'An interactive Windows profile is required.' }
 
 try {
-    $install = Start-Process $installer[0].FullName -ArgumentList "/S /D=$destination" -Wait -PassThru
+    $install = Start-Process $installer[0].FullName -ArgumentList "/S /D=$destination" -PassThru
+    try {
+        [StackRinseQualificationToken]::Inspect($install.Id) | ConvertTo-Json | Set-Content "$evidence/installer-token.json"
+    } finally {
+        if (-not $install.WaitForExit(90000)) { $install.Kill(); throw 'The qualification installer did not exit.' }
+    }
     $exe = Join-Path $destination 'stackrinse-desktop.exe'
     if ($install.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw 'Qualification installer failed.' }
     powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/managed-desktop-uia.ps1" -Executable $exe -Evidence $evidence -Shell
