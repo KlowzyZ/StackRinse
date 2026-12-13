@@ -89,6 +89,9 @@ const subtitles: Partial<Record<Screen, string>> = {
   "New scan": "Choose the drives or folders to inspect for development artifacts.",
 };
 const native = "__TAURI_INTERNALS__" in window;
+const managedShell = import.meta.env.VITE_STACKRINSE_MANAGED_SHELL === "1"
+  ? lazy(() => import("./managed-shell").then((view) => ({ default: view.ManagedShell })))
+  : null;
 const StorageInsights = lazy(() => import("./storage-insights").then((view) => ({ default: view.StorageInsights })));
 const AutomationView = lazy(() => import("./automation").then((view) => ({ default: view.AutomationView })));
 const RecoveryCenter = lazy(() => import("./recovery-center").then((view) => ({ default: view.RecoveryCenter })));
@@ -150,7 +153,9 @@ function App() {
   const overviewData = useMemo(() => summarizeOverview(report), [report]);
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [settingsError, setSettingsError] = useState(false);
-  const busy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
+  const [managedBusy, setManagedBusy] = useState(false);
+  const baseBusy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
+  const busy = baseBusy || managedBusy;
   const volumeRefresh = useRef(0);
   const previousVolumeReading = useRef<VolumeInventory | null>(null);
   const [freeSpaceChanges, setFreeSpaceChanges] = useState(new Map<string, number>());
@@ -665,7 +670,7 @@ function App() {
           </div>
           <span className="local">
             <ShieldCheck size={14} />
-            Local · Read-only
+            {managedShell ? "Local · Windows qualification" : "Local · Read-only"}
           </span>
         </header>
         <main id="main-content" ref={main}>
@@ -898,7 +903,7 @@ function App() {
                 review={() => void review()}
               />
             )}
-            {screen === "Recovery Center" && <RecoveryCenter native={native} />}
+            {screen === "Recovery Center" && <RecoveryCenter native={native} managedQualification={!!managedShell} />}
             {screen === "Cleanup review" && (
               <section className="panel" ref={reviewPanel}>
                 <header className="sectionHead">
@@ -1000,10 +1005,17 @@ function App() {
                   >
                     Browse projects <ArrowRight size={14} />
                   </button>
-                  <span className="reviewUnavailable"><LockKeyhole size={14} /> Cleanup unavailable</span>
+                  <span className="reviewUnavailable"><LockKeyhole size={14} /> {managedShell ? "Dry run only" : "Cleanup unavailable"}</span>
                 </footer>
               </section>
             )}
+            {managedShell && native && (() => {
+              const ManagedShell = managedShell;
+              const soleCandidate = plan?.complete_inventory && !reviewStale && selected.size === 1 && plan.candidates.length === 1
+                && basename(plan.candidates[0]!.path) === "__pycache__" ? plan.candidates[0]!.path : null;
+              return <ManagedShell screen={screen === "Cleanup review" || screen === "Recovery Center" ? screen : null}
+                candidate={soleCandidate} disabled={baseBusy} onDispatch={clearInventory} onBusy={setManagedBusy} />;
+            })()}
             {screen === "History" && (
               <ScanHistory {...history} native={native} busy={busy} initialId={historyTarget} openOverview={() => navigate("Overview")} />
             )}

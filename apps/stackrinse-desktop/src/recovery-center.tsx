@@ -50,7 +50,7 @@ const inspectionNote: Partial<Record<State, string>> = {
   restore_interrupted: "Restoration was interrupted. Review both locations before another operation is considered.",
 };
 
-export function RecoveryCenter({ native }: { native: boolean }) {
+export function RecoveryCenter({ native, managedQualification = false }: { native: boolean; managedQualification?: boolean }) {
   const [journal, setJournal] = useState<Journal | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -64,6 +64,8 @@ export function RecoveryCenter({ native }: { native: boolean }) {
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [native, revision]);
+
+  if (managedQualification && !loading && !error && !journal?.totalItems) return null;
 
   return <section className="panel recovery" aria-label="Recovery journal">
     <header className="sectionHead">

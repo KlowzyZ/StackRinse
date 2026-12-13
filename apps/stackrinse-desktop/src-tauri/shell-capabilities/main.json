@@ -1,0 +1,7 @@
+{
+  "identifier": "managed-shell-main",
+  "description": "The normal window on the disposable bound Windows volume can quarantine and restore one enrolled file.",
+  "windows": ["main"],
+  "local": true,
+  "permissions": ["workspace-inventory", "bound-shell-operations", "core:event:allow-listen", "core:event:allow-unlisten"]
+}
