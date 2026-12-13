@@ -24,7 +24,8 @@ public static class StackRinseQualificationToken {
         IntPtr token = IntPtr.Zero;
         IntPtr buffer = IntPtr.Zero;
         try {
-            if (!OpenProcessToken(process, 8, out token)) throw new Win32Exception();
+            // WindowsPrincipal uses an impersonation-token copy for the effective-role check.
+            if (!OpenProcessToken(process, 0x000A, out token)) throw new Win32Exception();
             uint needed;
             GetTokenInformation(token, 25, IntPtr.Zero, 0, out needed);
             if (needed < IntPtr.Size || needed > 4096) throw new InvalidOperationException("Unexpected integrity token size.");
