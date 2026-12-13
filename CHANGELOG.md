@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Prepare a private Windows x64 preview with a matching portable ZIP and per-user installer, checksum verification, and native package checks.
 - Measure verified Bun package caches in Developer Storage, including scoped packages.
 - Clear all entries in a read-only Cleanup Review in one action.
 

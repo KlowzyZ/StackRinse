@@ -1,8 +1,12 @@
-name: Windows x64 release candidate
+name: Private Windows x64 maintainer preview
 
 on:
   workflow_dispatch:
     inputs:
+      source_commit:
+        description: Exact verified main commit SHA to package
+        required: true
+        type: string
       recipient_certificate:
         description: Base64 DER RSA certificate for CMS encryption. Supply the public certificate only.
         required: true
@@ -13,10 +17,14 @@ permissions:
 
 jobs:
   portable:
-    name: Windows x64 portable
+    name: Verified Windows x64 portable and per-user installer
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TARGET: x86_64-pc-windows-msvc
+      CARGO_INCREMENTAL: '0'
     defaults:
       run:
         shell: pwsh
@@ -24,6 +32,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Bind the preview to its verified source
+        env:
+          EXPECTED_COMMIT: ${{ inputs.source_commit }}
+        run: |
+          if ($env:EXPECTED_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:EXPECTED_COMMIT -cne $env:GITHUB_SHA -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Run the preview from the exact verified main commit.' }
       - name: Validate public recipient certificate
         env:
           RECIPIENT_CERT: ${{ inputs.recipient_certificate }}
@@ -37,25 +52,17 @@ jobs:
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer", $certificate.RawData)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: '22.22.0'
           cache: npm
           cache-dependency-path: apps/stackrinse-desktop/package-lock.json
-      - name: Build production frontend
+      - name: Install locked development dependencies
         working-directory: apps/stackrinse-desktop
         run: |
           npm ci
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run build
-      - name: Build the locked release executable
-        run: |
-          rustup update stable --no-self-update
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup target add --toolchain stable x86_64-pc-windows-msvc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo +stable build --locked --release -p stackrinse-desktop --target x86_64-pc-windows-msvc --features custom-protocol
-      - name: Verify PE architecture, embedded assets and application icon
-        run: |
-          node .github/release/verify-embedded.mjs target/x86_64-pc-windows-msvc/release apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:TARGET
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: qualified-release-x86_64-pc-windows-msvc
       - name: Review locked Rust dependency licenses
         run: |
           $tool = "$env:RUNNER_TEMP/cargo-about.tar.gz"
@@ -64,16 +71,37 @@ jobs:
           if ((Get-FileHash $tool -Algorithm SHA256).Hash -ine $expected) { throw 'cargo-about checksum mismatch.' }
           tar -xzf $tool -C $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          rustup default stable
+          & "$env:RUNNER_TEMP/cargo-about-0.8.2-x86_64-pc-windows-msvc/cargo-about.exe" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml --features custom-protocol --target $env:TARGET --locked --fail --config .github/release/about.toml .github/release/rust-notices.hbs -o "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP/cargo-about-0.8.2-x86_64-pc-windows-msvc/cargo-about.exe" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml --features custom-protocol --locked --fail --config .github/release/about.toml .github/release/rust-notices.hbs -o "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
-      - name: Package and verify the ZIP and executable metadata
+          node .github/release/prepare-bundle.mjs "$env:RUNNER_TEMP/stackrinse-rust-notices.txt" $env:TARGET
+      - name: Build the locked production NSIS package and matching executable
+        working-directory: apps/stackrinse-desktop
+        run: npm run tauri -- build --target $env:TARGET --bundles nsis --config src-tauri/tauri.qualification.conf.json -- --locked
+      - name: Verify the PE, installer hooks and portable ZIP
         run: |
+          $script = "target/$env:TARGET/release/nsis/x64/installer.nsi"
+          if (-not (Select-String -LiteralPath $script -Pattern '^\s+!insertmacro NSIS_HOOK_PREINSTALL\s*$' -Quiet)) { throw 'The NSIS path validation hook is not called.' }
+          node .github/release/verify-embedded.mjs "target/$env:TARGET/release" apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
+      - name: Test the matching per-user installer and record its checksum
+        run: |
+          $installer = @(Get-ChildItem "target/$env:TARGET/release/bundle/nsis" -Filter '*.exe')
+          if ($installer.Count -ne 1 -or (Get-AuthenticodeSignature $installer[0].FullName).Status -ne 'NotSigned') { throw 'Expected one unsigned per-user installer.' }
+          .github/qualification/package-windows.ps1 -Installer $installer[0].FullName -VerifyPublishedAlpha -VerifyRefusedInstall
+          $version = (Get-Content apps/stackrinse-desktop/package.json -Raw | ConvertFrom-Json).version
+          $name = "StackRinse-v$version-Windows-x64-Setup.exe"
+          $delivery = "$env:RUNNER_TEMP/stackrinse-release"
+          Copy-Item -LiteralPath $installer[0].FullName -Destination "$delivery/$name"
+          $hash = (Get-FileHash "$delivery/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Add-Content "$delivery/SHA256SUMS.txt" -Encoding ascii
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/stackrinse-unpacked/BUILD.txt" -Destination "$delivery/BUILD.txt"
+          Copy-Item -LiteralPath 'docs/releases/maintainer-preview.md' -Destination "$delivery/ACCEPTANCE.md"
+          "- Installer SHA-256 $hash" | Add-Content $env:GITHUB_STEP_SUMMARY
       - name: Smoke-test the extracted app in native Windows
         id: smoke
         run: |
-          .github/release/smoke-windows.ps1
+          .github/release/smoke-windows.ps1 -RequireInteraction
           if (Test-Path "$env:RUNNER_TEMP/stackrinse-windows-native.png") {
             'capture=true' | Add-Content $env:GITHUB_OUTPUT
           }
