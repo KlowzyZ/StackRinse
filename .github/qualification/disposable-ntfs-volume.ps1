@@ -1,12 +1,12 @@
 # Test runner only. Every disk operation is bound to a newly-created VHD.
-param([switch]$ManagedDesktop)
+param([switch]$ManagedDesktop, [switch]$ManagedShell)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) {
     throw 'Run this fixture in a disposable CI runner.'
 }
 foreach ($command in 'New-VHD', 'Mount-VHD', 'Get-VHD', 'Dismount-VHD') {
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
-        if ($ManagedDesktop) { throw "Managed desktop qualification requires $command." }
+        if ($ManagedDesktop -or $ManagedShell) { throw "Managed desktop qualification requires $command." }
         "Isolated NTFS fixture unavailable because $command is missing." | Add-Content $env:GITHUB_STEP_SUMMARY
         return
     }
@@ -20,13 +20,13 @@ New-Item -ItemType Directory -Path $scope, $mount | Out-Null
 if (Test-Path -LiteralPath $image) { throw 'The VHD fixture path already exists.' }
 try {
     try {
-        $diskSize = if ($ManagedDesktop) { 256MB } else { 128MB }
+        $diskSize = if ($ManagedDesktop -or $ManagedShell) { 256MB } else { 128MB }
         New-VHD -Path $image -Dynamic -SizeBytes $diskSize | Out-Null
         Mount-VHD -Path $image -PassThru | Out-Null
     } catch {
         "Isolated NTFS attachment unavailable on this runner. $($_.Exception.Message)" |
             Add-Content $env:GITHUB_STEP_SUMMARY
-        if ($ManagedDesktop) { throw }
+        if ($ManagedDesktop -or $ManagedShell) { throw }
         Write-Warning "Isolated NTFS attachment unavailable: $_"
         return
     }
@@ -51,13 +51,14 @@ try {
     Add-PartitionAccessPath -DiskNumber $partition.DiskNumber -PartitionNumber $partition.PartitionNumber -AccessPath "$mount\"
     $env:STACKRINSE_VHD_FIXTURE_ROOT = "$($partition.DriveLetter):\"
     $env:STACKRINSE_VHD_FIXTURE_ALIAS = $mount
-    if ($ManagedDesktop) {
+    if ($ManagedDesktop -or $ManagedShell) {
         $volume = Get-Volume -DriveLetter $partition.DriveLetter
         if ($volume.Path -notmatch '^\\\\\?\\Volume\{[0-9a-f-]{36}\}\\$') {
             throw 'Could not bind the qualification executable to the disposable volume GUID.'
         }
         $env:STACKRINSE_STAGE11_BOUND_VOLUME = $volume.Path
-        & "$PSScriptRoot/managed-desktop-windows.ps1"
+        if ($ManagedShell) { & "$PSScriptRoot/managed-shell-windows.ps1" }
+        else { & "$PSScriptRoot/managed-desktop-windows.ps1" }
         return
     }
     cargo test --locked -p stackrinse-core --test windows_handles -- isolated_vhd_mounted_boundary --exact --nocapture

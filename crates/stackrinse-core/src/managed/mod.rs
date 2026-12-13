@@ -31,6 +31,7 @@ pub(crate) fn directory_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
 
 const AREA: &str = "stackrinse-stage11";
 const PRACTICAL_AREA: &str = "stackrinse-stage12";
+const SHELL_AREA: &str = "stackrinse-stage13";
 const PRACTICAL_PROJECTS: &str = "stage12-projects";
 const VAULT: &str = "managed-vault";
 const ENROLLMENT: &str = "enrollment.json";
@@ -49,14 +50,15 @@ struct Enrollment {
     root: Id,
     vault: Id,
     lock: Id,
-    members: [(Registration, Id); 2],
+    members: Vec<(Registration, Id)>,
 }
 
 pub struct Area {
     root: PathBuf,
     volume: PathBuf,
     enrollment: Enrollment,
-    members: [Fixture; 2],
+    members: Vec<Fixture>,
+    permits_removal: bool,
     vault_path: PathBuf,
     _lease: File,
     _enrollment_pin: File,
@@ -186,6 +188,16 @@ fn fixture_volume() -> Result<PathBuf> {
     Ok(volume)
 }
 
+fn bound_volume(expected: &str) -> Result<PathBuf> {
+    let volume = fixture_volume()?;
+    if !volume_identity(&volume)?.eq_ignore_ascii_case(expected) {
+        return Err(
+            "The disposable volume does not match the binary's qualification binding.".into(),
+        );
+    }
+    Ok(volume)
+}
+
 fn read_enrollment(root: &Path) -> Result<Enrollment> {
     let file = open(&root.join(ENROLLMENT), false, LEAF_ACCESS)?;
     let mut bytes = Vec::new();
@@ -203,7 +215,13 @@ fn source(sample: usize) -> Vec<u8> {
     source
 }
 
-fn provision(root: &Path, volume: &Path, practical: bool, options: &ScanOptions) -> Result<()> {
+fn provision(
+    root: &Path,
+    volume: &Path,
+    practical: bool,
+    slots: &[&str],
+    options: &ScanOptions,
+) -> Result<()> {
     fs::create_dir(root)?;
     let root_pin = directory(root)?;
     let root = root.canonicalize()?;
@@ -221,8 +239,8 @@ fn provision(root: &Path, volume: &Path, practical: bool, options: &ScanOptions)
         .write(true)
         .create_new(true)
         .open(root.join(LEASE))?;
-    let mut members = Vec::with_capacity(SLOTS.len());
-    for (id, slot) in SLOTS.into_iter().enumerate() {
+    let mut members = Vec::with_capacity(slots.len());
+    for (id, &slot) in slots.iter().enumerate() {
         let folder = root.join(slot);
         fs::create_dir(&folder)?;
         let fixture = if practical {
@@ -251,7 +269,7 @@ fn provision(root: &Path, volume: &Path, practical: bool, options: &ScanOptions)
         root: identity(root_pin.leaf())?,
         vault: identity(vault_pin.leaf())?,
         lock: identity(&lock)?,
-        members: members.try_into().map_err(|_| "invalid membership count")?,
+        members,
     };
     let mut file = OpenOptions::new()
         .write(true)
@@ -462,18 +480,38 @@ impl Area {
         practical: bool,
         options: &ScanOptions,
     ) -> Result<Self> {
-        let volume = fixture_volume()?;
-        if !volume_identity(&volume)?.eq_ignore_ascii_case(expected_volume) {
-            return Err(
-                "The disposable volume does not match the binary's qualification binding.".into(),
-            );
-        }
         Self::open_area_variant(
-            volume,
+            bound_volume(expected_volume)?,
             if practical { PRACTICAL_AREA } else { AREA },
             practical,
             options,
         )
+    }
+
+    /// The normal shell qualification can enroll only its one fixed project.
+    /// Merely viewing recovery records never creates an enrollment.
+    pub fn open_shell_bound(
+        expected_volume: &str,
+        enroll: bool,
+        options: &ScanOptions,
+    ) -> Result<Option<Self>> {
+        let volume = bound_volume(expected_volume)?;
+        let root = volume.join(SHELL_AREA);
+        if missing(&root)? {
+            if !enroll {
+                return Ok(None);
+            }
+            provision(&root, &volume, true, &SLOTS[..1], options)?;
+        }
+        Self::reopen_area(volume, &root, true, &SLOTS[..1], options).map(Some)
+    }
+
+    pub fn shell_project(expected_volume: &str) -> Result<PathBuf> {
+        let path = bound_volume(expected_volume)?
+            .join(PRACTICAL_PROJECTS)
+            .join(SLOTS[0]);
+        let _pins = directory(&path)?;
+        Ok(path.canonicalize()?)
     }
 
     #[cfg(test)]
@@ -489,15 +527,26 @@ impl Area {
     ) -> Result<Self> {
         let root = volume.join(scope);
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
-            provision(&root, &volume, practical, options)?;
+            provision(&root, &volume, practical, &SLOTS, options)?;
         }
-        let root_pin = directory(&root)?;
+        Self::reopen_area(volume, &root, practical, &SLOTS, options)
+    }
+
+    fn reopen_area(
+        volume: PathBuf,
+        root: &Path,
+        practical: bool,
+        slots: &[&str],
+        options: &ScanOptions,
+    ) -> Result<Self> {
+        let root_pin = directory(root)?;
         let root = root.canonicalize()?;
         let enrollment_pin = open(&root.join(ENROLLMENT), false, LEAF_ACCESS)?;
         let enrollment = read_enrollment(&root)?;
         if enrollment.version != 1
             || volume_identity(&volume)? != enrollment.volume
             || identity(root_pin.leaf())? != enrollment.root
+            || enrollment.members.len() != slots.len()
         {
             return Err("The persisted enrollment does not match this volume and root.".into());
         }
@@ -510,7 +559,6 @@ impl Area {
         if identity(&lease)? != enrollment.lock {
             return Err("The enrollment lease was replaced.".into());
         }
-        let [first, second] = enrollment.members.clone();
         let vault_path = vault_path(&root, practical);
         let reopen = |slot, (registration, journal_id): (Registration, Id)| {
             if practical != registration.module.is_some() {
@@ -533,7 +581,12 @@ impl Area {
                 journal_id,
             )
         };
-        let members = [reopen(SLOTS[0], first)?, reopen(SLOTS[1], second)?];
+        let members = slots
+            .iter()
+            .copied()
+            .zip(enrollment.members.iter().cloned())
+            .map(|(slot, registration)| reopen(slot, registration))
+            .collect::<Result<Vec<_>>>()?;
         let vault_pin = directory(&vault_path)?;
         let marker = practical
             .then(|| {
@@ -549,6 +602,7 @@ impl Area {
             volume,
             enrollment,
             members,
+            permits_removal: slots.len() == SLOTS.len(),
             vault_path,
             _lease: lease,
             _enrollment_pin: enrollment_pin,
@@ -650,7 +704,7 @@ impl Area {
                 match (current, removal.as_deref(), member.observations()) {
                     (None, None, [Slot::Matching, Slot::Missing]) => vec![Action::Quarantine],
                     (Some(s), None | Some("remove_refused"), [Slot::Missing, Slot::Matching]) if s.recorded_in_vault() => {
-                        if unresolved || removal.is_some() { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
+                        if !self.permits_removal || unresolved || removal.is_some() { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
                     }
                     _ => Vec::new(),
                 }
@@ -708,6 +762,11 @@ impl Area {
         mut selected: Vec<usize>,
         options: &ScanOptions,
     ) -> Result<Selection> {
+        if action == Action::Remove && !self.permits_removal {
+            return Err(
+                "Permanent removal is unavailable in the installed-app qualification.".into(),
+            );
+        }
         selected.sort_unstable();
         if selected.is_empty()
             || selected.len() > SLOTS.len()

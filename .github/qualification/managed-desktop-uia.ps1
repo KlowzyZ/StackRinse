@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$Evidence
+    [Parameter(Mandatory)][string]$Evidence,
+    [switch]$Shell
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,10 +54,34 @@ function Select-Sample([int]$Number) {
 }
 
 function Wait-Records([string]$First, [string]$Second) {
+    $states = @($First)
+    if ($Second) { $states += $Second }
     Wait-Ready {
-        $result = & $env:STACKRINSE_STAGE10_PYTHON -I -S $readEvidence $env:STACKRINSE_VHD_FIXTURE_ROOT probe $First $Second
+        $result = & $env:STACKRINSE_STAGE10_PYTHON -I -S $readEvidence $env:STACKRINSE_VHD_FIXTURE_ROOT probe @states
         $result -eq 'observed'
     } "The native fixture journals did not confirm '$First' and '$Second'." 25 | Out-Null
+}
+
+function Select-Folder {
+    Click 'Add folders'
+    $title = 'Choose StackRinse scan folders'
+    $dialog = Wait-Ready {
+        $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, $title)
+        [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
+            [System.Windows.Automation.TreeScope]::Children, $condition)
+    } 'The native folder picker did not open.'
+    $keys = New-Object -ComObject WScript.Shell
+    if (-not $keys.AppActivate($title)) { throw 'Could not focus the native folder picker.' }
+    $folder = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage12-projects\sample-a'
+    if ($folder -notmatch '^[A-Z]:\\stage12-projects\\sample-a$') { throw 'Unexpected fixture picker path.' }
+    $keys.SendKeys('%d')
+    Start-Sleep -Milliseconds 250
+    $keys.SendKeys($folder + '{ENTER}')
+    $select = Wait-Ready {
+        $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'Select Folder')
+        $dialog.FindFirst($descendants, $condition)
+    } 'The picker select button is unavailable.'
+    $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 function Wait-RenderedOutcome {
@@ -103,7 +128,7 @@ function Invoke-Workbench([string]$Phase) {
         if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref]$pattern) -and $pattern.Current.CanMaximize) {
             $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized)
         }
-        Click 'Open registered workspace'
+        if (-not $Shell) { Click 'Open registered workspace' }
         switch ($Phase) {
             'quarantine' {
                 Click 'Scan managed artifacts'
@@ -149,6 +174,50 @@ function Invoke-Workbench([string]$Phase) {
                 Start-Sleep -Milliseconds 500
                 Capture '06-restart-light'
             }
+            'shell-quarantine' {
+                Click 'New scan'
+                Click 'Scan Folders'
+                Select-Folder
+                Click 'Start scan'
+                Click 'Projects'
+                $row = Wait-Ready {
+                    $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        Where-Object { $_.Current.IsEnabled -and $_.Current.Name -like 'sample-a*' -and
+                            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
+                        Select-Object -First 1
+                } 'The scan did not report the selected project.'
+                $row.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Click 'Select for review'
+                Click 'Review selection'
+                Click 'Enroll and review quarantine'
+                Wait-Ready { Find-Control 'Confirm managed quarantine' ([System.Windows.Automation.ControlType]::Button) } 'No managed quarantine review appeared.' | Out-Null
+                Capture '01-installed-cleanup-review'
+                Click 'Confirm managed quarantine'
+                Wait-Records 'quarantined'
+                Wait-RenderedOutcome
+                Click 'Recovery Center'
+                Wait-Ready { Find-Control 'Review managed restore' ([System.Windows.Automation.ControlType]::Button) } 'The persisted quarantine was not available.' | Out-Null
+                Capture '02-installed-quarantine'
+            }
+            'shell-restore' {
+                Wait-Records 'quarantined'
+                Click 'Recovery Center'
+                Click 'Review managed restore'
+                Wait-Ready { Find-Control 'Confirm managed restore' ([System.Windows.Automation.ControlType]::Button) } 'No managed restore review appeared.' | Out-Null
+                Capture '03-installed-restore-review'
+                Click 'Confirm managed restore'
+                Wait-Records 'restored'
+                Wait-RenderedOutcome
+            }
+            'shell-verify' {
+                Wait-Records 'restored'
+                Click 'Recovery Center'
+                Wait-Ready {
+                    $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        Where-Object { $_.Current.Name -eq 'Managed artifact restored' } | Select-Object -First 1
+                } 'The reopened Recovery Center did not render the restoration.' | Out-Null
+                Capture '04-installed-restored-after-restart'
+            }
             default { throw 'Unknown native qualification phase.' }
         }
         Write-Host "Windows UI Automation completed the managed phase '$Phase'."
@@ -161,11 +230,23 @@ function Invoke-Workbench([string]$Phase) {
         }
         throw
     } finally {
+        if ($Shell -and -not $process.HasExited) {
+            [void]$process.CloseMainWindow()
+            if (-not $process.WaitForExit(10000)) { $process.Kill(); throw 'Installed StackRinse did not exit normally.' }
+        }
         if (-not $process.HasExited) { $process.Kill() }
         if (-not $process.WaitForExit(10000)) { throw 'Qualification desktop did not exit.' }
     }
 }
 
+if ($Shell) {
+    Invoke-Workbench 'shell-quarantine'
+    Invoke-Workbench 'shell-restore'
+    Invoke-Workbench 'shell-verify'
+    & $env:STACKRINSE_STAGE10_PYTHON -I -S $readEvidence $env:STACKRINSE_VHD_FIXTURE_ROOT verify-shell $evidence
+    if ($LASTEXITCODE -ne 0) { throw 'The installed workflow could not verify the persisted operation and producer evidence.' }
+    return
+}
 Invoke-Workbench 'quarantine'
 Remove-Item Env:STACKRINSE_STAGE11_INITIALIZE
 Invoke-Workbench 'recover'

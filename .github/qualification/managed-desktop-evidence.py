@@ -8,14 +8,15 @@ from pathlib import Path
 
 volume = Path(sys.argv[1])
 practical = os.environ.get("STACKRINSE_STAGE12_PRACTICAL") == "1"
-directory = volume / ("stackrinse-stage12" if practical else "stackrinse-stage11")
+shell = os.environ.get("VITE_STACKRINSE_MANAGED_SHELL") == "1"
+directory = volume / ("stackrinse-stage13" if shell else "stackrinse-stage12" if practical else "stackrinse-stage11")
 mode = sys.argv[2]
 
 
 def read_rows():
     enrollment = json.loads((directory / "enrollment.json").read_text())
     rows = []
-    for index, name in enumerate(("sample-a", "sample-b")):
+    for index, name in enumerate(("sample-a",) if shell else ("sample-a", "sample-b")):
         root = directory / name
         journal = root / "recovery-operations.sqlite3"
         with sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True, timeout=0.2) as db:
@@ -91,5 +92,24 @@ elif mode == "verify":
         output.write("\n")
     print(json.dumps(rows))
     assert removal["freeAfter"] > removal["freeBefore"], "No observed free-space gain after permanent removal."
+elif mode == "verify-shell":
+    row, = read_rows()
+    assert row["state"] == "restored" and not row["disposition"]
+    assert row["events"] and [state for state, _ in row["events"]] == [
+        "authorized", "move_intent", "quarantined", "restore_intent", "restored"
+    ]
+    assert [event["action"] for event in row["observations"]] == ["quarantine", "restore"]
+    producer, other = json.loads((volume / "stage12-projects/producer-evidence.json").read_text())["items"]
+    assert row["original"] == producer["original"] and row["sha256"] == producer["sha256"]
+    assert not Path(row["vault"]).exists()
+    for original in [producer, other]:
+        assert hashlib.sha256(Path(original["original"]).read_bytes()).hexdigest() == original["sha256"]
+        source = Path(original["source"])
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == original["sourceSha256"]
+        assert not (source.parent / "unexpected-import").exists()
+    with (Path(sys.argv[3]) / "operation-records.json").open("x") as output:
+        json.dump([row], output, indent=2)
+        output.write("\n")
+    print(json.dumps(row))
 else:
     raise ValueError("unknown evidence mode")

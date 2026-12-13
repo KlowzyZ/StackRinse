@@ -50,7 +50,7 @@ const inspectionNote: Partial<Record<State, string>> = {
   restore_interrupted: "Restoration was interrupted. Review both locations before another operation is considered.",
 };
 
-export function RecoveryCenter({ native }: { native: boolean }) {
+export function RecoveryCenter({ native, managedQualification = false }: { native: boolean; managedQualification?: boolean }) {
   const [journal, setJournal] = useState<Journal | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -79,7 +79,7 @@ export function RecoveryCenter({ native }: { native: boolean }) {
         </button>
       </div>
       : !journal?.totalItems ? <Empty Icon={Archive} title="No recovery operations">
-        This workspace has no recorded quarantine or restore operations. Cleanup and restoration are unavailable in this build.
+        {managedQualification ? "Managed records appear in the qualification panel below." : "This workspace has no recorded quarantine or restore operations. Cleanup and restoration are unavailable in this build."}
       </Empty>
       : <>
         <dl className="recoveryTotals">
