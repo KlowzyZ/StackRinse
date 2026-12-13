@@ -781,12 +781,14 @@ impl Area {
         if delay == 0 {
             return Ok(Some(0));
         }
-        let recorded: Option<u64> = db.query_row(
+        let recorded: Option<i64> = db.query_row(
             "SELECT recorded_ms FROM quarantine_clock WHERE event =
                (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1)",
             [OPERATION], |row| row.get(0),
         ).optional()?;
-        Ok(recorded.and_then(|value| value.checked_add(delay)))
+        Ok(recorded
+            .filter(|&value| value > 0)
+            .and_then(|value| u64::try_from(value).ok()?.checked_add(delay)))
     }
 
     fn removal_ready(&self, db: &rusqlite::Connection) -> Result<bool> {
