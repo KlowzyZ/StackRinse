@@ -84,7 +84,10 @@ pub fn developer_locations() -> Vec<DeveloperLocation> {
 }
 
 pub fn verified_developer_locations() -> io::Result<Vec<DeveloperLocation>> {
-    Ok(developer_locations_with(&Vaults::load()?))
+    let vaults = Vaults::load()?;
+    let locations = developer_locations_with(&vaults);
+    vaults.confirm_current()?;
+    Ok(locations)
 }
 
 pub(super) fn developer_locations_with(vaults: &Vaults) -> Vec<DeveloperLocation> {

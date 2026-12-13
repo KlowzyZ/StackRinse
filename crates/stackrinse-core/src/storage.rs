@@ -144,7 +144,9 @@ pub fn measure_developer_storage(
             locations.push(location.clone());
         }
     }
-    measure(locations, options, &vaults, cancel, progress)
+    let report = measure(locations, options, &vaults, cancel, progress)?;
+    vaults.confirm_current().map_err(StorageError::Registry)?;
+    Ok(report)
 }
 
 fn measure(
@@ -372,7 +374,7 @@ fn walk(
                 }
             }
         } else {
-            None
+            Vec::new()
         };
         // Bun's root also contains registry metadata and alias trees. Only
         // regular extracted package entries reflect this catalog row.
@@ -463,14 +465,9 @@ mod tests {
         fs::create_dir_all(vault.join("builds")).unwrap();
         fs::write(vault.join("package.json"), b"hidden package").unwrap();
         fs::write(vault.join("builds/item"), b"private").unwrap();
-        let home = root.join("appdata");
-        {
-            let held = crate::volumes::directory_handle(&vault).unwrap();
-            crate::vaults::register_at(&home, crate::vaults::identity(&held).unwrap()).unwrap();
-        }
+        let vaults = Vaults::fixture(&vault);
         let alias = caches.join("hidden@1.2.3@@@1");
         fs::rename(vault, &alias).unwrap();
-        let vaults = Vaults::load_at(&home).unwrap();
         assert!(catalog::safe_directory(&alias.join("builds"), &vaults).is_err());
         let normal = caches.join("normal@1.2.3@@@1");
         fs::create_dir(&normal).unwrap();

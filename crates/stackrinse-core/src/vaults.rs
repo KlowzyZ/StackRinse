@@ -2,27 +2,36 @@
 //! No filesystem path or deletion authority is serialized here.
 use std::{fs::File, io, path::Path};
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct Vaults {
     #[cfg(windows)]
-    ids: Vec<Identity>,
+    id: Option<Identity>,
 }
 
 pub(crate) enum Directory {
     Vault,
-    Open(Option<File>),
+    Open(Vec<File>),
 }
 
 impl Vaults {
     pub(crate) fn load() -> io::Result<Self> {
         #[cfg(windows)]
         {
-            Self::load_at(&registry_home()?)
+            windows::load()
         }
         #[cfg(not(windows))]
         {
             Ok(Self {})
         }
+    }
+
+    pub(crate) fn confirm_current(&self) -> io::Result<()> {
+        if Self::load()? == *self {
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "Recovery vault registration changed. Start a fresh scan.",
+        ))
     }
 
     /// Keep the checked directory name pinned while callers inspect it. An
@@ -31,27 +40,41 @@ impl Vaults {
         let pinned = crate::volumes::pin_drive_directory(path)?;
         #[cfg(windows)]
         let pinned = match pinned {
-            None if !self.ids.is_empty() => Some(checked_directory(path)?),
+            None if self.id.is_some() => Some(checked_directory(path)?),
             existing => existing,
         };
         #[cfg(windows)]
-        if let Some(handle) = pinned.as_ref().filter(|_| !self.ids.is_empty()) {
-            if self.ids.contains(&identity(handle)?) {
+        if let Some(handle) = pinned.as_ref().filter(|_| self.id.is_some()) {
+            if self.id == Some(identity(handle)?) {
                 return Ok(Directory::Vault);
             }
         }
         if crate::policy::reserved_vault(path)? {
             return Ok(Directory::Vault);
         }
-        Ok(Directory::Open(pinned))
+        Ok(Directory::Open(pinned.into_iter().collect()))
+    }
+    /// Reacquire and pin every ancestor before opening a queued name. A
+    /// substituted parent cannot turn a non-vault name into a vault subtree.
+    pub(crate) fn chain(&self, path: &Path) -> io::Result<Directory> {
+        #[cfg(windows)]
+        if self.id.is_some() {
+            let ancestors: Vec<_> = path.ancestors().collect();
+            let mut guards = Vec::with_capacity(ancestors.len());
+            for ancestor in ancestors.into_iter().rev() {
+                match self.directory(ancestor)? {
+                    Directory::Vault => return Ok(Directory::Vault),
+                    Directory::Open(pinned) => guards.extend(pinned),
+                }
+            }
+            return Ok(Directory::Open(guards));
+        }
+        self.directory(path)
     }
 }
 
 #[cfg(windows)]
-use {
-    std::{fs, path::PathBuf},
-    windows_sys::Win32::Storage::FileSystem::*,
-};
+use windows_sys::Win32::Storage::FileSystem::*;
 
 #[cfg(windows)]
 pub(crate) type Identity = (u64, [u8; 16]);
@@ -80,199 +103,190 @@ fn checked_directory(path: &Path) -> io::Result<File> {
     let handle = crate::volumes::directory_handle(path)?;
     let meta = handle.metadata()?;
     if !meta.is_dir() || crate::policy::linked(&meta) {
-        return Err(invalid());
+        return Err(io::Error::other("Unverified recovery directory"));
     }
     Ok(handle)
 }
 
 #[cfg(windows)]
-fn registry_home() -> io::Result<PathBuf> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
-    use windows_sys::Win32::{
-        System::Com::CoTaskMemFree,
-        UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath},
-    };
-    let mut path = std::ptr::null_mut();
-    // SAFETY: the known folder GUID and out pointer are valid. The returned
-    // string belongs to the COM allocator and is copied before freeing it.
-    let result =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, std::ptr::null_mut(), &mut path) };
-    let mut directory = None;
-    if !path.is_null() {
-        if result >= 0 {
-            let len = (0..32768).find(|&index| unsafe { *path.add(index) } == 0);
-            directory = len.map(|len| {
-                PathBuf::from(OsString::from_wide(unsafe {
-                    std::slice::from_raw_parts(path, len)
-                }))
-            });
+mod windows {
+    use super::{Identity, Vaults};
+    use std::{io, ptr::null_mut};
+    use windows_sys::Win32::{Foundation::ERROR_FILE_NOT_FOUND, System::Registry::*};
+
+    // Shared by the ordinary Windows desktop, CLI and qualified native writer.
+    const KEY: *const u16 = windows_sys::w!(r"Software\KLOWZY\StackRinse\RecoveryVaultV1");
+    const VALUE: *const u16 = windows_sys::w!("Identity");
+
+    struct Key(HKEY);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            unsafe { RegCloseKey(self.0) };
         }
-        unsafe { CoTaskMemFree(path.cast()) };
     }
-    directory
-        .filter(|p| p.is_absolute())
-        .map(|p| p.join("dev.klowzy.stackrinse"))
-        .ok_or_else(|| io::Error::other("Could not locate the Windows recovery registry"))
-}
 
-#[cfg(windows)]
-const STAMP: &str = "recovery-vaults-enrolled-v1";
-#[cfg(windows)]
-const RECORDS: &str = "recovery-vaults-v1";
-#[cfg(windows)]
-const LIMIT: usize = 64;
-
-#[cfg(windows)]
-fn invalid() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "The registered recovery vault index is missing or invalid",
-    )
-}
-
-#[cfg(windows)]
-fn marker(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && meta.len() == 0 && !crate::policy::linked(&meta) => Ok(true),
-        Ok(_) => Err(invalid()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    pub(super) fn load() -> io::Result<Vaults> {
+        load_at(KEY)
     }
-}
 
-#[cfg(windows)]
-fn decode(name: &str) -> Option<Identity> {
-    let (volume, file) = name.split_once('-')?;
-    if volume.len() != 16
-        || file.len() != 32
-        || !volume
-            .bytes()
-            .chain(file.bytes())
-            .all(|byte| byte.is_ascii_hexdigit())
-    {
-        return None;
-    }
-    let volume = u64::from_str_radix(volume, 16).ok()?;
-    let mut id = [0u8; 16];
-    for (index, byte) in id.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&file[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    (volume != 0 && id != [0; 16]).then_some((volume, id))
-}
-
-#[cfg(windows)]
-impl Vaults {
-    pub(crate) fn load_at(home: &Path) -> io::Result<Self> {
-        let _home = match checked_directory(home) {
-            Ok(home) => home,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(error),
+    fn load_at(path: *const u16) -> io::Result<Vaults> {
+        let mut handle = null_mut();
+        // SAFETY: constant NUL-terminated key path and a writable handle slot.
+        match unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_QUERY_VALUE, &mut handle) } {
+            ERROR_FILE_NOT_FOUND => return Ok(Vaults::default()),
+            0 => (),
+            code => return Err(io::Error::from_raw_os_error(code as i32)),
+        }
+        let key = Key(handle);
+        let mut value = [0u8; 24];
+        let mut len = 24;
+        // SAFETY: key is live and the fixed output buffer matches its supplied size.
+        let status = unsafe {
+            RegGetValueW(
+                key.0,
+                std::ptr::null(),
+                VALUE,
+                RRF_RT_REG_BINARY,
+                null_mut(),
+                value.as_mut_ptr().cast(),
+                &mut len,
+            )
         };
-        let stamped = marker(&home.join(STAMP))?;
-        let records = home.join(RECORDS);
-        let _records = match checked_directory(&records) {
-            Ok(records) => records,
-            Err(error) if !stamped && error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Self::default())
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(invalid()),
-            Err(error) => return Err(error),
-        };
-        let mut ids = Vec::new();
-        for entry in fs::read_dir(records)? {
-            let entry = entry?;
-            let id = entry
-                .file_name()
-                .to_str()
-                .and_then(decode)
-                .ok_or_else(invalid)?;
-            if ids.len() >= LIMIT || ids.contains(&id) || !marker(&entry.path())? {
-                return Err(invalid());
-            }
-            ids.push(id);
+        if status != 0 || len != 24 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The enrolled recovery vault identity is missing or invalid",
+            ));
         }
-        if !stamped || ids.is_empty() {
-            return Err(invalid());
+        Ok(Vaults {
+            id: Some(decode(&value)?),
+        })
+    }
+
+    pub(super) fn decode(value: &[u8; 24]) -> io::Result<Identity> {
+        let volume = u64::from_le_bytes(value[..8].try_into().expect("fixed length"));
+        let file = value[8..].try_into().expect("fixed length");
+        if volume == 0 || file == [0; 16] {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The enrolled recovery vault identity is invalid",
+            ));
         }
-        Ok(Self { ids })
+        Ok((volume, file))
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn missing_or_corrupt_identity_in_an_existing_key_fails_closed() {
+        use std::{ffi::OsString, os::windows::ffi::OsStrExt};
+        let temp = tempfile::tempdir().unwrap();
+        let mut path = OsString::from(r"Software\StackRinse-Disposable-Test-");
+        path.push(temp.path().file_name().unwrap());
+        let path: Vec<u16> = path.encode_wide().chain([0]).collect();
+        struct Disposable(Vec<u16>);
+        impl Drop for Disposable {
+            fn drop(&mut self) {
+                unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.0.as_ptr()) };
+            }
+        }
+        assert!(load_at(path.as_ptr()).unwrap().id.is_none());
+        let mut handle = null_mut();
+        assert_eq!(
+            unsafe { RegCreateKeyW(HKEY_CURRENT_USER, path.as_ptr(), &mut handle) },
+            0
+        );
+        let disposable = Disposable(path);
+        let key = Key(handle);
+        assert!(load_at(disposable.0.as_ptr()).is_err());
+        let wrong = [42u8; 23];
+        assert_eq!(
+            unsafe {
+                RegSetValueExW(
+                    key.0,
+                    VALUE,
+                    0,
+                    REG_BINARY,
+                    wrong.as_ptr(),
+                    wrong.len() as u32,
+                )
+            },
+            0
+        );
+        assert!(load_at(disposable.0.as_ptr()).is_err());
     }
 
     #[cfg(feature = "managed-qualification")]
-    pub(crate) fn registered(id: Identity) -> io::Result<bool> {
-        Ok(Self::load()?.ids.contains(&id))
+    pub(super) fn register(id: Identity) -> io::Result<()> {
+        match load()?.id {
+            Some(current) if current == id => return Ok(()),
+            Some(_) => {
+                return Err(io::Error::other(
+                    "This qualification supports one registered vault per Windows user",
+                ))
+            }
+            None => (),
+        }
+        let mut handle = null_mut();
+        // SAFETY: key path and writable handle slot are well formed. The
+        // only caller holds the qualification's cross-instance inventory lock.
+        let status = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, KEY, &mut handle) };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let key = Key(handle);
+        let mut value = [0u8; 24];
+        value[..8].copy_from_slice(&id.0.to_le_bytes());
+        value[8..].copy_from_slice(&id.1);
+        decode(&value)?;
+        // Publish exactly one value, then flush before authorizing custody.
+        let status = unsafe {
+            RegSetValueExW(
+                key.0,
+                VALUE,
+                0,
+                REG_BINARY,
+                value.as_ptr(),
+                value.len() as u32,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let status = unsafe { RegFlushKey(key.0) };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        if load()?.id != Some(id) {
+            return Err(io::Error::other(
+                "Could not verify the committed recovery vault identity",
+            ));
+        }
+        Ok(())
     }
 }
 
-#[cfg(all(windows, any(feature = "managed-qualification", test)))]
-pub(crate) fn register_at(home: &Path, id: Identity) -> io::Result<()> {
-    use std::fmt::Write as _;
-    let current = Vaults::load_at(home)?;
-    if current.ids.contains(&id) {
-        return Ok(());
+#[cfg(all(windows, feature = "managed-qualification"))]
+impl Vaults {
+    pub(crate) fn registered(id: Identity) -> io::Result<bool> {
+        Ok(Self::load()?.id == Some(id))
     }
-    if current.ids.len() >= LIMIT {
-        return Err(invalid());
-    }
-    match fs::create_dir(home) {
-        Ok(()) => (),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(error) => return Err(error),
-    }
-    let _home = checked_directory(home)?;
-    let create_record = |path: PathBuf| {
-        fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(path)?
-            .sync_all()
-    };
-    let records = home.join(RECORDS);
-    if current.ids.is_empty() {
-        // Set the independent enrollment flag first. A partial first write
-        // stops inventory instead of allowing an empty-policy fallback.
-        create_record(home.join(STAMP))?;
-        fs::create_dir(&records)?;
-    }
-    let _records = checked_directory(&records)?;
-    let mut name = format!("{:016x}-", id.0);
-    for byte in id.1 {
-        write!(name, "{byte:02x}").expect("formatting a string cannot fail");
-    }
-    create_record(records.join(name))?;
-    if !Vaults::load_at(home)?.ids.contains(&id) {
-        return Err(invalid());
-    }
-    Ok(())
 }
 
 #[cfg(all(windows, feature = "managed-qualification"))]
 pub(crate) fn register_disposable_vault(handle: &File) -> io::Result<()> {
-    register_at(&registry_home()?, identity(handle)?)
+    windows::register(identity(handle)?)
 }
 
 #[cfg(all(test, windows))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn missing_or_corrupt_registered_index_does_not_become_an_empty_policy() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("appdata");
-        assert!(Vaults::load_at(&home).unwrap().ids.is_empty());
-        let id = (10, [5; 16]);
-        register_at(&home, id).unwrap();
-        assert_eq!(Vaults::load_at(&home).unwrap().ids, [id]);
-        let record = fs::read_dir(home.join(RECORDS))
-            .unwrap()
-            .next()
-            .unwrap()
-            .unwrap()
-            .path();
-        fs::write(&record, b"changed").unwrap();
-        assert!(Vaults::load_at(&home).is_err());
-        assert!(register_at(&home, (20, [5; 16])).is_err());
-        fs::remove_file(record).unwrap();
-        fs::remove_dir(home.join(RECORDS)).unwrap();
-        assert!(Vaults::load_at(&home).is_err());
+impl Vaults {
+    pub(crate) fn fixture(path: &Path) -> Self {
+        let held = crate::volumes::directory_handle(path).unwrap();
+        let (volume, file) = identity(&held).unwrap();
+        let mut value = [0u8; 24];
+        value[..8].copy_from_slice(&volume.to_le_bytes());
+        value[8..].copy_from_slice(&file);
+        Self {
+            id: Some(windows::decode(&value).unwrap()),
+        }
     }
 }
