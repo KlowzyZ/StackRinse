@@ -9,4 +9,3 @@
 .managedItem .pill { display: inline-flex; width: fit-content; }
 .managedItem summary { cursor: pointer; }
 .managedActions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
-.managedIrreversible { border-color: var(--bad); color: var(--bad); }

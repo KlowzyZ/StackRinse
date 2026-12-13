@@ -60,6 +60,20 @@ function Click([string]$Name) {
     Invoke-Control $button $Name
 }
 
+function Wait-Confirmation([string]$Action, [int]$Items) {
+    Wait-Ready {
+        $cancel = Find-Control 'Cancel' ([System.Windows.Automation.ControlType]::Button)
+        if ($cancel -and $cancel.Current.HasKeyboardFocus -and
+            (Find-Control $Action ([System.Windows.Automation.ControlType]::Button))) { $cancel }
+    } "'$Action' confirmation did not open with Cancel focused." | Out-Null
+    $unit = if ($Items -eq 1) { 'item' } else { 'items' }
+    Wait-Ready {
+        $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.Name -like "$Items $unit * logical * allocated at enrollment" } |
+            Select-Object -First 1
+    } "'$Action' confirmation did not show a count and total size." | Out-Null
+}
+
 function Select-Sample([int]$Number) {
     $dot = [char]0x00B7
     $name = "Sample $Number $dot fixture.cpython-312.pyc"
@@ -148,15 +162,6 @@ function Set-FixtureDeleteDenial {
     'Verified a DELETE deny on the file and DELETE_CHILD deny on its vault directory for the actual test SID.' | Set-Content (Join-Path $evidence 'permission-test.txt')
 }
 
-function Wait-RemovalReview {
-    Wait-Ready {
-        $ready = Find-Control 'Review permanent removal' ([System.Windows.Automation.ControlType]::Button)
-        if ($ready) { return $ready }
-        Click 'Refresh managed records'
-        Start-Sleep -Milliseconds 700
-    } 'Removal did not become eligible after the persisted waiting period.' 45 | Out-Null
-}
-
 function Capture([string]$Name) {
     $bounds = $window.Current.BoundingRectangle
     if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'The native window has no visible capture area.' }
@@ -204,9 +209,9 @@ function Invoke-Workbench([string]$Phase) {
                 Select-Sample 1
                 Select-Sample 2
                 Click 'Review quarantine'
-                Wait-Ready { Find-Control 'Confirm quarantine' ([System.Windows.Automation.ControlType]::Button) } 'No immutable quarantine review appeared.' | Out-Null
+                Wait-Confirmation 'Quarantine' 2
                 Capture '01-cleanup-review'
-                Click 'Confirm quarantine'
+                Click 'Quarantine'
                 Wait-Records 'quarantined' 'quarantined'
                 Wait-RenderedOutcome
                 Click 'Recovery Center'
@@ -217,16 +222,23 @@ function Invoke-Workbench([string]$Phase) {
                 Wait-Records 'quarantined' 'quarantined'
                 Click 'Recovery Center'
                 Select-Sample 1
+                Select-Sample 2
+                Click 'Review permanent removal'
+                Wait-Confirmation 'Permanently remove' 2
+                Capture '03-bulk-removal-confirmation'
+                Click 'Cancel'
+                Wait-Records 'quarantined' 'quarantined'
+                Select-Sample 2
                 Click 'Review restore'
-                Wait-Ready { Find-Control 'Confirm restore' ([System.Windows.Automation.ControlType]::Button) } 'No restoration review appeared.' | Out-Null
+                Wait-Confirmation 'Restore' 1
                 Capture '03-restore-review'
-                Click 'Confirm restore'
+                Click 'Restore'
                 Wait-Records 'restored' 'quarantined'
                 Select-Sample 2
-                Click 'Review permanently remove'
-                Wait-Ready { Find-Control 'Confirm permanently remove' ([System.Windows.Automation.ControlType]::Button) } 'No irreversible review appeared.' | Out-Null
+                Click 'Review permanent removal'
+                Wait-Confirmation 'Permanently remove' 1
                 Capture '04-removal-review'
-                Click 'Confirm permanently remove'
+                Click 'Permanently remove'
                 Wait-Records 'restored' 'removed'
                 Wait-RenderedOutcome
                 Start-Sleep -Milliseconds 500
@@ -258,25 +270,33 @@ function Invoke-Workbench([string]$Phase) {
                 Click 'Select for review'
                 Click 'Review selection'
                 Click 'Enroll and review quarantine'
-                Wait-Ready { Find-Control 'Confirm managed quarantine' ([System.Windows.Automation.ControlType]::Button) } 'No managed quarantine review appeared.' | Out-Null
+                Wait-Confirmation 'Quarantine' 1
                 Capture '01-installed-cleanup-review'
-                Click 'Confirm managed quarantine'
+                Click 'Quarantine'
                 Wait-Records 'quarantined'
                 Wait-RenderedOutcome
                 Click 'Recovery Center'
-                Wait-Ready { Find-Control 'Review managed restore' ([System.Windows.Automation.ControlType]::Button) } 'The persisted quarantine was not available.' | Out-Null
-                if ($Operation -ne 'restore' -and (Find-Control 'Review permanent removal' ([System.Windows.Automation.ControlType]::Button))) {
-                    throw 'Permanent removal was available before the initial waiting period elapsed.'
-                }
+                Wait-Ready { Find-Control 'Review restore' ([System.Windows.Automation.ControlType]::Button) } 'The persisted quarantine was not available.' | Out-Null
                 Capture '02-installed-quarantine'
+                if ($Operation -eq 'restore') {
+                    if (Find-Control 'Review permanent removal' ([System.Windows.Automation.ControlType]::Button)) {
+                        throw 'The quarantine and restore fixture exposed permanent removal.'
+                    }
+                } else {
+                    # Check eligibility in this same launch. An immediate review must not need a restart or wait.
+                    Click 'Review permanent removal'
+                    Wait-Confirmation 'Permanently remove' 1
+                    Click 'Cancel'
+                    Wait-Records 'quarantined'
+                }
             }
             'shell-restore' {
                 Wait-Records 'quarantined'
                 Click 'Recovery Center'
-                Click 'Review managed restore'
-                Wait-Ready { Find-Control 'Confirm managed restore' ([System.Windows.Automation.ControlType]::Button) } 'No managed restore review appeared.' | Out-Null
+                Click 'Review restore'
+                Wait-Confirmation 'Restore' 1
                 Capture '03-installed-restore-review'
-                Click 'Confirm managed restore'
+                Click 'Restore'
                 Wait-Records 'restored'
                 Wait-RenderedOutcome
             }
@@ -292,22 +312,10 @@ function Invoke-Workbench([string]$Phase) {
             'shell-disposition' {
                 Wait-Records 'quarantined'
                 Click 'Recovery Center'
-                Wait-RemovalReview
                 Click 'Review permanent removal'
-                $field = Wait-Ready { Find-Control 'Type REMOVE to confirm permanent removal' ([System.Windows.Automation.ControlType]::Edit) } 'The irreversible phrase input is unavailable.'
-                if (Find-Control 'Confirm permanent removal' ([System.Windows.Automation.ControlType]::Button)) {
-                    throw 'Permanent removal accepted confirmation before typing the exact phrase.'
-                }
+                Wait-Confirmation 'Permanently remove' 1
                 Capture '03-installed-irreversible-review'
-                $field.SetFocus()
-                $keys = New-Object -ComObject WScript.Shell
-                $keys.SendKeys('REFUSE')
-                if ((Find-Control 'Confirm permanent removal' ([System.Windows.Automation.ControlType]::Button))) {
-                    throw 'Permanent removal accepted the wrong confirmation phrase.'
-                }
-                $field.SetFocus()
-                $keys.SendKeys('^aREMOVE')
-                Click 'Confirm permanent removal'
+                Click 'Permanently remove'
                 if ($Operation -eq 'deny-delete') { Wait-Records 'remove_refused' }
                 else { Wait-Records 'removed' }
                 Wait-RenderedOutcome

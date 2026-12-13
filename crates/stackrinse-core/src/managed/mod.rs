@@ -13,7 +13,7 @@ use fixture::{
 };
 use native as relative;
 use native::{filesystem, identity, information, native, open, open_with_share};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -22,7 +22,7 @@ use std::{
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::Instant,
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -55,7 +55,7 @@ pub struct Area {
     volume: PathBuf,
     enrollment: Enrollment,
     members: Vec<Fixture>,
-    removal_delay_ms: Option<u64>,
+    allow_removal: bool,
     vault_path: PathBuf,
     _lease: File,
     _enrollment_pin: File,
@@ -121,8 +121,6 @@ pub struct Item {
     pub steps: Vec<(String, String)>,
     pub observations: Vec<Observation>,
     pub actions: Vec<Action>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub removal_after_ms: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -535,7 +533,7 @@ impl Area {
         expected_volume: &str,
         expected: Option<&ShellEvidence>,
         options: &ScanOptions,
-        removal_delay_ms: Option<u64>,
+        allow_removal: bool,
     ) -> Result<Option<Self>> {
         let volume = bound_volume(expected_volume)?;
         let root = volume.join(SHELL_AREA);
@@ -549,7 +547,7 @@ impl Area {
             }
             provision(&root, &volume, true, &SLOTS[..1], options, Some(expected))?;
         }
-        Self::reopen_area(volume, &root, true, &SLOTS[..1], options, removal_delay_ms).map(Some)
+        Self::reopen_area(volume, &root, true, &SLOTS[..1], options, allow_removal).map(Some)
     }
 
     pub fn shell_project(expected_volume: &str) -> Result<PathBuf> {
@@ -631,7 +629,7 @@ impl Area {
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
             provision(&root, &volume, practical, &SLOTS, options, None)?;
         }
-        Self::reopen_area(volume, &root, practical, &SLOTS, options, Some(0))
+        Self::reopen_area(volume, &root, practical, &SLOTS, options, true)
     }
 
     fn reopen_area(
@@ -640,7 +638,7 @@ impl Area {
         practical: bool,
         slots: &[&str],
         options: &ScanOptions,
-        removal_delay_ms: Option<u64>,
+        allow_removal: bool,
     ) -> Result<Self> {
         let root_pin = directory(root)?;
         let root = root.canonicalize()?;
@@ -705,7 +703,7 @@ impl Area {
             volume,
             enrollment,
             members,
-            removal_delay_ms,
+            allow_removal,
             vault_path,
             _lease: lease,
             _enrollment_pin: enrollment_pin,
@@ -770,33 +768,17 @@ impl Area {
         }
     }
 
-    fn removal_after(&self, db: &rusqlite::Connection) -> Result<Option<u64>> {
-        let Some(delay) = self.removal_delay_ms else {
-            return Ok(None);
-        };
-        if journal_version(db)? != 2 {
-            // Earlier journals remain restorable. There is no trusted custody timestamp.
-            return Ok(None);
+    fn removal_journal_verified(&self, db: &rusqlite::Connection) -> Result<bool> {
+        if !self.allow_removal || journal_version(db)? != 2 {
+            // Earlier journals remain restorable but lack the custody checkpoint.
+            return Ok(false);
         }
-        if delay == 0 {
-            return Ok(Some(0));
-        }
-        let recorded: Option<i64> = db.query_row(
-            "SELECT recorded_ms FROM quarantine_clock WHERE event =
-               (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1)",
+        // Verify that the exact operation committed custody. Its timestamp is audit evidence.
+        Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM quarantine_clock WHERE recorded_ms > 0 AND event =
+               (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1))",
             [OPERATION], |row| row.get(0),
-        ).optional()?;
-        Ok(recorded
-            .filter(|&value| value > 0)
-            .and_then(|value| u64::try_from(value).ok()?.checked_add(delay)))
-    }
-
-    fn removal_ready(&self, db: &rusqlite::Connection) -> Result<bool> {
-        Ok(self.removal_after(db)?.is_some_and(|after| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .is_ok_and(|now| now.as_millis() >= u128::from(after))
-        }))
+        )?)
     }
 
     pub fn view(&self) -> Result<Vec<Item>> {
@@ -812,9 +794,6 @@ impl Area {
             self.check_db(&db)?;
             let current = latest(&db)?;
             let removal = disposition(&db)?;
-            let removal_after_ms = if current.is_some_and(State::recorded_in_vault) && removal.is_none() {
-                self.removal_after(&db)?.filter(|&after| after != 0)
-            } else { None };
             let steps = db.prepare(
                 "SELECT state, detail FROM (
                     SELECT seq AS checkpoint, 0 AS kind, seq, state, detail FROM event
@@ -839,7 +818,7 @@ impl Area {
                 match (current, removal.as_deref(), member.observations()) {
                     (None, None, [Slot::Matching, Slot::Missing]) => vec![Action::Quarantine],
                     (Some(s), None | Some("remove_refused"), [Slot::Missing, Slot::Matching]) if s.recorded_in_vault() => {
-                        if unresolved || removal.is_some() || !self.removal_ready(&db)? { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
+                        if unresolved || removal.is_some() || !self.removal_journal_verified(&db)? { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
                     }
                     _ => Vec::new(),
                 }
@@ -853,7 +832,7 @@ impl Area {
                 producer: if member.registration.module.is_some() { "CPython 3.12.10 checked-hash bytecode reproduced from held project source" }
                     else { "App-managed CPython 3.12 checked-hash bytecode" },
                 identity: format!("{:?}", evidence.id), sha256: evidence.digest.clone(),
-                logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions, removal_after_ms })
+                logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions })
         }).collect()
     }
 
@@ -897,7 +876,7 @@ impl Area {
         mut selected: Vec<usize>,
         options: &ScanOptions,
     ) -> Result<Selection> {
-        if action == Action::Remove && self.removal_delay_ms.is_none() {
+        if action == Action::Remove && !self.allow_removal {
             return Err(
                 "Permanent removal is unavailable in the installed-app qualification.".into(),
             );
@@ -1122,7 +1101,7 @@ impl Area {
         let mut db = member.journal()?;
         if !latest(&db)?.is_some_and(State::recorded_in_vault)
             || disposition(&db)?.is_some()
-            || !self.removal_ready(&db)?
+            || !self.removal_journal_verified(&db)?
         {
             return Err("A verified quarantine record is required.".into());
         }
@@ -1139,7 +1118,7 @@ impl Area {
         append_disposition(
             &mut db,
             "remove_intent",
-            "Separately approved. The enrolled fixture's retention requirement was verified.",
+            "Explicitly approved for permanent removal. Verified the committed quarantine record.",
         )?;
         after_intent();
         #[cfg(test)]
@@ -1156,7 +1135,7 @@ impl Area {
             || stamp(&live.source).ok().as_ref() != Some(&member.registration.source)
             || !matches!(missing(&self.root.join("revoked")), Ok(true))
             || !current_policy()
-            || !self.removal_ready(&db).unwrap_or(false)
+            || !self.removal_journal_verified(&db).unwrap_or(false)
             || issued.elapsed() >= std::time::Duration::from_secs(30)
             || cancel.load(Ordering::Acquire)
         {

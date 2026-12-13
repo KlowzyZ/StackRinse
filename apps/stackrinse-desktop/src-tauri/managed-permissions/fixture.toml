@@ -5,6 +5,7 @@ commands.allow = [
     "managed_open",
     "managed_scan",
     "managed_plan",
+    "managed_discard",
     "managed_execute",
     "managed_status",
     "managed_cancel",

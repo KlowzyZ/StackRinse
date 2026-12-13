@@ -4,7 +4,7 @@ description = "Review, confirm, and inspect quarantine and restoration on the bo
 commands.allow = [
     "managed_shell_recovery",
     "managed_shell_review",
-    "managed_shell_discard",
+    "managed_discard",
     "managed_execute",
     "managed_status",
     "managed_cancel",

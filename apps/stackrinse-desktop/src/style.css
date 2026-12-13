@@ -1453,7 +1453,7 @@ select,
 .historyBreakdown td, .historyBreakdown thead th:not(:first-child) { text-align: end; }
 .historyBreakdown td { font-family: var(--mono); }
 
-.historyDialog {
+.confirmationDialog {
   margin: auto;
   width: min(410px, calc(100% - 32px));
   max-width: 100%;
@@ -1464,10 +1464,16 @@ select,
   background: var(--surface);
   box-shadow: 0 12px 50px #0006;
 }
-.historyDialog::backdrop { background: #080b0cd0; }
-.historyDialog h2 { font-weight: 630; font-size: 19px; }
-.historyDialog p { margin: 9px 0 17px; color: var(--muted); }
-.historyDialog .historyActions { justify-content: end; }
+.confirmationDialog::backdrop { background: #080b0cd0; }
+.confirmationDialog h2 { font-weight: 630; font-size: 19px; }
+.confirmationDialog p { margin: 9px 0 17px; color: var(--muted); }
+.confirmationDialog .historyActions, .confirmationDialog .reviewActions { justify-content: end; }
+.managedConfirmation { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto; }
+.managedConfirmationTotal { display: block; font-size: 13px; }
+.managedConfirmationItems { margin: 12px 0 16px; padding: 0; list-style: none; }
+.managedConfirmationItems li { padding: 8px 0; border-top: 1px solid var(--line); }
+.managedConfirmationItems dd { overflow-wrap: anywhere; }
+.managedDestructive { border-color: var(--bad); color: var(--bad); }
 
 .savedOverview {
   display: grid;
