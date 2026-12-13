@@ -1,4 +1,4 @@
-StackRinse v0.2.0-alpha.1 | Windows x64
+StackRinse | Windows x64
 
 1. Compare the ZIP's SHA-256 with SHA256SUMS.txt from the release delivery.
    In PowerShell use Get-FileHash -Algorithm SHA256 <path-to-zip>.
