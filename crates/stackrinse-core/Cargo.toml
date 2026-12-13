@@ -6,7 +6,7 @@ license.workspace = true
 description = "Read-only developer artifact discovery and review policy"
 
 [features]
-managed-qualification = ["dep:rusqlite", "dep:serde_json", "dep:sha2", "dep:tempfile", "windows-sys/Wdk_Storage_FileSystem", "windows-sys/Win32_System_Threading"]
+managed-qualification = ["dep:rusqlite", "dep:serde_json", "dep:sha2", "dep:tempfile", "windows-sys/Wdk_Storage_FileSystem", "windows-sys/Win32_Security", "windows-sys/Win32_System_Threading"]
 
 [dependencies]
 rayon = "1.10"
