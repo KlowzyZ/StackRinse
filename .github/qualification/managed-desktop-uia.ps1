@@ -38,7 +38,7 @@ function Invoke-Control($button, [string]$Name) {
     Write-Host "Activate '$Name'."
     if ($Shell) {
         $button.SetFocus()
-        $point = [System.Windows.Point]::new()
+        $point = [System.Windows.Point]::new(0.0, 0.0)
         if ($button.TryGetClickablePoint([ref]$point) -and
             [StackRinseQualificationToken]::Click([IntPtr]$window.Current.NativeWindowHandle, [int]$point.X, [int]$point.Y)) {
             return
