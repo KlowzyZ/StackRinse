@@ -102,10 +102,15 @@ function Select-Folder([int]$ProcessId) {
     $select = Wait-Ready {
         $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, 'Select Folder')
         $dialog.FindAll($descendants, $condition) | Where-Object {
-            $_.Current.IsEnabled -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+            $_.Current.BoundingRectangle.Width -gt 0 -and $_.Current.BoundingRectangle.Height -gt 0
         } | Select-Object -First 1
     } 'The picker select button is unavailable.'
-    Invoke-Control $select 'Select Folder' $dialog
+    # IFileDialog may expose the split button as text or without InvokePattern.
+    $bounds = $select.Current.BoundingRectangle
+    if (-not [StackRinseQualificationToken]::Click([IntPtr]$dialog.Current.NativeWindowHandle,
+        [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
+        throw 'The native picker lost focus before confirming the selected folder.'
+    }
 }
 
 function Wait-RenderedOutcome {
