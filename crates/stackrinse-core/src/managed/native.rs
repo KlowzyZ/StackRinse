@@ -80,10 +80,7 @@ pub(super) fn open_with_share(
     Ok(file)
 }
 
-pub(super) fn identity(file: &File) -> io::Result<(u64, [u8; 16])> {
-    let info = information!(file, FileIdInfo, FILE_ID_INFO);
-    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
-}
+pub(super) use crate::vaults::identity;
 
 pub(super) fn filesystem(file: &File) -> io::Result<String> {
     let mut name = [0u16; 64];

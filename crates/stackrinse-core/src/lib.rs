@@ -9,6 +9,7 @@ pub mod recovery;
 mod rules;
 mod scanner;
 pub mod storage;
+mod vaults;
 pub mod volumes;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ pub use scanner::{folder_root, scan, scan_scoped, ScanError};
 
 /// Increment when discovery, artifact attribution, or measurement semantics change.
 pub const DISCOVERY_RULE_VERSION: u32 = 3;
-pub const TRAVERSAL_POLICY_VERSION: u32 = 3;
+pub const TRAVERSAL_POLICY_VERSION: u32 = 4;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]

@@ -2,7 +2,7 @@ use crate::settings::{Result, Settings};
 use serde::{Deserialize, Serialize};
 use stackrinse_core::{
     monitoring::{arrival, Arrival, Cadence, FreeSpace, MINUTE_MS},
-    storage::{developer_locations, profile_root, ProfileRoot, StorageKey},
+    storage::{profile_root, verified_developer_locations, ProfileRoot, StorageKey},
     volumes::{drive_root, VolumeSelection},
     ScopeKind,
 };
@@ -84,7 +84,7 @@ impl Scope {
                 return Ok(Vec::new());
             }
             Self::Storage { locations } => {
-                let catalog = developer_locations();
+                let catalog = verified_developer_locations().map_err(|error| error.to_string())?;
                 if locations
                     .iter()
                     .any(|item| !catalog.iter().any(|entry| &entry.key == item))

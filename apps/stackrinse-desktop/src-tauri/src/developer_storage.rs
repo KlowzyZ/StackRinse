@@ -8,7 +8,7 @@ use crate::{
 use serde::Serialize;
 use stackrinse_core::{
     storage::{
-        developer_locations, measure_developer_storage, DeveloperLocation, StorageKey,
+        measure_developer_storage, verified_developer_locations, DeveloperLocation, StorageKey,
         StorageReport,
     },
     ScanOptions,
@@ -38,8 +38,9 @@ pub(crate) struct StorageOutcome {
 
 #[tauri::command]
 pub(crate) async fn storage_catalog() -> Result<Vec<DeveloperLocation>> {
-    tauri::async_runtime::spawn_blocking(developer_locations)
+    tauri::async_runtime::spawn_blocking(verified_developer_locations)
         .await
+        .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
 }
 

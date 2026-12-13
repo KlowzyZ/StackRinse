@@ -25,10 +25,6 @@ use std::{
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 
-pub(crate) fn directory_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
-    identity(file)
-}
-
 const AREA: &str = "stackrinse-stage11";
 const PRACTICAL_AREA: &str = "stackrinse-stage12";
 const SHELL_AREA: &str = "stackrinse-stage13";
@@ -303,6 +299,11 @@ fn provision(
     serde_json::to_writer(&mut file, &enrollment)?;
     file.flush()?;
     file.sync_all()?;
+    if expected.is_some() {
+        // The installed fixture proves the same durable exclusion consumed by
+        // the ordinary scanner, automation, Developer Storage and the CLI.
+        crate::vaults::register_disposable_vault(vault_pin.leaf())?;
+    }
     Ok(())
 }
 
@@ -714,6 +715,9 @@ impl Area {
             || identity(directory(&self.vault_path)?.leaf())? != self.enrollment.vault
         {
             return Err("The registered producer or vault identity changed.".into());
+        }
+        if !self.permits_removal && !crate::vaults::Vaults::registered(self.enrollment.vault)? {
+            return Err("The enrolled vault is absent from the durable scanner index.".into());
         }
         for member in &self.members {
             member.verify_ancestry()?;
