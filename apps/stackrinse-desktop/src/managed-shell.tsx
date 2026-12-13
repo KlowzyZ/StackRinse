@@ -37,13 +37,20 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const confirmation = useRef<HTMLElement>(null);
+  const context = useRef({ screen, candidate });
+  context.current = { screen, candidate };
   const busy = running || working;
   const reviewing = review && ((screen === "Recovery Center" && review.action === "restore")
     || (screen === "Cleanup review" && review.action === "quarantine" && candidate === review.candidate));
 
   useEffect(() => { onBusy(busy); }, [busy, onBusy]);
   useEffect(() => {
-    setReview(null);
+    if (review && !reviewing) {
+      void invoke("managed_shell_discard", { token: review.token }).catch(err => setError(String(err)));
+      setReview(null);
+    }
+  }, [review, reviewing]);
+  useEffect(() => {
     setError("");
   }, [screen, candidate]);
   useEffect(() => { if (reviewing) confirmation.current?.focus(); }, [reviewing]);
@@ -82,6 +89,7 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
   }, [running]);
 
   async function request(action: Action) {
+    const scope = context.current;
     setWorking(true);
     setReview(null);
     setError("");
@@ -89,6 +97,10 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
       const result = await invoke<Review>("managed_shell_review", {
         request: action === "quarantine" ? { action, candidate } : { action },
       });
+      if (scope.screen !== context.current.screen || scope.candidate !== context.current.candidate) {
+        await invoke("managed_shell_discard", { token: result.token });
+        return;
+      }
       setReview({ ...result, action, candidate });
     } catch (err) { setError(String(err)); }
     finally { setWorking(false); }
@@ -148,7 +160,10 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
       </dl>
       <div className="reviewActions">
         <button className="primary" disabled={busy || disabled} onClick={() => void confirm(review.token)}>{review.action === "quarantine" ? "Confirm managed quarantine" : "Confirm managed restore"}</button>
-        <button onClick={() => setReview(null)}>Back to review</button>
+        <button onClick={() => {
+          setReview(null);
+          void invoke("managed_shell_discard", { token: review.token }).catch(err => setError(String(err)));
+        }}>Back to review</button>
       </div>
     </section>}
   </section>;

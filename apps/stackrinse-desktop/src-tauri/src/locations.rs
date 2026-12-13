@@ -117,9 +117,8 @@ pub(crate) async fn list_volumes() -> Result<VolumeInventory> {
 
 #[tauri::command]
 pub(crate) async fn pick_folders(app: AppHandle) -> Result<Vec<PathBuf>> {
-    let picker = app.clone();
-    let result: Vec<PathBuf> = tauri::async_runtime::spawn_blocking(move || {
-        picker
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = app
             .dialog()
             .file()
             .set_title("Choose StackRinse scan folders")
@@ -127,13 +126,13 @@ pub(crate) async fn pick_folders(app: AppHandle) -> Result<Vec<PathBuf>> {
             .unwrap_or_default()
             .into_iter()
             .map(|path| path.into_path().map_err(|e| e.to_string()))
-            .collect::<Result<Vec<_>>>()
+            .collect::<Result<Vec<_>>>()?;
+        #[cfg(all(windows, feature = "managed-shell-qualification"))]
+        crate::managed::record_picker(&app, &result)?;
+        Ok(result)
     })
     .await
-    .map_err(|e| e.to_string())??;
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    crate::managed::record_picker(&app, &result)?;
-    Ok(result)
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

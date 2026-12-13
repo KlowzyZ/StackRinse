@@ -30,6 +30,7 @@ pub(crate) fn shell_handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     tauri::generate_handler![
         managed_shell_recovery,
         managed_shell_review,
+        managed_shell_discard,
         managed_execute,
         managed_status,
         managed_cancel
@@ -46,7 +47,7 @@ pub(crate) struct Backend {
     session: Mutex<Session>,
     cancel: AtomicBool,
     #[cfg(feature = "managed-shell-qualification")]
-    picker: Mutex<Option<(std::path::PathBuf, std::time::Instant)>>,
+    picker: Mutex<Option<PickerReceipt>>,
 }
 
 #[derive(Default)]
@@ -64,6 +65,21 @@ struct Pending {
     policy: ProtectionPolicy,
     #[cfg(feature = "managed-shell-qualification")]
     activity: u64,
+}
+
+#[cfg(feature = "managed-shell-qualification")]
+struct PickerReceipt {
+    path: std::path::PathBuf,
+    at: std::time::Instant,
+    evidence: managed::ShellEvidence,
+}
+
+#[cfg(feature = "managed-shell-qualification")]
+#[derive(Clone, Copy)]
+pub(crate) struct PickedScan {
+    activity: u64,
+    at: std::time::Instant,
+    evidence: managed::ShellEvidence,
 }
 
 #[derive(PartialEq, Eq)]
@@ -243,17 +259,18 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
             return Err("Review is stale or already used.".into());
         }
         let pending = session.pending.take().expect("review token verified");
+        backend.cancel.store(false, Ordering::Release);
+        let desktop = app.state::<crate::Session>();
+        if desktop.closing.load(Ordering::Acquire) {
+            return Err("StackRinse is closing. No operation was started.".into());
+        }
         #[cfg(feature = "managed-shell-qualification")]
         {
-            let desktop = app.state::<crate::Session>();
-            if desktop.closing.load(Ordering::Acquire)
-                || desktop.activity.load(Ordering::Relaxed) != pending.activity
-            {
+            if desktop.activity.load(Ordering::Relaxed) != pending.activity {
                 return Err(
                     "A scan started or StackRinse is closing. Prepare a new review.".into(),
                 );
             }
-            *lock(&desktop.last_scan)? = None;
         }
         let Pending { review, policy, .. } = pending;
         if current_policy(&app)? != policy {
@@ -267,7 +284,10 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
         {
             session.inventory_current = false;
         }
-        backend.cancel.store(false, Ordering::Release);
+        #[cfg(feature = "managed-shell-qualification")]
+        {
+            *lock(&desktop.last_scan)? = None;
+        }
         session.status = Status {
             running: true,
             ..Status::default()
@@ -288,7 +308,12 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
                         session.status.update = Some(update);
                     }
                 },
-                || current_policy(&app).is_ok_and(|current| current == policy),
+                || {
+                    !app.state::<crate::Session>()
+                        .closing
+                        .load(Ordering::Acquire)
+                        && current_policy(&app).is_ok_and(|current| current == policy)
+                },
             )
             .map_err(fault)
         })();
@@ -306,8 +331,17 @@ const PICKER_LIFETIME: std::time::Duration = std::time::Duration::from_secs(600)
 
 #[cfg(feature = "managed-shell-qualification")]
 pub(crate) fn record_picker(app: &AppHandle, paths: &[std::path::PathBuf]) -> Result<()> {
-    *lock(&backend(app)?.picker)? = match paths {
-        [path] => Some((path.clone(), std::time::Instant::now())),
+    let backend = backend(app)?;
+    lock(&backend.session)?.pending = None;
+    *lock(&backend.picker)? = match paths {
+        [path] => current_policy(app)
+            .ok()
+            .and_then(|policy| Area::shell_evidence(BOUND_VOLUME, path, &policy.options).ok())
+            .map(|evidence| PickerReceipt {
+                path: path.clone(),
+                at: std::time::Instant::now(),
+                evidence,
+            }),
         _ => None,
     };
     Ok(())
@@ -319,17 +353,21 @@ impl Backend {
         &self,
         request: Option<&crate::ScanRequest>,
         desktop: &crate::Session,
-    ) -> Result<Option<(u64, std::time::Instant)>> {
+    ) -> Result<Option<PickedScan>> {
         lock(&self.session)?.pending = None;
         let receipt = lock(&self.picker)?.take();
-        Ok(receipt.and_then(|(picked, at)| {
+        Ok(receipt.and_then(|PickerReceipt { path, at, evidence }| {
             request
                 .filter(|request| {
                     request.kind == stackrinse_core::ScopeKind::Folders
-                        && request.roots == [picked]
+                        && request.roots == [path]
                         && at.elapsed() < PICKER_LIFETIME
                 })
-                .map(|_| (desktop.activity.load(Ordering::Relaxed), at))
+                .map(|_| PickedScan {
+                    activity: desktop.activity.load(Ordering::Relaxed),
+                    at,
+                    evidence,
+                })
         }))
     }
 }
@@ -345,12 +383,16 @@ fn inventory_lease(app: &AppHandle) -> Result<std::fs::File> {
 }
 
 #[cfg(feature = "managed-shell-qualification")]
-fn open_shell(session: &mut Session, enroll: bool, options: &ScanOptions) -> Result<()> {
+fn open_shell(
+    session: &mut Session,
+    expected: Option<&managed::ShellEvidence>,
+    options: &ScanOptions,
+) -> Result<()> {
     if session.status.running {
         return Err("An operation is active.".into());
     }
     if session.area.is_none() {
-        session.area = Area::open_shell_bound(BOUND_VOLUME, enroll, options)
+        session.area = Area::open_shell_bound(BOUND_VOLUME, expected, options)
             .map_err(fault)?
             .map(Arc::new);
     }
@@ -366,7 +408,7 @@ async fn managed_shell_recovery(app: AppHandle) -> Result<Vec<Item>> {
         let _preferences = store(&app)?.review_lock()?;
         let mut session = lock(&backend.session)?;
         let policy = current_policy(&app)?;
-        open_shell(&mut session, false, &policy.options)?;
+        open_shell(&mut session, None, &policy.options)?;
         let Some(area) = &session.area else {
             return Ok(Vec::new());
         };
@@ -400,35 +442,54 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
         let mut session = lock(&backend.session)?;
         session.pending = None;
         let policy = current_policy(&app)?;
-        let action = match request {
-            ShellReview::Restore => Action::Restore,
+        let (action, expected) = match request {
+            ShellReview::Restore => (Action::Restore, None),
             ShellReview::Quarantine { candidate } => {
                 let scan = lock(&desktop.last_scan)?.clone().ok_or("Run a fresh folder scan.")?;
                 let project = Area::shell_project(BOUND_VOLUME).map_err(fault)?;
                 let cached = project.join("__pycache__");
-                if !scan.picked_at.is_some_and(|(id, at)| id == activity && at.elapsed() < PICKER_LIFETIME)
-                    || scan.settings.review_policy_version != policy.revision
+                let picked = scan.picked_at.filter(|picked| picked.activity == activity && picked.at.elapsed() < PICKER_LIFETIME)
+                    .ok_or("Choose the disposable project in the native folder picker and scan it again.")?;
+                if scan.settings.review_policy_version != policy.revision
                     || scan.report.scope.kind != stackrinse_core::ScopeKind::Folders
                     || scan.report.scope.roots != [project.clone()]
                     || !scan.report.inventory_complete()
                     || candidate != cached
                     || !scan.report.projects.iter().any(|owner| owner.path == project && !owner.protected
                         && owner.candidates.iter().any(|artifact| artifact.path == cached
+                            && artifact.logical_bytes == picked.evidence.logical_bytes
                             && artifact.classification == stackrinse_core::Classification::Rebuildable))
                 {
                     return Err("Choose the disposable project in the folder picker, scan it on its own, and select its complete Python cache candidate.".into());
                 }
-                Action::Quarantine
+                (Action::Quarantine, Some(picked.evidence))
             }
         };
-        open_shell(&mut session, action == Action::Quarantine, &policy.options)?;
+        open_shell(&mut session, expected.as_ref(), &policy.options)?;
         let area = session.area.as_ref().ok_or("No persisted managed operation is available.")?;
+        if let Some(expected) = &expected { area.check_shell_evidence(expected).map_err(fault)?; }
         let rows = area.view_with_options(&policy.options).map_err(fault)?;
         let plan = area.prepare_with_options(action, vec![0], &policy.options).map_err(fault)?;
         let token = Uuid::new_v4();
         session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity });
         Ok(Preview { token: token.to_string(), items: rows })
     }).await
+}
+
+#[cfg(feature = "managed-shell-qualification")]
+#[tauri::command]
+fn managed_shell_discard(app: AppHandle, token: String) -> Result<()> {
+    let token = Uuid::parse_str(&token).map_err(fault)?;
+    let backend = backend(&app)?;
+    let mut session = lock(&backend.session)?;
+    if session
+        .pending
+        .as_ref()
+        .is_some_and(|pending| pending.token == token)
+    {
+        session.pending = None;
+    }
+    Ok(())
 }
 
 #[tauri::command]

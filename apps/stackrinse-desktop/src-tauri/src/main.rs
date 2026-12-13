@@ -40,7 +40,7 @@ struct FreshScan {
     report: Arc<Report>,
     timing: ScanTiming,
     #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    picked_at: Option<(u64, Instant)>,
+    picked_at: Option<managed::PickedScan>,
 }
 
 #[derive(Default)]

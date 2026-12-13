@@ -62,13 +62,14 @@ function Wait-Records([string]$First, [string]$Second) {
     } "The native fixture journals did not confirm '$First' and '$Second'." 25 | Out-Null
 }
 
-function Select-Folder {
+function Select-Folder([int]$ProcessId) {
     Click 'Add folders'
     $title = 'Choose StackRinse scan folders'
     $dialog = Wait-Ready {
         $condition = [System.Windows.Automation.PropertyCondition]::new($nameProperty, $title)
-        [System.Windows.Automation.AutomationElement]::RootElement.FindFirst(
-            [System.Windows.Automation.TreeScope]::Children, $condition)
+        [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children, $condition) |
+            Where-Object { $_.Current.ProcessId -eq $ProcessId } | Select-Object -First 1
     } 'The native folder picker did not open.'
     $keys = New-Object -ComObject WScript.Shell
     if (-not $keys.AppActivate($title)) { throw 'Could not focus the native folder picker.' }
@@ -177,7 +178,7 @@ function Invoke-Workbench([string]$Phase) {
             'shell-quarantine' {
                 Click 'New scan'
                 Click 'Scan Folders'
-                Select-Folder
+                Select-Folder $process.Id
                 Click 'Start scan'
                 Click 'Projects'
                 $row = Wait-Ready {

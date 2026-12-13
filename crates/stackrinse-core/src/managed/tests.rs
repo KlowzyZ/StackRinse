@@ -325,7 +325,7 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
             ..ScanOptions::default()
         };
         let vault = item.join("vault");
-        let result = Fixture::enroll_project(item, vault.clone(), project, &options);
+        let result = Fixture::enroll_project(item, vault.clone(), project, &options, None);
         let error = result
             .err()
             .unwrap_or_else(|| panic!("{case} unexpectedly enrolled"));
@@ -390,11 +390,39 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
     let path = projects.join("late");
     let item = root.join("late");
     fs::create_dir(&item).unwrap();
+    let cache = path.join(CACHE);
+    let leaf = cache.join("real_module.cpython-312.pyc");
+    let evidence = ShellEvidence::capture(
+        directory(&path).unwrap().leaf(),
+        directory(&cache).unwrap().leaf(),
+        &open(&path.join("real_module.py"), false, READ_ACCESS).unwrap(),
+        &open(&leaf, false, READ_ACCESS).unwrap(),
+    )
+    .unwrap();
+    let replaced = cache.join("held-original");
+    fs::rename(&leaf, &replaced).unwrap();
+    fs::copy(&replaced, &leaf).unwrap();
+    let external_backup = root.join("saved-original.pyc");
+    fs::rename(&replaced, &external_backup).unwrap();
+    let result = Fixture::enroll_project(
+        item.clone(),
+        item.join("vault"),
+        path.clone(),
+        &ScanOptions::default(),
+        Some(&evidence),
+    );
+    assert!(result
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("changed after folder selection"));
+    assert!(!item.join("vault").exists());
     let file = Fixture::enroll_project(
         item.clone(),
         item.join("vault"),
         path,
         &ScanOptions::default(),
+        None,
     )
     .unwrap();
     let source = file.project_dir().join("real_module.py");

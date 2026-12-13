@@ -102,9 +102,12 @@ elif mode == "verify-shell":
     producer, other = json.loads((volume / "stage12-projects/producer-evidence.json").read_text())["items"]
     assert row["original"] == producer["original"] and row["sha256"] == producer["sha256"]
     assert not Path(row["vault"]).exists()
-    for original in [producer, other]:
-        assert hashlib.sha256(Path(original["original"]).read_bytes()).hexdigest() == original["sha256"]
-        source = Path(original["source"])
+    for original, name, module in [(producer, "sample-a", "classify"), (other, "sample-b", "normalize")]:
+        project = volume / "stage12-projects" / name
+        artifact = project / "__pycache__" / f"{module}.cpython-312.pyc"
+        source = project / f"{module}.py"
+        assert str(artifact) == original["original"] and str(source) == original["source"]
+        assert hashlib.sha256(artifact.read_bytes()).hexdigest() == original["sha256"]
         assert hashlib.sha256(source.read_bytes()).hexdigest() == original["sourceSha256"]
         assert not (source.parent / "unexpected-import").exists()
     with (Path(sys.argv[3]) / "operation-records.json").open("x") as output:

@@ -67,6 +67,29 @@ pub struct Area {
     _scan_marker: Option<File>,
 }
 
+/// Native object evidence from the approved folder selection. The desktop can
+/// compare logical bytes with its scan but cannot construct this evidence.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct ShellEvidence {
+    project: Id,
+    cache: Id,
+    source: Id,
+    artifact: Id,
+    pub logical_bytes: u64,
+}
+
+impl ShellEvidence {
+    fn capture(project: &File, cache: &File, source: &File, artifact: &File) -> Result<Self> {
+        Ok(Self {
+            project: identity(project)?,
+            cache: identity(cache)?,
+            source: identity(source)?,
+            artifact: identity(artifact)?,
+            logical_bytes: artifact.metadata()?.len(),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -221,6 +244,7 @@ fn provision(
     practical: bool,
     slots: &[&str],
     options: &ScanOptions,
+    expected: Option<&ShellEvidence>,
 ) -> Result<()> {
     fs::create_dir(root)?;
     let root_pin = directory(root)?;
@@ -249,6 +273,7 @@ fn provision(
                 vault.join(slot),
                 volume.join(PRACTICAL_PROJECTS).join(slot),
                 options,
+                expected,
             )?
         } else {
             Fixture::provision(folder, vault.join(slot), None, &source(id))?
@@ -357,6 +382,7 @@ impl Fixture {
         vault: PathBuf,
         project: PathBuf,
         options: &ScanOptions,
+        expected: Option<&ShellEvidence>,
     ) -> Result<Self> {
         let root_pin = directory(&root)?;
         // Validate the original spelling before canonicalizing it.
@@ -384,6 +410,13 @@ impl Fixture {
         permit_project(&cache.join(leaf), &cache, options)?;
         let source = open(&source_path, false, READ_ACCESS)?;
         let artifact = open(&cache.join(leaf), false, READ_ACCESS)?;
+        if let Some(expected) = expected {
+            let current =
+                ShellEvidence::capture(project_pin.leaf(), cache_pin.leaf(), &source, &artifact)?;
+            if current != *expected {
+                return Err("The project or bytecode changed after folder selection. Choose it again and rescan.".into());
+            }
+        }
         let source_stamp = stamp(&source)?;
         let artifact_stamp = stamp(&artifact)?;
         let cancel = AtomicBool::new(false);
@@ -492,16 +525,20 @@ impl Area {
     /// Merely viewing recovery records never creates an enrollment.
     pub fn open_shell_bound(
         expected_volume: &str,
-        enroll: bool,
+        expected: Option<&ShellEvidence>,
         options: &ScanOptions,
     ) -> Result<Option<Self>> {
         let volume = bound_volume(expected_volume)?;
         let root = volume.join(SHELL_AREA);
         if missing(&root)? {
-            if !enroll {
+            let Some(expected) = expected else {
                 return Ok(None);
+            };
+            let picked = volume.join(PRACTICAL_PROJECTS).join(SLOTS[0]);
+            if Self::shell_evidence(expected_volume, &picked, options)? != *expected {
+                return Err("The project or bytecode changed after folder selection. Choose it again and rescan.".into());
             }
-            provision(&root, &volume, true, &SLOTS[..1], options)?;
+            provision(&root, &volume, true, &SLOTS[..1], options, Some(expected))?;
         }
         Self::reopen_area(volume, &root, true, &SLOTS[..1], options).map(Some)
     }
@@ -512,6 +549,62 @@ impl Area {
             .join(SLOTS[0]);
         let _pins = directory(&path)?;
         Ok(path.canonicalize()?)
+    }
+
+    pub fn shell_evidence(
+        expected_volume: &str,
+        picked: &Path,
+        options: &ScanOptions,
+    ) -> Result<ShellEvidence> {
+        let allowed = bound_volume(expected_volume)?
+            .join(PRACTICAL_PROJECTS)
+            .join(SLOTS[0]);
+        let canonical = Self::shell_project(expected_volume)?;
+        if picked != allowed && picked != canonical {
+            return Err("The chosen folder is outside the bound qualification project.".into());
+        }
+        let project_pin = directory(picked)?;
+        let project = picked.canonicalize()?;
+        if project != canonical {
+            return Err("The chosen folder is outside the bound qualification project.".into());
+        }
+        let cache = project.join(CACHE);
+        permit_project(&project, &cache, options)?;
+        let cache_pin = directory(&cache)?;
+        verify_layout(&project, &cache, None, true)?;
+        let mut entries = fs::read_dir(&cache)?;
+        let name = entries
+            .next()
+            .ok_or("The bytecode cache is empty.")??
+            .file_name();
+        if entries.next().transpose()?.is_some() {
+            return Err("The bytecode cache is mixed.".into());
+        }
+        let leaf = name.to_str().ok_or("The bytecode name is not supported.")?;
+        let module = relative::bytecode_module(leaf)
+            .ok_or("Only a plain CPython 3.12 cache leaf is supported.")?;
+        let source_path = project.join(format!("{module}.py"));
+        let artifact_path = cache.join(leaf);
+        permit_project(&source_path, &cache, options)?;
+        permit_project(&artifact_path, &cache, options)?;
+        let source = open(&source_path, false, READ_ACCESS)?;
+        let artifact = open(&artifact_path, false, READ_ACCESS)?;
+        ShellEvidence::capture(project_pin.leaf(), cache_pin.leaf(), &source, &artifact)
+    }
+
+    pub fn check_shell_evidence(&self, expected: &ShellEvidence) -> Result<()> {
+        let record = &self.members[0].registration;
+        let enrolled = ShellEvidence {
+            project: record.project,
+            cache: record.source_parent,
+            source: record.source.id,
+            artifact: record.artifact.id,
+            logical_bytes: record.artifact.size,
+        };
+        if self.permits_removal || enrolled != *expected {
+            return Err("The selected native file no longer matches the enrolled file.".into());
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -527,7 +620,7 @@ impl Area {
     ) -> Result<Self> {
         let root = volume.join(scope);
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
-            provision(&root, &volume, practical, &SLOTS, options)?;
+            provision(&root, &volume, practical, &SLOTS, options, None)?;
         }
         Self::reopen_area(volume, &root, practical, &SLOTS, options)
     }
