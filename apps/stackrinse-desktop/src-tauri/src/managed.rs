@@ -19,6 +19,7 @@ pub(crate) fn handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
         managed_open,
         managed_scan,
         managed_plan,
+        managed_discard,
         managed_execute,
         managed_status,
         managed_cancel
@@ -30,7 +31,7 @@ pub(crate) fn shell_handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     tauri::generate_handler![
         managed_shell_recovery,
         managed_shell_review,
-        managed_shell_discard,
+        managed_discard,
         managed_execute,
         managed_status,
         managed_cancel
@@ -69,8 +70,6 @@ struct Pending {
     policy: ProtectionPolicy,
     #[cfg(feature = "managed-shell-qualification")]
     activity: u64,
-    #[cfg(feature = "managed-disposition-qualification")]
-    action: Action,
 }
 
 #[cfg(feature = "managed-shell-qualification")]
@@ -249,11 +248,7 @@ pub(crate) async fn managed_plan(
 }
 
 #[tauri::command]
-pub(crate) async fn managed_execute(
-    app: AppHandle,
-    token: String,
-    irreversible_confirmation: Option<String>,
-) -> Result<()> {
+pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()> {
     let backend = backend(&app)?;
     #[cfg(feature = "managed-shell-qualification")]
     let lease = inventory_lease(&app)?;
@@ -269,15 +264,6 @@ pub(crate) async fn managed_execute(
             return Err("Review is stale or already used.".into());
         }
         let pending = session.pending.take().expect("review token verified");
-        #[cfg(feature = "managed-disposition-qualification")]
-        if pending.action == Action::Remove
-            && irreversible_confirmation.as_deref() != Some("REMOVE")
-        {
-            return Err(
-                "Type REMOVE to confirm permanent removal and review the operation again.".into(),
-            );
-        }
-        let _ = irreversible_confirmation;
         backend.cancel.store(false, Ordering::Release);
         let desktop = app.state::<crate::Session>();
         if desktop.closing.load(Ordering::Acquire) {
@@ -411,10 +397,14 @@ fn open_shell(
         return Err("An operation is active.".into());
     }
     if session.area.is_none() {
-        let delay = cfg!(feature = "managed-disposition-qualification").then_some(30_000);
-        session.area = Area::open_shell_bound(BOUND_VOLUME, expected, options, delay)
-            .map_err(fault)?
-            .map(Arc::new);
+        session.area = Area::open_shell_bound(
+            BOUND_VOLUME,
+            expected,
+            options,
+            cfg!(feature = "managed-disposition-qualification"),
+        )
+        .map_err(fault)?
+        .map(Arc::new);
     }
     Ok(())
 }
@@ -497,16 +487,13 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
         let rows = area.view_with_options(&policy.options).map_err(fault)?;
         let plan = area.prepare_with_options(action, vec![0], &policy.options).map_err(fault)?;
         let token = Uuid::new_v4();
-        session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity,
-            #[cfg(feature = "managed-disposition-qualification")] action,
-        });
+        session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity });
         Ok(Preview { token: token.to_string(), items: rows })
     }).await
 }
 
-#[cfg(feature = "managed-shell-qualification")]
 #[tauri::command]
-fn managed_shell_discard(app: AppHandle, token: String) -> Result<()> {
+fn managed_discard(app: AppHandle, token: String) -> Result<()> {
     let token = Uuid::parse_str(&token).map_err(fault)?;
     let backend = backend(&app)?;
     let mut session = lock(&backend.session)?;

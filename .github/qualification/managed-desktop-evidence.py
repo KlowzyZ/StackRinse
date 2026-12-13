@@ -132,9 +132,9 @@ elif mode == "verify-disposition":
     assert not original.exists()
     journal = directory / "sample-a/recovery-operations.sqlite3"
     with sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True) as db:
-        held_at, = db.execute("SELECT recorded_ms FROM quarantine_clock").fetchone()
-        requested_at, = db.execute("SELECT recorded_ms FROM disposition ORDER BY seq LIMIT 1").fetchone()
-    assert requested_at - held_at >= 30_000
+        custody = db.execute("""SELECT clock.recorded_ms FROM quarantine_clock clock JOIN event
+            ON event.seq = clock.event WHERE event.op = 'cpython-bytecode' AND event.state = 'quarantined'""").fetchone()
+        assert custody and custody[0] > 0
     quarantine, removal = row["observations"]
     assert quarantine["action"] == "quarantine" and removal["action"] == "remove"
     assert abs(quarantine["freeAfter"] - quarantine["freeBefore"]) < 64 * 1024
@@ -146,7 +146,6 @@ elif mode == "verify-disposition":
         assert "(os error 5)" in row["disposition"][0][1]
         assert hashlib.sha256(vault.read_bytes()).hexdigest() == row["sha256"]
         assert removal["freeAfter"] == removal["freeBefore"]
-    row["observedRetentionMs"] = requested_at - held_at
     with (Path(sys.argv[3]) / "operation-records.json").open("x") as output:
         json.dump([row], output, indent=2)
         output.write("\n")

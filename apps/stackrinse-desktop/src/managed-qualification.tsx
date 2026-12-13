@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Archive, ClipboardCheck, ScanLine } from "lucide-react";
+import { Archive, ScanLine } from "lucide-react";
 import mark from "../src-tauri/icons/mark.svg";
 import { basename, bytes } from "./model";
 import { locationPath as displayPath } from "./scan-model";
+import { ManagedConfirmation, type ManagedAction } from "./managed-confirmation";
 import "./managed-qualification.css";
 
-type Action = "quarantine" | "restore" | "remove";
 type Item = {
   id: number;
   original: string;
@@ -18,29 +18,23 @@ type Item = {
   state: string;
   logicalBytes: number;
   allocatedBytes: number;
-  actions: Action[];
+  actions: ManagedAction[];
   steps: [string, string][];
-  observations: { action: Action; freeBefore: number; freeAfter: number }[];
+  observations: { action: ManagedAction; freeBefore: number; freeAfter: number }[];
 };
 
 type Status = {
   running: boolean;
   cancelled: boolean;
   error?: string;
-  update?: { action: Action; id: number; state: string; completed: number; refused: number; failed: number;
+  update?: { action: ManagedAction; id: number; state: string; completed: number; refused: number; failed: number;
     remaining: number; logicalBytes: number; elapsedMs: number; measurementAvailable?: boolean };
 };
 
-const labels: Record<Action, string> = {
+const labels: Record<ManagedAction, string> = {
   quarantine: "Quarantine",
   restore: "Restore",
   remove: "Permanently remove",
-};
-
-const consequences: Record<Action, string> = {
-  quarantine: "Moves each selected file into the verified vault on the same NTFS volume. Its allocation generally stays in use.",
-  restore: "Returns each selected file to its original location. An occupied destination keeps the file in quarantine.",
-  remove: "Permanently removes each selected vault file. This operation cannot be undone.",
 };
 
 const stateLabel = (state: string) => {
@@ -55,19 +49,13 @@ export function ManagedWorkbench() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [selection, setSelection] = useState<number[]>([]);
   const [scanned, setScanned] = useState(false);
-  const [review, setReview] = useState<{ action: Action; token: string; items: Item[] } | null>(null);
-  const reviewPanel = useRef<HTMLElement>(null);
+  const [review, setReview] = useState<{ action: ManagedAction; token: string; items: Item[]; opener: HTMLButtonElement } | null>(null);
   const [monitor, setMonitor] = useState(false);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  useLayoutEffect(() => {
-    if (!review) return;
-    reviewPanel.current?.focus({ preventScroll: true });
-    reviewPanel.current?.scrollIntoView({ block: "start" });
-  }, [review]);
   useEffect(() => {
     if (!monitor) return;
     let alive = true;
@@ -121,8 +109,8 @@ export function ManagedWorkbench() {
     <aside className="rail">
       <div className="brand"><img src={mark} alt="" /><div><strong>StackRinse</strong><small>Windows qualification</small></div></div>
       <nav aria-label="Managed workbench">
-        <button aria-current={screen === "scan" ? "page" : undefined} onClick={() => navigate("scan")}><ScanLine size={16} /> Managed scan</button>
-        <button aria-current={screen === "recovery" ? "page" : undefined} onClick={() => navigate("recovery")}><Archive size={16} /> Recovery Center</button>
+        <button disabled={pending} aria-current={screen === "scan" ? "page" : undefined} onClick={() => navigate("scan")}><ScanLine size={16} /> Managed scan</button>
+        <button disabled={pending} aria-current={screen === "recovery" ? "page" : undefined} onClick={() => navigate("recovery")}><Archive size={16} /> Recovery Center</button>
       </nav>
     </aside>
     <div className="workbench">
@@ -155,26 +143,20 @@ export function ManagedWorkbench() {
           {update?.measurementAvailable === false && <p>Volume free-space observation unavailable.</p>}
           {monitor && <button onClick={() => void invoke("managed_cancel").catch(reason => setError(String(reason)))}>Cancel pending items</button>}
         </section>}
-        {review && <section className="panel managedPanel" aria-label="Confirm operation" tabIndex={-1} ref={reviewPanel}>
-          <h2><ClipboardCheck size={16} /> {labels[review.action]} review</h2>
-          <p>{consequences[review.action]}</p>
-          <ul>{review.items.map(item => <li key={item.id}>
-            <code>{displayPath(review.action === "quarantine" ? item.original : item.vault)}</code>
-            {review.action === "restore" && <> → <code>{displayPath(item.original)}</code></>}
-            <span> · {bytes(item.logicalBytes)} logical · {bytes(item.allocatedBytes)} allocated at registration</span>
-          </li>)}</ul>
-          <div className="managedActions">
-            <button className={review.action === "remove" ? "managedIrreversible" : "primary"} disabled={busy} onClick={() => void perform(async () => {
+        {review && <ManagedConfirmation action={review.action} items={review.items} opener={review.opener}
+          disabled={busy} cancel={() => {
+            setReview(null);
+            void invoke("managed_discard", { token: review.token }).catch(reason => setError(String(reason)));
+          }} confirm={() => {
+            setReview(null);
+            void perform(async () => {
               await invoke("managed_execute", { token: review.token });
-              setReview(null);
               setSelection([]);
               setScanned(false);
               setStatus({ running: true, cancelled: false });
               setMonitor(true);
-            })}>Confirm {labels[review.action].toLowerCase()}</button>
-            <button disabled={busy} onClick={() => setReview(null)}>Back to selection</button>
-          </div>
-        </section>}
+            });
+          }} />}
         {available && <section className="panel managedPanel" aria-label={screen === "scan" ? "Discovered artifacts" : "Operation records"}>
           <h2>{screen === "scan" ? "Enrolled project files" : "Operation records"}</h2>
           {!available.length && <p>No committed operations.</p>}
@@ -209,9 +191,10 @@ export function ManagedWorkbench() {
           <div className="managedActions">
             {(screen === "scan" ? ["quarantine"] as const : ["restore", "remove"] as const).map(action =>
               <button className="primary" key={action} disabled={busy || !selected.length || !selected.every(item => item.actions.includes(action))}
-                onClick={() => void perform(async () => {
-                  setReview({ action, ...await invoke<{ token: string; items: Item[] }>("managed_plan", { action, selection }) });
-                })}>Review {labels[action].toLowerCase()}</button>)}
+                onClick={({ currentTarget: opener }) => void perform(async () => {
+                  const plan = await invoke<{ token: string; items: Item[] }>("managed_plan", { action, selection });
+                  setReview({ ...plan, action, opener });
+                })}>{action === "remove" ? "Review permanent removal" : `Review ${labels[action].toLowerCase()}`}</button>)}
           </div>
         </section>}
       </main>

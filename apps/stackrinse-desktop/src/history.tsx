@@ -632,7 +632,7 @@ function ConfirmRemoval({
   return (
     <dialog
       ref={dialog}
-      className="historyDialog"
+      className="confirmationDialog"
       aria-labelledby="history-confirm-title"
       aria-describedby="history-confirm-note"
       onCancel={(e) => {

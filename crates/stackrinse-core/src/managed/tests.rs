@@ -130,6 +130,69 @@ fn scanner_refuses_ancestor_and_nested_vault_and_renamed_or_corrupt_enrollment()
 
 #[test]
 #[ignore = "requires a disposable hosted NTFS VHD and CPython"]
+fn bulk_removal_has_no_wait_and_requires_each_custody_checkpoint() {
+    let area = open_case("stage11-explicit-bulk-removal");
+    assert!(area.prepare(Action::Remove, vec![0, 1]).is_err());
+    assert_eq!(
+        run(&area, approved(&area, Action::Quarantine, &[0, 1]))
+            .last()
+            .unwrap()
+            .completed,
+        2
+    );
+
+    // The timestamp documents custody. Even a future clock reading imposes no wait.
+    let db = area.members[0].journal().unwrap();
+    assert_eq!(
+        db.execute("UPDATE quarantine_clock SET recorded_ms=?", [i64::MAX])
+            .unwrap(),
+        1
+    );
+    assert!(area.prepare(Action::Remove, vec![0, 1]).is_ok());
+    assert_eq!(
+        db.execute("UPDATE quarantine_clock SET recorded_ms=?", ["invalid"])
+            .unwrap(),
+        1
+    );
+    assert!(area.prepare(Action::Remove, vec![0, 1]).is_err());
+    assert_eq!(area.view().unwrap()[0].actions, [Action::Restore]);
+    db.execute("UPDATE quarantine_clock SET recorded_ms=?", [i64::MAX])
+        .unwrap();
+
+    // Each member still needs its own committed custody record. Preparing a plan moves nothing.
+    let db = area.members[1].journal().unwrap();
+    let checkpoint: (i64, i64) = db
+        .query_row(
+            "SELECT event, recorded_ms FROM quarantine_clock",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(db.execute("DELETE FROM quarantine_clock", []).unwrap(), 1);
+    assert!(area.prepare(Action::Remove, vec![0, 1]).is_err());
+    assert_eq!(area.view().unwrap()[1].actions, [Action::Restore]);
+    for member in &area.members {
+        assert_eq!(
+            fixture::observe_slot(&member.quarantined(), &member.registration.artifact),
+            Slot::Matching
+        );
+    }
+    db.execute(
+        "INSERT INTO quarantine_clock VALUES (?, ?)",
+        [checkpoint.0, checkpoint.1],
+    )
+    .unwrap();
+    let progress = run(&area, approved(&area, Action::Remove, &[0, 1]));
+    assert_eq!(progress.last().unwrap().completed, 2);
+    assert!(area
+        .view()
+        .unwrap()
+        .iter()
+        .all(|row| row.state == "removed"));
+}
+
+#[test]
+#[ignore = "requires a disposable hosted NTFS VHD and CPython"]
 fn removal_refuses_replaced_bytes_revocation_and_unresolved_records() {
     let area = open_case("stage11-removal-refusal");
     assert_eq!(
