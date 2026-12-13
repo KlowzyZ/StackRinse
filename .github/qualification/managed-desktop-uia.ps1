@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Evidence,
-    [switch]$Shell
+    [switch]$Shell,
+    [ValidateSet('restore','remove','deny-delete')][string]$Operation = 'restore'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -120,6 +121,37 @@ function Wait-RenderedOutcome {
     } 'The workbench did not render the completed operation.' | Out-Null
 }
 
+function Set-FixtureDeleteDenial {
+    $vault = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stackrinse-stage13\.stackrinse-quarantine\sample-a'
+    if ($vault -notmatch '^[A-Z]:\\stackrinse-stage13\\\.stackrinse-quarantine\\sample-a$') {
+        throw 'Unexpected disposable vault path.'
+    }
+    $file = Join-Path $vault 'artifact.stackrinse-held'
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-Path -LiteralPath $vault -PathType Container)) { throw 'No verified disposable artifact is available.' }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    foreach ($entry in @(@{Path=$file; Right='Delete'}, @{Path=$vault; Right='DeleteSubdirectoriesAndFiles'})) {
+        $acl = Get-Acl -LiteralPath $entry.Path
+        $right = [Security.AccessControl.FileSystemRights] $entry.Right
+        $deny = [Security.AccessControl.FileSystemAccessRule]::new($sid, $right, [Security.AccessControl.AccessControlType]::Deny)
+        $acl.AddAccessRule($deny)
+        Set-Acl -LiteralPath $entry.Path -AclObject $acl
+        $after = Get-Acl -LiteralPath $entry.Path
+        if (-not ($after.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.IdentityReference -eq $sid -and $_.AccessControlType -eq 'Deny' -and (($_.FileSystemRights -band $right) -eq $right)
+        })) { throw 'The disposable delete denial did not persist.' }
+    }
+    'Verified a DELETE deny on the file and DELETE_CHILD deny on its vault directory for the actual test SID.' | Set-Content (Join-Path $evidence 'permission-test.txt')
+}
+
+function Wait-RemovalReview {
+    Wait-Ready {
+        $ready = Find-Control 'Review permanent removal' ([System.Windows.Automation.ControlType]::Button)
+        if ($ready) { return $ready }
+        Click 'Refresh managed records'
+        Start-Sleep -Milliseconds 700
+    } 'Removal did not become eligible after the persisted waiting period.' 45 | Out-Null
+}
+
 function Capture([string]$Name) {
     $bounds = $window.Current.BoundingRectangle
     if ($bounds.Width -le 0 -or $bounds.Height -le 0) { throw 'The native window has no visible capture area.' }
@@ -228,6 +260,9 @@ function Invoke-Workbench([string]$Phase) {
                 Wait-RenderedOutcome
                 Click 'Recovery Center'
                 Wait-Ready { Find-Control 'Review managed restore' ([System.Windows.Automation.ControlType]::Button) } 'The persisted quarantine was not available.' | Out-Null
+                if ($Operation -ne 'restore' -and (Find-Control 'Review permanent removal' ([System.Windows.Automation.ControlType]::Button))) {
+                    throw 'Permanent removal was available before the initial waiting period elapsed.'
+                }
                 Capture '02-installed-quarantine'
             }
             'shell-restore' {
@@ -248,6 +283,35 @@ function Invoke-Workbench([string]$Phase) {
                         Where-Object { $_.Current.Name -eq 'Managed artifact restored' } | Select-Object -First 1
                 } 'The reopened Recovery Center did not render the restoration.' | Out-Null
                 Capture '04-installed-restored-after-restart'
+            }
+            'shell-disposition' {
+                Wait-Records 'quarantined'
+                Click 'Recovery Center'
+                Wait-RemovalReview
+                Click 'Review permanent removal'
+                $field = Wait-Ready { Find-Control 'Type REMOVE to confirm permanent removal' ([System.Windows.Automation.ControlType]::Edit) } 'The irreversible phrase input is unavailable.'
+                if (Find-Control 'Confirm permanent removal' ([System.Windows.Automation.ControlType]::Button)) {
+                    throw 'Permanent removal accepted confirmation before typing the exact phrase.'
+                }
+                Capture '03-installed-irreversible-review'
+                $field.SetFocus()
+                (New-Object -ComObject WScript.Shell).SendKeys('REMOVE')
+                Click 'Confirm permanent removal'
+                if ($Operation -eq 'deny-delete') { Wait-Records 'remove_refused' }
+                else { Wait-Records 'removed' }
+                Wait-RenderedOutcome
+                Capture '04-installed-disposition-outcome'
+            }
+            'shell-disposition-verify' {
+                if ($Operation -eq 'deny-delete') { Wait-Records 'remove_refused' }
+                else { Wait-Records 'removed' }
+                Click 'Recovery Center'
+                Wait-Ready {
+                    $expected = if ($Operation -eq 'deny-delete') { 'remove refused' } else { 'Managed artifact permanently removed' }
+                    $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        Where-Object { $_.Current.Name -eq $expected } | Select-Object -First 1
+                } 'The reopened Recovery Center did not render the disposition result.' | Out-Null
+                Capture '05-installed-disposition-after-restart'
             }
             default { throw 'Unknown native qualification phase.' }
         }
@@ -272,9 +336,17 @@ function Invoke-Workbench([string]$Phase) {
 
 if ($Shell) {
     Invoke-Workbench 'shell-quarantine'
-    Invoke-Workbench 'shell-restore'
-    Invoke-Workbench 'shell-verify'
-    & $env:STACKRINSE_STAGE10_PYTHON -I -S $readEvidence $env:STACKRINSE_VHD_FIXTURE_ROOT verify-shell $evidence
+    if ($Operation -eq 'restore') {
+        Invoke-Workbench 'shell-restore'
+        Invoke-Workbench 'shell-verify'
+        $mode = 'verify-shell'
+    } else {
+        if ($Operation -eq 'deny-delete') { Set-FixtureDeleteDenial }
+        Invoke-Workbench 'shell-disposition'
+        Invoke-Workbench 'shell-disposition-verify'
+        $mode = 'verify-disposition'
+    }
+    & $env:STACKRINSE_STAGE10_PYTHON -I -S $readEvidence $env:STACKRINSE_VHD_FIXTURE_ROOT $mode $evidence $Operation
     if ($LASTEXITCODE -ne 0) { throw 'The installed workflow could not verify the persisted operation and producer evidence.' }
     return
 }

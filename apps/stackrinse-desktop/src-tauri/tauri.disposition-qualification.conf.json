@@ -1,0 +1,4 @@
+{
+  "identifier": "dev.klowzy.stackrinse.disposition-qualification",
+  "bundle": { "windows": { "nsis": { "installMode": "currentUser" } } }
+}
