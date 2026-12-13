@@ -8,11 +8,12 @@ use crate::{
 };
 use fixture::{
     byte_equal, directory, eligible_inventory, latest, missing, record, run_tool, stamp, tool,
-    verify_layout, Direction, Fixture, Id, Plan, Registration, CACHE, MAX_BYTES, READ_ACCESS,
+    verify_layout, Direction, Fixture, Id, Plan, Registration, CACHE, MAX_BYTES, OPERATION,
+    READ_ACCESS,
 };
 use native as relative;
 use native::{filesystem, identity, information, native, open, open_with_share};
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -21,7 +22,7 @@ use std::{
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -54,7 +55,7 @@ pub struct Area {
     volume: PathBuf,
     enrollment: Enrollment,
     members: Vec<Fixture>,
-    permits_removal: bool,
+    removal_delay_ms: Option<u64>,
     vault_path: PathBuf,
     _lease: File,
     _enrollment_pin: File,
@@ -120,6 +121,8 @@ pub struct Item {
     pub steps: Vec<(String, String)>,
     pub observations: Vec<Observation>,
     pub actions: Vec<Action>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removal_after_ms: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -276,10 +279,14 @@ fn provision(
         };
         fixture.journal()?.execute_batch(
             "BEGIN IMMEDIATE;
-             CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=1));
-             INSERT INTO managed_version VALUES (1);
+             CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=2));
+             INSERT INTO managed_version VALUES (2);
              CREATE TABLE observation (seq INTEGER PRIMARY KEY, action TEXT NOT NULL, before_bytes INTEGER NOT NULL, after_bytes INTEGER NOT NULL);
-             CREATE TABLE disposition (seq INTEGER PRIMARY KEY, after_event INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL);
+             CREATE TABLE disposition (seq INTEGER PRIMARY KEY, after_event INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
+               recorded_ms INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)));
+             CREATE TABLE quarantine_clock (event INTEGER PRIMARY KEY REFERENCES event(seq), recorded_ms INTEGER NOT NULL CHECK(recorded_ms > 0));
+             CREATE TRIGGER remember_quarantine AFTER INSERT ON event WHEN NEW.state='quarantined'
+             BEGIN INSERT INTO quarantine_clock VALUES (NEW.seq, CAST(unixepoch('subsec') * 1000 AS INTEGER)); END;
              COMMIT;",
         )?;
         members.push((fixture.registration, fixture.journal_id));
@@ -528,6 +535,7 @@ impl Area {
         expected_volume: &str,
         expected: Option<&ShellEvidence>,
         options: &ScanOptions,
+        removal_delay_ms: Option<u64>,
     ) -> Result<Option<Self>> {
         let volume = bound_volume(expected_volume)?;
         let root = volume.join(SHELL_AREA);
@@ -541,7 +549,7 @@ impl Area {
             }
             provision(&root, &volume, true, &SLOTS[..1], options, Some(expected))?;
         }
-        Self::reopen_area(volume, &root, true, &SLOTS[..1], options).map(Some)
+        Self::reopen_area(volume, &root, true, &SLOTS[..1], options, removal_delay_ms).map(Some)
     }
 
     pub fn shell_project(expected_volume: &str) -> Result<PathBuf> {
@@ -602,7 +610,7 @@ impl Area {
             artifact: record.artifact.id,
             logical_bytes: record.artifact.size,
         };
-        if self.permits_removal || enrolled != *expected {
+        if self.members.len() != 1 || enrolled != *expected {
             return Err("The selected native file no longer matches the enrolled file.".into());
         }
         Ok(())
@@ -623,7 +631,7 @@ impl Area {
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
             provision(&root, &volume, practical, &SLOTS, options, None)?;
         }
-        Self::reopen_area(volume, &root, practical, &SLOTS, options)
+        Self::reopen_area(volume, &root, practical, &SLOTS, options, Some(0))
     }
 
     fn reopen_area(
@@ -632,6 +640,7 @@ impl Area {
         practical: bool,
         slots: &[&str],
         options: &ScanOptions,
+        removal_delay_ms: Option<u64>,
     ) -> Result<Self> {
         let root_pin = directory(root)?;
         let root = root.canonicalize()?;
@@ -696,7 +705,7 @@ impl Area {
             volume,
             enrollment,
             members,
-            permits_removal: slots.len() == SLOTS.len(),
+            removal_delay_ms,
             vault_path,
             _lease: lease,
             _enrollment_pin: enrollment_pin,
@@ -716,7 +725,7 @@ impl Area {
         {
             return Err("The registered producer or vault identity changed.".into());
         }
-        if !self.permits_removal && !crate::vaults::Vaults::registered(self.enrollment.vault)? {
+        if self.members.len() == 1 && !crate::vaults::Vaults::registered(self.enrollment.vault)? {
             return Err("The enrolled vault is absent from the durable scanner index.".into());
         }
         for member in &self.members {
@@ -755,13 +764,39 @@ impl Area {
     }
 
     fn check_db(&self, db: &rusqlite::Connection) -> Result<()> {
-        if db.query_row("SELECT version FROM managed_version", [], |row| {
-            row.get::<_, i64>(0)
-        })? != 1
-        {
-            return Err("Unsupported managed journal version.".into());
+        match journal_version(db)? {
+            1 | 2 => Ok(()),
+            _ => Err("Unsupported managed journal version.".into()),
         }
-        Ok(())
+    }
+
+    fn removal_after(&self, db: &rusqlite::Connection) -> Result<Option<u64>> {
+        let Some(delay) = self.removal_delay_ms else {
+            return Ok(None);
+        };
+        if journal_version(db)? != 2 {
+            // Earlier journals remain restorable. There is no trusted custody timestamp.
+            return Ok(None);
+        }
+        if delay == 0 {
+            return Ok(Some(0));
+        }
+        let recorded: Option<i64> = db.query_row(
+            "SELECT recorded_ms FROM quarantine_clock WHERE event =
+               (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1)",
+            [OPERATION], |row| row.get(0),
+        ).optional()?;
+        Ok(recorded
+            .filter(|&value| value > 0)
+            .and_then(|value| u64::try_from(value).ok()?.checked_add(delay)))
+    }
+
+    fn removal_ready(&self, db: &rusqlite::Connection) -> Result<bool> {
+        Ok(self.removal_after(db)?.is_some_and(|after| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .is_ok_and(|now| now.as_millis() >= u128::from(after))
+        }))
     }
 
     pub fn view(&self) -> Result<Vec<Item>> {
@@ -777,6 +812,9 @@ impl Area {
             self.check_db(&db)?;
             let current = latest(&db)?;
             let removal = disposition(&db)?;
+            let removal_after_ms = if current.is_some_and(State::recorded_in_vault) && removal.is_none() {
+                self.removal_after(&db)?.filter(|&after| after != 0)
+            } else { None };
             let steps = db.prepare(
                 "SELECT state, detail FROM (
                     SELECT seq AS checkpoint, 0 AS kind, seq, state, detail FROM event
@@ -801,7 +839,7 @@ impl Area {
                 match (current, removal.as_deref(), member.observations()) {
                     (None, None, [Slot::Matching, Slot::Missing]) => vec![Action::Quarantine],
                     (Some(s), None | Some("remove_refused"), [Slot::Missing, Slot::Matching]) if s.recorded_in_vault() => {
-                        if !self.permits_removal || unresolved || removal.is_some() { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
+                        if unresolved || removal.is_some() || !self.removal_ready(&db)? { vec![Action::Restore] } else { vec![Action::Restore, Action::Remove] }
                     }
                     _ => Vec::new(),
                 }
@@ -815,7 +853,7 @@ impl Area {
                 producer: if member.registration.module.is_some() { "CPython 3.12.10 checked-hash bytecode reproduced from held project source" }
                     else { "App-managed CPython 3.12 checked-hash bytecode" },
                 identity: format!("{:?}", evidence.id), sha256: evidence.digest.clone(),
-                logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions })
+                logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions, removal_after_ms })
         }).collect()
     }
 
@@ -859,7 +897,7 @@ impl Area {
         mut selected: Vec<usize>,
         options: &ScanOptions,
     ) -> Result<Selection> {
-        if action == Action::Remove && !self.permits_removal {
+        if action == Action::Remove && self.removal_delay_ms.is_none() {
             return Err(
                 "Permanent removal is unavailable in the installed-app qualification.".into(),
             );
@@ -1082,7 +1120,10 @@ impl Area {
             return Err("An unresolved vault operation requires inspection.".into());
         }
         let mut db = member.journal()?;
-        if !latest(&db)?.is_some_and(State::recorded_in_vault) || disposition(&db)?.is_some() {
+        if !latest(&db)?.is_some_and(State::recorded_in_vault)
+            || disposition(&db)?.is_some()
+            || !self.removal_ready(&db)?
+        {
             return Err("A verified quarantine record is required.".into());
         }
         let live = match member.locked_pair(Direction::Restore, 0) {
@@ -1098,7 +1139,7 @@ impl Area {
         append_disposition(
             &mut db,
             "remove_intent",
-            "Separately approved. The enrolled fixture policy permits immediate removal.",
+            "Separately approved. The enrolled fixture's retention requirement was verified.",
         )?;
         after_intent();
         #[cfg(test)]
@@ -1115,6 +1156,7 @@ impl Area {
             || stamp(&live.source).ok().as_ref() != Some(&member.registration.source)
             || !matches!(missing(&self.root.join("revoked")), Ok(true))
             || !current_policy()
+            || !self.removal_ready(&db).unwrap_or(false)
             || issued.elapsed() >= std::time::Duration::from_secs(30)
             || cancel.load(Ordering::Acquire)
         {
@@ -1178,6 +1220,10 @@ impl Area {
 pub fn make_review(selection: Selection) -> Review<Selection> {
     let issued = selection.issued;
     Review::new(selection, Epoch { scan: 1, policy: 1 }, issued)
+}
+
+fn journal_version(db: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    db.query_row("SELECT version FROM managed_version", [], |row| row.get(0))
 }
 
 fn disposition(db: &rusqlite::Connection) -> Result<Option<String>> {

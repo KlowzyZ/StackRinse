@@ -5,6 +5,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 }
 $env:STACKRINSE_STAGE12_PRACTICAL = '1'
 $env:VITE_STACKRINSE_MANAGED_SHELL = '1'
+$mode = $env:STACKRINSE_DISPOSITION_TEST
+if ($mode -notin @('restore','remove','deny-delete')) { throw 'Unknown disposable operation fixture.' }
 $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
 & $env:STACKRINSE_STAGE10_PYTHON -I -S "$PSScriptRoot/managed-desktop-projects.py" $env:STACKRINSE_VHD_FIXTURE_ROOT $git
 if ($LASTEXITCODE -ne 0) { throw 'Disposable producer project setup failed.' }
@@ -15,7 +17,9 @@ Copy-Item -LiteralPath (Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage12-proj
 $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target-managed-shell'
 Push-Location 'apps/stackrinse-desktop'
 try {
-    npm run tauri -- build --target x86_64-pc-windows-msvc --features managed-shell-qualification --bundles nsis --config src-tauri/tauri.shell-qualification.conf.json -- --locked
+    $feature = if ($mode -eq 'restore') { 'managed-shell-qualification' } else { 'managed-disposition-qualification' }
+    $config = if ($mode -eq 'restore') { 'src-tauri/tauri.shell-qualification.conf.json' } else { 'src-tauri/tauri.disposition-qualification.conf.json' }
+    npm run tauri -- build --target x86_64-pc-windows-msvc --features $feature --bundles nsis --config $config -- --locked
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the optimized qualification installer.' }
 } finally { Pop-Location }
 $bundle = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release/bundle/nsis'
@@ -44,7 +48,7 @@ try {
     }
     $exe = Join-Path $destination 'stackrinse-desktop.exe'
     if ($install.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $exe)) { throw 'Qualification installer failed.' }
-    powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/managed-desktop-uia.ps1" -Executable $exe -Evidence $evidence -Shell
+    powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/managed-desktop-uia.ps1" -Executable $exe -Evidence $evidence -Shell -Operation $mode
     if ($LASTEXITCODE -ne 0) { throw 'The installed native workflow did not pass.' }
 } finally {
     $uninstaller = Join-Path $destination 'uninstall.exe'

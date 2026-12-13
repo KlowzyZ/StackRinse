@@ -20,8 +20,13 @@ concurrency:
 
 jobs:
   installed:
+    name: Installed Windows fixture (${{ matrix.operation }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        operation: [restore, remove, deny-delete]
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -49,10 +54,11 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: '1.100.1'
           STACKRINSE_STAGE10_PYTHON: ${{ steps.python.outputs.python-path }}
+          STACKRINSE_DISPOSITION_TEST: ${{ matrix.operation }}
         run: .github/qualification/disposable-ntfs-volume.ps1 -ManagedShell
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: stage13-installed-native-evidence
+          name: installed-native-evidence-${{ matrix.operation }}
           path: ${{ runner.temp }}/stage13-installed-evidence/
           retention-days: 7

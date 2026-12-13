@@ -43,6 +43,8 @@ def project(name, module, mode=py_compile.PycInvalidationMode.CHECKED_HASH, size
 
 records = []
 for name, module, size in (("sample-a", "classify", 4096), ("sample-b", "normalize", 16384)):
+    if name == "sample-a" and os.environ.get("STACKRINSE_DISPOSITION_TEST") in {"remove", "deny-delete"}:
+        size = 16384
     directory, source, artifact = project(name, module, size=size)
     records.append({
         "project": name,

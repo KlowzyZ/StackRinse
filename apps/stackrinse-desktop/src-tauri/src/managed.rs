@@ -40,7 +40,11 @@ pub(crate) fn shell_handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
 #[cfg(not(feature = "managed-shell-qualification"))]
 const IDENTIFIER: &str = "dev.klowzy.stackrinse.managed-qualification";
 #[cfg(feature = "managed-shell-qualification")]
-const IDENTIFIER: &str = "dev.klowzy.stackrinse.shell-qualification";
+const IDENTIFIER: &str = if cfg!(feature = "managed-disposition-qualification") {
+    "dev.klowzy.stackrinse.disposition-qualification"
+} else {
+    "dev.klowzy.stackrinse.shell-qualification"
+};
 
 #[derive(Default)]
 pub(crate) struct Backend {
@@ -65,6 +69,8 @@ struct Pending {
     policy: ProtectionPolicy,
     #[cfg(feature = "managed-shell-qualification")]
     activity: u64,
+    #[cfg(feature = "managed-disposition-qualification")]
+    action: Action,
 }
 
 #[cfg(feature = "managed-shell-qualification")]
@@ -243,7 +249,11 @@ pub(crate) async fn managed_plan(
 }
 
 #[tauri::command]
-pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()> {
+pub(crate) async fn managed_execute(
+    app: AppHandle,
+    token: String,
+    irreversible_confirmation: Option<String>,
+) -> Result<()> {
     let backend = backend(&app)?;
     #[cfg(feature = "managed-shell-qualification")]
     let lease = inventory_lease(&app)?;
@@ -259,6 +269,15 @@ pub(crate) async fn managed_execute(app: AppHandle, token: String) -> Result<()>
             return Err("Review is stale or already used.".into());
         }
         let pending = session.pending.take().expect("review token verified");
+        #[cfg(feature = "managed-disposition-qualification")]
+        if pending.action == Action::Remove
+            && irreversible_confirmation.as_deref() != Some("REMOVE")
+        {
+            return Err(
+                "Type REMOVE to confirm permanent removal and review the operation again.".into(),
+            );
+        }
+        let _ = irreversible_confirmation;
         backend.cancel.store(false, Ordering::Release);
         let desktop = app.state::<crate::Session>();
         if desktop.closing.load(Ordering::Acquire) {
@@ -392,7 +411,8 @@ fn open_shell(
         return Err("An operation is active.".into());
     }
     if session.area.is_none() {
-        session.area = Area::open_shell_bound(BOUND_VOLUME, expected, options)
+        let delay = cfg!(feature = "managed-disposition-qualification").then_some(30_000);
+        session.area = Area::open_shell_bound(BOUND_VOLUME, expected, options, delay)
             .map_err(fault)?
             .map(Arc::new);
     }
@@ -426,8 +446,12 @@ async fn managed_shell_recovery(app: AppHandle) -> Result<Vec<Item>> {
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum ShellReview {
-    Quarantine { candidate: std::path::PathBuf },
+    Quarantine {
+        candidate: std::path::PathBuf,
+    },
     Restore,
+    #[cfg(feature = "managed-disposition-qualification")]
+    Remove,
 }
 
 #[cfg(feature = "managed-shell-qualification")]
@@ -444,6 +468,8 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
         let policy = current_policy(&app)?;
         let (action, expected) = match request {
             ShellReview::Restore => (Action::Restore, None),
+            #[cfg(feature = "managed-disposition-qualification")]
+            ShellReview::Remove => (Action::Remove, None),
             ShellReview::Quarantine { candidate } => {
                 let scan = lock(&desktop.last_scan)?.clone().ok_or("Run a fresh folder scan.")?;
                 let project = Area::shell_project(BOUND_VOLUME).map_err(fault)?;
@@ -471,7 +497,9 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
         let rows = area.view_with_options(&policy.options).map_err(fault)?;
         let plan = area.prepare_with_options(action, vec![0], &policy.options).map_err(fault)?;
         let token = Uuid::new_v4();
-        session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity });
+        session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity,
+            #[cfg(feature = "managed-disposition-qualification")] action,
+        });
         Ok(Preview { token: token.to_string(), items: rows })
     }).await
 }
