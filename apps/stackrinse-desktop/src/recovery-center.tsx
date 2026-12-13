@@ -65,6 +65,8 @@ export function RecoveryCenter({ native, managedQualification = false }: { nativ
     return () => { current = false; };
   }, [native, revision]);
 
+  if (managedQualification && !loading && !error && !journal?.totalItems) return null;
+
   return <section className="panel recovery" aria-label="Recovery journal">
     <header className="sectionHead">
       <div><Archive /> Operation journal</div>
@@ -79,7 +81,7 @@ export function RecoveryCenter({ native, managedQualification = false }: { nativ
         </button>
       </div>
       : !journal?.totalItems ? <Empty Icon={Archive} title="No recovery operations">
-        {managedQualification ? "Managed records appear in the qualification panel below." : "This workspace has no recorded quarantine or restore operations. Cleanup and restoration are unavailable in this build."}
+        This workspace has no recorded quarantine or restore operations. Cleanup and restoration are unavailable in this build.
       </Empty>
       : <>
         <dl className="recoveryTotals">
