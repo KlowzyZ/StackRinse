@@ -1,3 +1,4 @@
+use crate::vaults::Directory;
 use crate::{policy, Cost, ScanOptions};
 use std::{
     borrow::Cow,
@@ -198,8 +199,9 @@ fn marker_present(
     marker: &str,
     options: &ScanOptions,
     volume: &fs::Metadata,
+    directory: &impl Fn(&Path) -> io::Result<Directory>,
 ) -> io::Result<bool> {
-    let _guard = crate::volumes::pin_drive_directory(artifact)?;
+    let mut guards = Vec::new();
     let mut path = artifact.to_path_buf();
     let mut parts = marker.trim_end_matches('/').split('/').peekable();
     while let Some(part) = parts.next() {
@@ -220,6 +222,12 @@ fn marker_present(
             }
         {
             return Ok(false);
+        }
+        if expect_directory {
+            match directory(&path)? {
+                Directory::Vault => return Ok(false),
+                Directory::Open(pinned) => guards.extend(pinned),
+            }
         }
     }
     Ok(true)
@@ -277,8 +285,12 @@ pub fn matched_marker(
     rule: &Rule,
     options: &ScanOptions,
     volume: &fs::Metadata,
+    directory: impl Fn(&Path) -> io::Result<Directory>,
 ) -> io::Result<Option<Cow<'static, str>>> {
-    let present = |marker| marker_present(artifact, marker, options, volume);
+    let Directory::Open(_guard) = directory(artifact)? else {
+        return Ok(None);
+    };
+    let present = |marker| marker_present(artifact, marker, options, volume, &directory);
     let matched = match rule.evidence {
         Evidence::Any(markers) => {
             let mut matched = None;

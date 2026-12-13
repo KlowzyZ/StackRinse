@@ -37,12 +37,12 @@ enum Traversal<'a> {
 impl Traversal<'_> {
     fn directory(self, path: &Path) -> io::Result<Directory> {
         match self {
-            Self::Cli(vaults) | Self::Desktop(vaults) => vaults.directory(path),
+            Self::Cli(vaults) | Self::Desktop(vaults) => vaults.chain(path),
             #[cfg(all(windows, feature = "managed-qualification"))]
             Self::Guarded(vaults, identity) => {
-                if matches!(vaults.directory(path)?, Directory::Vault) {
+                let Directory::Open(mut pinned) = vaults.chain(path)? else {
                     return Ok(Directory::Vault);
-                }
+                };
                 let file = crate::volumes::directory_handle(path)?;
                 let metadata = file.metadata()?;
                 if !metadata.is_dir() || policy::linked(&metadata) {
@@ -51,7 +51,8 @@ impl Traversal<'_> {
                 if crate::vaults::identity(&file)? == identity {
                     return Ok(Directory::Vault);
                 }
-                Ok(Directory::Open(Some(file)))
+                pinned.push(file);
+                Ok(Directory::Open(pinned))
             }
         }
     }
@@ -89,6 +90,7 @@ fn normalize_root(path: &Path, traversal: Traversal<'_>) -> Result<PathBuf, Scan
     }
     let absolute = std::path::absolute(path).map_err(|e| err(&e.to_string()))?;
     let ancestors: Vec<_> = absolute.ancestors().collect();
+    let mut guards = Vec::new();
     for ancestor in ancestors.into_iter().rev() {
         let meta = fs::symlink_metadata(ancestor).map_err(|e| err(&e.to_string()))?;
         if !meta.is_dir() || policy::linked(&meta) {
@@ -96,15 +98,16 @@ fn normalize_root(path: &Path, traversal: Traversal<'_>) -> Result<PathBuf, Scan
                 "root or ancestor is a link, reparse point, or non-directory",
             ));
         }
-        if matches!(
-            traversal
-                .directory(ancestor)
-                .map_err(|e| err(&e.to_string()))?,
-            Directory::Vault
-        ) {
-            return Err(err(
-                "the selected location is inside a StackRinse recovery vault",
-            ));
+        match traversal
+            .directory(ancestor)
+            .map_err(|e| err(&e.to_string()))?
+        {
+            Directory::Open(pinned) => guards.extend(pinned),
+            Directory::Vault => {
+                return Err(err(
+                    "the selected location is inside a StackRinse recovery vault",
+                ))
+            }
         }
     }
     let canonical = fs::canonicalize(path).map_err(|e| err(&e.to_string()))?;
@@ -119,7 +122,12 @@ fn normalize_root(path: &Path, traversal: Traversal<'_>) -> Result<PathBuf, Scan
 
 /// Validate an explicit folder without following links or accepting a whole drive.
 pub fn folder_root(path: &Path) -> Result<PathBuf, ScanError> {
-    folder_root_for(path, Traversal::Desktop(&vaults()?))
+    let vaults = vaults()?;
+    let root = folder_root_for(path, Traversal::Desktop(&vaults))?;
+    vaults
+        .confirm_current()
+        .map_err(|error| ScanError::Preferences(error.to_string()))?;
+    Ok(root)
 }
 
 fn folder_root_for(path: &Path, traversal: Traversal<'_>) -> Result<PathBuf, ScanError> {
@@ -207,7 +215,7 @@ fn measure(
     let base_meta = fs::symlink_metadata(project);
     // Open children only after checking their metadata. In particular an
     // iterator must never open a reparse-point directory before we see it.
-    let mut dirs: Vec<(usize, fs::ReadDir, Option<fs::File>)> = Vec::new();
+    let mut dirs: Vec<(usize, fs::ReadDir, Vec<fs::File>)> = Vec::new();
     let mut next = Some((path.to_path_buf(), 0usize));
     while !stopped(cancel) {
         let (entry_path, depth) = match next.take() {
@@ -337,7 +345,7 @@ fn measure(
             if policy::linked(&meta) || !meta.is_dir() || policy::other_volume(volume, &meta) {
                 return Ok(None);
             }
-            rules::matched_marker(path, rule, options, volume)
+            rules::matched_marker(path, rule, options, volume, |dir| traversal.directory(dir))
         }) {
             Ok(Some(current)) if marker.as_ref() == Some(&current) => (
                 Classification::ReviewRequired,
@@ -451,15 +459,20 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
 ) -> Result<Report, ScanError> {
-    scan_impl(
+    let vaults = vaults()?;
+    let report = scan_impl(
         roots,
         options,
         ScopeKind::Folders,
-        Traversal::Cli(&vaults()?),
+        Traversal::Cli(&vaults),
         cancel,
         progress,
         crate::volumes::drive_root,
-    )
+    )?;
+    vaults
+        .confirm_current()
+        .map_err(|error| ScanError::Preferences(error.to_string()))?;
+    Ok(report)
 }
 
 /// Scan validated workbench inputs. The CLI keeps its existing root contract.
@@ -470,15 +483,20 @@ pub fn scan_scoped(
     cancel: &AtomicBool,
     progress: impl Fn(Progress) + Sync,
 ) -> Result<Report, ScanError> {
-    scan_impl(
+    let vaults = vaults()?;
+    let report = scan_impl(
         roots,
         options,
         kind,
-        Traversal::Desktop(&vaults()?),
+        Traversal::Desktop(&vaults),
         cancel,
         progress,
         crate::volumes::drive_root,
-    )
+    )?;
+    vaults
+        .confirm_current()
+        .map_err(|error| ScanError::Preferences(error.to_string()))?;
+    Ok(report)
 }
 
 fn scan_impl(
@@ -790,7 +808,9 @@ fn scan_impl(
                                 evidence: Cow::Borrowed(""),
                             });
                         }
-                        match rules::matched_marker(artifact, rule, &options, &volume) {
+                        match rules::matched_marker(artifact, rule, &options, &volume, |dir| {
+                            traversal.directory(dir)
+                        }) {
                             Ok(marker) => marker.map(|evidence| MarkerMatch { rule, evidence }),
                             Err(error) => {
                                 warning(&mut report.warnings, error.to_string());
@@ -954,23 +974,17 @@ mod tests {
     fn enrolled_directory_stays_hidden_after_rename_and_marker_loss() {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().canonicalize().unwrap();
-        let registration = root.join("appdata");
         let projects = root.join("projects");
         let vault = projects.join(policy::VAULT_DIRECTORY);
         fixture_project(&vault.join("hidden-project"), b"private");
         fs::write(vault.join(policy::VAULT_MARKER), b"").unwrap();
-        {
-            let held = crate::volumes::directory_handle(&vault).unwrap();
-            crate::vaults::register_at(&registration, crate::vaults::identity(&held).unwrap())
-                .unwrap();
-        }
+        let registry = Vaults::fixture(&vault);
         let moved = projects.join("renamed-builds");
         fs::rename(&vault, &moved).unwrap();
         fs::remove_file(moved.join(policy::VAULT_MARKER)).unwrap();
         fixture_project(&vault.join("replacement-project"), b"untrusted replacement");
         fixture_project(&projects.join("visible-project"), b"ordinary");
 
-        let registry = Vaults::load_at(&registration).unwrap();
         let cancel = AtomicBool::new(false);
         let report_at = |root: &Path, traversal| {
             scan_impl(
