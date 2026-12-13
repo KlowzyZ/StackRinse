@@ -3,7 +3,12 @@
 mod catalog;
 mod filesystem;
 
-use crate::{policy, scanner::normalize_options, Progress, ScanError, ScanOptions};
+use crate::{
+    policy,
+    scanner::normalize_options,
+    vaults::{Directory, Vaults},
+    Progress, ScanError, ScanOptions,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -13,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use catalog::developer_locations;
+pub use catalog::{developer_locations, verified_developer_locations};
 
 /// Identity evidence for an explicitly selected local folder. Opening the
 /// directory verifies its boundary without walking its contents.
@@ -26,7 +31,7 @@ pub struct ProfileRoot {
 
 pub fn profile_root(path: &Path) -> io::Result<ProfileRoot> {
     let path = crate::folder_root(path).map_err(io::Error::other)?;
-    let local = filesystem::measurement_root(&path)?;
+    let (local, _guards) = filesystem::measurement_root(&path, &Vaults::load()?)?;
     let entry = filesystem::inspect(&local)?;
     let _guard = filesystem::Directory::open(&local, entry, true)?;
     let birth = std::fs::symlink_metadata(&local)?.created().ok();
@@ -37,7 +42,7 @@ pub fn profile_root(path: &Path) -> io::Result<ProfileRoot> {
 }
 
 pub const STORAGE_RULE_VERSION: u32 = 2;
-pub const STORAGE_TRAVERSAL_VERSION: u32 = 3;
+pub const STORAGE_TRAVERSAL_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,6 +114,8 @@ pub enum StorageError {
     Empty,
     #[error("A selected storage location changed or is unavailable. Refresh the catalog and review the location again.")]
     Changed,
+    #[error("Could not verify the recovery vault index: {0}")]
+    Registry(io::Error),
     #[error(transparent)]
     Preferences(#[from] ScanError),
 }
@@ -122,7 +129,8 @@ pub fn measure_developer_storage(
     if selected.is_empty() {
         return Err(StorageError::Empty);
     }
-    let catalog = developer_locations();
+    let vaults = Vaults::load().map_err(StorageError::Registry)?;
+    let catalog = catalog::developer_locations_with(&vaults);
     let mut locations = Vec::new();
     for key in selected {
         let location = catalog
@@ -136,12 +144,15 @@ pub fn measure_developer_storage(
             locations.push(location.clone());
         }
     }
-    measure(locations, options, cancel, progress)
+    let report = measure(locations, options, &vaults, cancel, progress)?;
+    vaults.confirm_current().map_err(StorageError::Registry)?;
+    Ok(report)
 }
 
 fn measure(
     locations: Vec<DeveloperLocation>,
     options: &ScanOptions,
+    vaults: &Vaults,
     cancel: &AtomicBool,
     mut emit: impl FnMut(Progress),
 ) -> Result<StorageReport, StorageError> {
@@ -150,7 +161,7 @@ fn measure(
     let mut locations: Vec<_> = locations
         .into_iter()
         .map(|location| {
-            let path = filesystem::measurement_root(&location.key.path);
+            let path = filesystem::measurement_root(&location.key.path, vaults);
             (location, path)
         })
         .collect();
@@ -160,12 +171,12 @@ fn measure(
         left_path
             .as_ref()
             .ok()
-            .map(|path| path.components().count())
+            .map(|(path, _)| path.components().count())
             .cmp(
                 &right_path
                     .as_ref()
                     .ok()
-                    .map(|path| path.components().count()),
+                    .map(|(path, _)| path.components().count()),
             )
             .then_with(|| left.key.id.cmp(&right.key.id))
     });
@@ -215,8 +226,10 @@ fn measure(
             }
         };
         tick(&row, false);
-        match path.and_then(|path| filesystem::inspect(&path).map(|info| (path, info))) {
-            Ok((path, info)) if info.directory => {
+        match path
+            .and_then(|(path, guards)| filesystem::inspect(&path).map(|info| (path, guards, info)))
+        {
+            Ok((path, _guards, info)) if info.directory => {
                 row.root_identity = Some(format!("{:?}", info.identity));
                 if let Some((_, _, ancestor)) = accounted.iter().find(|(root, previous, _)| {
                     previous.identity == info.identity
@@ -225,7 +238,13 @@ fn measure(
                     row.covered_by = Some(ancestor.clone());
                 } else {
                     walk(
-                        &path, info, &options, &mut links, cancel, &mut row, &mut tick,
+                        &path,
+                        info,
+                        (&options, vaults),
+                        &mut links,
+                        cancel,
+                        &mut row,
+                        &mut tick,
                     );
                     if !denied(&path, &options) {
                         accounted.push((path, info, label));
@@ -289,7 +308,7 @@ fn denied(path: &Path, options: &ScanOptions) -> bool {
 fn walk(
     root: &Path,
     root_info: filesystem::Entry,
-    options: &ScanOptions,
+    (options, vaults): (&ScanOptions, &Vaults),
     links: &mut HashSet<filesystem::Identity>,
     cancel: &AtomicBool,
     row: &mut Observation,
@@ -342,6 +361,21 @@ fn walk(
             row.incomplete += 1;
             continue;
         }
+        let _guard = if info.directory {
+            match vaults.directory(&entry_path) {
+                Ok(Directory::Open(guard)) => guard,
+                Ok(Directory::Vault) => {
+                    row.skipped += 1;
+                    continue;
+                }
+                Err(_) => {
+                    row.incomplete += 1;
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
         // Bun's root also contains registry metadata and alias trees. Only
         // regular extracted package entries reflect this catalog row.
         if row.location.key.id == "bun-packages" {
@@ -357,17 +391,6 @@ fn walk(
             }
         }
         if info.directory {
-            match policy::reserved_vault(&entry_path) {
-                Ok(true) => {
-                    row.skipped += 1;
-                    continue;
-                }
-                Err(_) => {
-                    row.incomplete += 1;
-                    continue;
-                }
-                Ok(false) => {}
-            }
             if directories.len() >= 128 {
                 row.incomplete += 1;
             } else if let Ok(entries) = filesystem::Directory::open(&entry_path, info, false) {
@@ -419,16 +442,47 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("ordinary"), b"cache").unwrap();
-        assert!(catalog::safe_directory(&vault).is_err());
+        assert!(catalog::safe_directory(&vault, &Vaults::default()).is_err());
         let report = measure(
             vec![location("fixture", &root)],
             &ScanOptions::default(),
+            &Vaults::default(),
             &AtomicBool::new(false),
             |_| {},
         )
         .unwrap();
         assert_eq!(report.unique_logical_bytes, 5);
         assert!(!report.complete);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registered_vault_is_not_probed_or_measured_as_a_bun_package() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let caches = root.join("bun-store");
+        let vault = caches.join(crate::policy::VAULT_DIRECTORY);
+        fs::create_dir_all(vault.join("builds")).unwrap();
+        fs::write(vault.join("package.json"), b"hidden package").unwrap();
+        fs::write(vault.join("builds/item"), b"private").unwrap();
+        let vaults = Vaults::fixture(&vault);
+        let alias = caches.join("hidden@1.2.3@@@1");
+        fs::rename(vault, &alias).unwrap();
+        assert!(catalog::safe_directory(&alias.join("builds"), &vaults).is_err());
+        let normal = caches.join("normal@1.2.3@@@1");
+        fs::create_dir(&normal).unwrap();
+        fs::write(normal.join("package.json"), b"{}").unwrap();
+        let report = measure(
+            vec![location("bun-packages", &caches)],
+            &ScanOptions::default(),
+            &vaults,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert!(report.complete);
+        assert_eq!(report.unique_logical_bytes, 2);
+        assert_eq!(report.observations[0].skipped, 1);
     }
 
     #[test]
@@ -455,6 +509,7 @@ mod tests {
         let report = measure(
             vec![location("bun-packages", &root)],
             &ScanOptions::default(),
+            &Vaults::default(),
             &AtomicBool::new(false),
             |_| {},
         )
@@ -488,7 +543,14 @@ mod tests {
             exclusions: vec![blocked],
             ..ScanOptions::default()
         };
-        let report = measure(selected, &options, &AtomicBool::new(false), |_| {}).unwrap();
+        let report = measure(
+            selected,
+            &options,
+            &Vaults::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
         assert!(report.complete);
         assert_eq!(report.unique_logical_bytes, 6);
         assert_eq!(report.observations[0].logical_bytes, 6);
@@ -513,6 +575,7 @@ mod tests {
         let report = measure(
             vec![location("cache", &root)],
             &ScanOptions::default(),
+            &Vaults::default(),
             &cancelled,
             |_| {
                 cancelled.store(true, Ordering::Relaxed);

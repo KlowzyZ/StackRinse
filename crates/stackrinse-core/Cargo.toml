@@ -6,7 +6,7 @@ license.workspace = true
 description = "Read-only developer artifact discovery and review policy"
 
 [features]
-managed-qualification = ["dep:rusqlite", "dep:serde_json", "dep:sha2", "dep:tempfile", "windows-sys/Wdk_Storage_FileSystem", "windows-sys/Win32_System_Threading"]
+managed-qualification = ["dep:rusqlite", "dep:serde_json", "dep:sha2", "dep:tempfile", "windows-sys/Wdk_Storage_FileSystem", "windows-sys/Win32_Security", "windows-sys/Win32_System_Threading"]
 
 [dependencies]
 rayon = "1.10"
@@ -17,7 +17,7 @@ thiserror = "2"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_SystemInformation", "Win32_System_WindowsProgramming", "Win32_System_Registry"] }
 
 [target.'cfg(windows)'.dependencies.rusqlite]
 version = "0.43"

@@ -1,7 +1,7 @@
 //! Terminal entry points for the shared, read-only storage engine.
 use clap::{ArgAction, Args, Parser, Subcommand};
 use serde::Serialize;
-use stackrinse_core::storage::{developer_locations, measure_developer_storage};
+use stackrinse_core::storage::{measure_developer_storage, verified_developer_locations};
 use stackrinse_core::{dry_run, scan, Classification, Cost, Report, ScanOptions};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
@@ -272,7 +272,7 @@ fn storage_inventory(
     exclude: &[PathBuf],
     insights: bool,
 ) -> io::Result<u8> {
-    let locations = developer_locations();
+    let locations = verified_developer_locations()?;
     let mut out = BufWriter::new(io::stdout().lock());
     if ids.is_empty() {
         if cli.json {

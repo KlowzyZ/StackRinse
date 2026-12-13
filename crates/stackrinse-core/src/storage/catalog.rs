@@ -1,4 +1,5 @@
 use super::{DeveloperLocation, StorageClass, StorageKey};
+use crate::vaults::{Directory, Vaults};
 use std::{
     env,
     ffi::OsString,
@@ -41,9 +42,9 @@ struct Section {
 }
 
 impl Section {
-    fn locate(&self, base: &LocationInput) -> Option<DeveloperLocation> {
+    fn locate(&self, base: &LocationInput, vaults: &Vaults) -> Option<DeveloperLocation> {
         let path = base.path.join(self.path);
-        if safe_directory(&path).is_err() {
+        if safe_directory(&path, vaults).is_err() {
             return None;
         }
         Some(DeveloperLocation {
@@ -79,12 +80,24 @@ const fn section(
 }
 
 pub fn developer_locations() -> Vec<DeveloperLocation> {
-    discover(&|key| env::var_os(key), env::home_dir())
+    verified_developer_locations().unwrap_or_default()
+}
+
+pub fn verified_developer_locations() -> io::Result<Vec<DeveloperLocation>> {
+    let vaults = Vaults::load()?;
+    let locations = developer_locations_with(&vaults);
+    vaults.confirm_current()?;
+    Ok(locations)
+}
+
+pub(super) fn developer_locations_with(vaults: &Vaults) -> Vec<DeveloperLocation> {
+    discover(&|key| env::var_os(key), env::home_dir(), vaults)
 }
 
 fn discover(
     read: &impl Fn(&str) -> Option<OsString>,
     home: Option<PathBuf>,
+    vaults: &Vaults,
 ) -> Vec<DeveloperLocation> {
     use StorageClass::{Sdk, SharedCache, SharedDependencies, Toolchain};
     let home = home.filter(|path| path.is_absolute());
@@ -277,10 +290,10 @@ fn discover(
             continue;
         };
         for section in sections {
-            let Some(mut location) = section.locate(&base) else {
+            let Some(mut location) = section.locate(&base, vaults) else {
                 continue;
             };
-            if !has_evidence(&location) {
+            if !has_evidence(&location, vaults) {
                 continue;
             }
             if section.tool == "pnpm"
@@ -333,17 +346,25 @@ pub(super) fn bun_package(path: &Path) -> bool {
             .is_ok_and(|meta| meta.is_file() && !crate::policy::linked(&meta))
 }
 
-fn has_evidence(location: &DeveloperLocation) -> bool {
+fn has_evidence(location: &DeveloperLocation, vaults: &Vaults) -> bool {
     let path = &location.key.path;
+    let Ok(_root) = safe_directory(path, vaults) else {
+        return false;
+    };
     let regular = |path: &Path| {
         fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !crate::policy::linked(&meta))
     };
     let any_child = |predicate: &dyn Fn(&Path) -> bool| {
         fs::read_dir(path).is_ok_and(|entries| {
             entries.take(128).filter_map(Result::ok).any(|entry| {
-                entry.file_type().is_ok_and(|kind| kind.is_dir())
-                    && safe_directory(&entry.path()).is_ok()
-                    && predicate(&entry.path())
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    return false;
+                }
+                let child = entry.path();
+                let Ok(_guard) = safe_directory(&child, vaults) else {
+                    return false;
+                };
+                predicate(&child)
             })
         })
     };
@@ -353,21 +374,28 @@ fn has_evidence(location: &DeveloperLocation) -> bool {
                 || (bun_scope(child)
                     && fs::read_dir(child).is_ok_and(|entries| {
                         entries.take(128).filter_map(Result::ok).any(|entry| {
-                            entry.file_type().is_ok_and(|kind| kind.is_dir())
-                                && safe_directory(&entry.path()).is_ok()
-                                && bun_package(&entry.path())
+                            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                                return false;
+                            }
+                            let package = entry.path();
+                            let Ok(_guard) = safe_directory(&package, vaults) else {
+                                return false;
+                            };
+                            bun_package(&package)
                         })
                     }))
         }),
-        "npm-content" => safe_directory(&path.join("sha512")).is_ok(),
+        "npm-content" => safe_directory(&path.join("sha512"), vaults).is_ok(),
         "go-build" => regular(&path.join("README")) && regular(&path.join("trim.txt")),
         "rustup-toolchains" => any_child(&|child| {
-            safe_directory(&child.join("bin")).is_ok()
-                && regular(&child.join(if cfg!(windows) {
-                    "bin/rustc.exe"
-                } else {
-                    "bin/rustc"
-                }))
+            let Ok(_bin) = safe_directory(&child.join("bin"), vaults) else {
+                return false;
+            };
+            regular(&child.join(if cfg!(windows) {
+                "bin/rustc.exe"
+            } else {
+                "bin/rustc"
+            }))
         }),
         "android-platforms" => any_child(&|child| {
             regular(&child.join("source.properties")) && regular(&child.join("android.jar"))
@@ -382,7 +410,7 @@ fn has_evidence(location: &DeveloperLocation) -> bool {
 
 /// Inspect ancestors before probing a child. This catalog accepts only local
 /// absolute folder paths and does not resolve links into another namespace.
-pub(super) fn safe_directory(path: &Path) -> io::Result<()> {
+pub(super) fn safe_directory(path: &Path, vaults: &Vaults) -> io::Result<Vec<fs::File>> {
     if !path.is_absolute()
         || path.parent().is_none()
         || path.to_str().is_none()
@@ -418,6 +446,7 @@ pub(super) fn safe_directory(path: &Path) -> io::Result<()> {
         }
     }
     let ancestors: Vec<_> = path.ancestors().collect();
+    let mut guards = Vec::new();
     for ancestor in ancestors.into_iter().rev() {
         let metadata = fs::symlink_metadata(ancestor)?;
         if !metadata.is_dir() || crate::policy::linked(&metadata) {
@@ -425,13 +454,16 @@ pub(super) fn safe_directory(path: &Path) -> io::Result<()> {
                 "Storage location contains a link or non-directory",
             ));
         }
-        if crate::policy::reserved_vault(ancestor)? {
-            return Err(io::Error::other(
-                "Storage location is inside a StackRinse recovery vault",
-            ));
+        match vaults.directory(ancestor)? {
+            Directory::Open(guard) => guards.extend(guard),
+            Directory::Vault => {
+                return Err(io::Error::other(
+                    "Storage location is inside a StackRinse recovery vault",
+                ))
+            }
         }
     }
-    Ok(())
+    Ok(guards)
 }
 
 #[cfg(test)]
@@ -472,7 +504,7 @@ mod tests {
             };
             Some(root.join(directory).into_os_string())
         };
-        let found = discover(&resolve_test, None);
+        let found = discover(&resolve_test, None, &Vaults::default());
         assert_eq!(
             found
                 .iter()
@@ -499,6 +531,6 @@ mod tests {
         std::os::unix::fs::symlink(root.join("actual"), root.join("link")).unwrap();
         let read =
             |key: &str| (key == "npm_config_cache").then(|| root.join("link").into_os_string());
-        assert!(discover(&read, None).is_empty());
+        assert!(discover(&read, None, &Vaults::default()).is_empty());
     }
 }

@@ -18,14 +18,18 @@ pub(super) struct Entry {
     pub link_count: u64,
 }
 
-pub(super) fn measurement_root(path: &Path) -> io::Result<PathBuf> {
-    super::catalog::safe_directory(path)?;
+pub(super) fn measurement_root(
+    path: &Path,
+    vaults: &crate::vaults::Vaults,
+) -> io::Result<(PathBuf, Vec<fs::File>)> {
+    let guards = super::catalog::safe_directory(path, vaults)?;
     let root = std::fs::canonicalize(path)?;
     #[cfg(windows)]
     return crate::volumes::guid_path(&root)
+        .map(|root| (root, guards))
         .ok_or_else(|| io::Error::other("No local volume identity"));
     #[cfg(not(windows))]
-    Ok(root)
+    Ok((root, guards))
 }
 
 pub(super) struct Directory {
