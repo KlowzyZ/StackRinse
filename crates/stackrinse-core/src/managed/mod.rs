@@ -8,7 +8,8 @@ use crate::{
 };
 use fixture::{
     byte_equal, directory, eligible_inventory, latest, missing, record, run_tool, stamp, tool,
-    verify_layout, Direction, Fixture, Id, Plan, Registration, CACHE, MAX_BYTES, READ_ACCESS,
+    verify_layout, Direction, Fixture, Id, Plan, Registration, CACHE, MAX_BYTES, OPERATION,
+    READ_ACCESS,
 };
 use native as relative;
 use native::{filesystem, identity, information, native, open, open_with_share};
@@ -278,8 +279,8 @@ fn provision(
         };
         fixture.journal()?.execute_batch(
             "BEGIN IMMEDIATE;
-             CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=1));
-             INSERT INTO managed_version VALUES (1);
+             CREATE TABLE managed_version (version INTEGER NOT NULL CHECK(version=2));
+             INSERT INTO managed_version VALUES (2);
              CREATE TABLE observation (seq INTEGER PRIMARY KEY, action TEXT NOT NULL, before_bytes INTEGER NOT NULL, after_bytes INTEGER NOT NULL);
              CREATE TABLE disposition (seq INTEGER PRIMARY KEY, after_event INTEGER NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
                recorded_ms INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)));
@@ -763,26 +764,27 @@ impl Area {
     }
 
     fn check_db(&self, db: &rusqlite::Connection) -> Result<()> {
-        if db.query_row("SELECT version FROM managed_version", [], |row| {
-            row.get::<_, i64>(0)
-        })? != 1
-        {
-            return Err("Unsupported managed journal version.".into());
+        match journal_version(db)? {
+            1 | 2 => Ok(()),
+            _ => Err("Unsupported managed journal version.".into()),
         }
-        Ok(())
     }
 
     fn removal_after(&self, db: &rusqlite::Connection) -> Result<Option<u64>> {
         let Some(delay) = self.removal_delay_ms else {
             return Ok(None);
         };
+        if journal_version(db)? != 2 {
+            // Earlier journals remain restorable. There is no trusted custody timestamp.
+            return Ok(None);
+        }
         if delay == 0 {
             return Ok(Some(0));
         }
         let recorded: Option<u64> = db.query_row(
-            "SELECT clock.recorded_ms FROM quarantine_clock clock
-             JOIN event ON event.seq=clock.event WHERE event.state='quarantined' ORDER BY event.seq DESC LIMIT 1",
-            [], |row| row.get(0),
+            "SELECT recorded_ms FROM quarantine_clock WHERE event =
+               (SELECT seq FROM event WHERE op=? AND state='quarantined' ORDER BY seq DESC LIMIT 1)",
+            [OPERATION], |row| row.get(0),
         ).optional()?;
         Ok(recorded.and_then(|value| value.checked_add(delay)))
     }
@@ -1216,6 +1218,10 @@ impl Area {
 pub fn make_review(selection: Selection) -> Review<Selection> {
     let issued = selection.issued;
     Review::new(selection, Epoch { scan: 1, policy: 1 }, issued)
+}
+
+fn journal_version(db: &rusqlite::Connection) -> rusqlite::Result<i64> {
+    db.query_row("SELECT version FROM managed_version", [], |row| row.get(0))
 }
 
 fn disposition(db: &rusqlite::Connection) -> Result<Option<String>> {

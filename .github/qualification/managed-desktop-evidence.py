@@ -126,6 +126,8 @@ elif mode == "verify-disposition":
         assert str(source) == record["source"] and not (project / "unexpected-import").exists()
         assert hashlib.sha256(source.read_bytes()).hexdigest() == record["sourceSha256"]
     original = volume / "stage12-projects/sample-a/__pycache__/classify.cpython-312.pyc"
+    untouched = volume / "stage12-projects/sample-b/__pycache__/normalize.cpython-312.pyc"
+    assert hashlib.sha256(untouched.read_bytes()).hexdigest() == other["sha256"]
     vault = directory / ".stackrinse-quarantine/sample-a/artifact.stackrinse-held"
     assert not original.exists()
     journal = directory / "sample-a/recovery-operations.sqlite3"
@@ -141,6 +143,7 @@ elif mode == "verify-disposition":
         assert not vault.exists() and removal["freeAfter"] > removal["freeBefore"]
     else:
         assert [state for state, _ in row["disposition"]] == ["remove_refused"]
+        assert "(os error 5)" in row["disposition"][0][1]
         assert hashlib.sha256(vault.read_bytes()).hexdigest() == row["sha256"]
         assert removal["freeAfter"] == removal["freeBefore"]
     row["observedRetentionMs"] = requested_at - held_at

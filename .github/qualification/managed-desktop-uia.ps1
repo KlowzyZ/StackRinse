@@ -126,6 +126,11 @@ function Set-FixtureDeleteDenial {
     if ($vault -notmatch '^[A-Z]:\\stackrinse-stage13\\\.stackrinse-quarantine\\sample-a$') {
         throw 'Unexpected disposable vault path.'
     }
+    $volume = Get-Volume -DriveLetter ($vault.Substring(0, 1))
+    if ($volume.Path -ne $env:STACKRINSE_STAGE11_BOUND_VOLUME -or
+        $volume.FileSystem -ne 'NTFS' -or $volume.FileSystemLabel -ne 'StackRinse fixture') {
+        throw 'The disposable drive no longer matches the qualification binding.'
+    }
     $file = Join-Path $vault 'artifact.stackrinse-held'
     if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or -not (Test-Path -LiteralPath $vault -PathType Container)) { throw 'No verified disposable artifact is available.' }
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -295,7 +300,13 @@ function Invoke-Workbench([string]$Phase) {
                 }
                 Capture '03-installed-irreversible-review'
                 $field.SetFocus()
-                (New-Object -ComObject WScript.Shell).SendKeys('REMOVE')
+                $keys = New-Object -ComObject WScript.Shell
+                $keys.SendKeys('REFUSE')
+                if ((Find-Control 'Confirm permanent removal' ([System.Windows.Automation.ControlType]::Button))) {
+                    throw 'Permanent removal accepted the wrong confirmation phrase.'
+                }
+                $field.SetFocus()
+                $keys.SendKeys('^aREMOVE')
                 Click 'Confirm permanent removal'
                 if ($Operation -eq 'deny-delete') { Wait-Records 'remove_refused' }
                 else { Wait-Records 'removed' }
