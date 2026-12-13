@@ -670,7 +670,7 @@ function App() {
           </div>
           <span className="local">
             <ShieldCheck size={14} />
-            Local · Read-only
+            {managedShell ? "Local · Windows qualification" : "Local · Read-only"}
           </span>
         </header>
         <main id="main-content" ref={main}>
@@ -1046,7 +1046,7 @@ function App() {
             Clean builds. Keep code.
           </span>
           <span>
-            StackRinse {version}{managedShell ? " · Windows qualification" : ""}
+            StackRinse {version}
           </span>
         </footer>
       </div>

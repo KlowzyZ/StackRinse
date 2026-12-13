@@ -42,6 +42,7 @@ jobs:
         with:
           shared-key: installed-shell-qualification
           cache-directories: target-managed-shell
+          cache-on-failure: true
       - run: npm ci --prefix apps/stackrinse-desktop
       - name: Install and run the optimized app on the disposable NTFS fixture
         shell: pwsh

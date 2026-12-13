@@ -12,10 +12,19 @@ public static class StackRinseQualificationToken {
     [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token, int kind, IntPtr info, uint length, out uint needed);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flag, uint x, uint y, uint data, UIntPtr extra);
 
     public static bool Focus(IntPtr window) {
         if (GetForegroundWindow() != window) SetForegroundWindow(window);
         return window != IntPtr.Zero && GetForegroundWindow() == window;
+    }
+
+    public static bool Click(IntPtr window, int x, int y) {
+        if (!Focus(window) || !SetCursorPos(x, y)) return false;
+        mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+        return true;
     }
 
     public static object Inspect(int pid) {

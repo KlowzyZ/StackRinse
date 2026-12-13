@@ -34,9 +34,16 @@ function Find-Control([string]$Name, $Type) {
     } | Select-Object -First 1
 }
 
-function Click([string]$Name) {
-    $button = Wait-Ready { Find-Control $Name ([System.Windows.Automation.ControlType]::Button) } "Missing enabled '$Name' button."
-    Write-Host "Invoke '$Name'."
+function Invoke-Control($button, [string]$Name) {
+    Write-Host "Activate '$Name'."
+    if ($Shell) {
+        $button.SetFocus()
+        $point = [System.Windows.Point]::new()
+        if ($button.TryGetClickablePoint([ref]$point) -and
+            [StackRinseQualificationToken]::Click([IntPtr]$window.Current.NativeWindowHandle, [int]$point.X, [int]$point.Y)) {
+            return
+        }
+    }
     $pattern = $null
     if ($button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         $pattern.Invoke()
@@ -45,6 +52,11 @@ function Click([string]$Name) {
         $button.SetFocus()
         [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     } else { throw "'$Name' does not expose an invocation pattern." }
+}
+
+function Click([string]$Name) {
+    $button = Wait-Ready { Find-Control $Name ([System.Windows.Automation.ControlType]::Button) } "Missing enabled '$Name' button."
+    Invoke-Control $button $Name
 }
 
 function Select-Sample([int]$Number) {
@@ -198,7 +210,7 @@ function Invoke-Workbench([string]$Phase) {
                             $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
                         Select-Object -First 1
                 } 'The scan did not report the selected project.'
-                $row.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Invoke-Control $row 'sample-a project'
                 Click 'Select for review'
                 Click 'Review selection'
                 Click 'Enroll and review quarantine'
