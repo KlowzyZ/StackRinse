@@ -1,6 +1,8 @@
 //! Windows-only internal qualification. Public inputs are operations and fixed item ordinals.
 mod fixture;
 mod native;
+#[cfg(feature = "managed-preview")]
+mod preview;
 
 use crate::{
     recovery::{reconcile, Approved, Epoch, Review, Slot, State},
@@ -56,6 +58,8 @@ pub struct Area {
     enrollment: Enrollment,
     members: Vec<Fixture>,
     allow_removal: bool,
+    registered_vault: bool,
+    packaged_fixture: bool,
     vault_path: PathBuf,
     _lease: File,
     _enrollment_pin: File,
@@ -242,6 +246,7 @@ fn provision(
     slots: &[&str],
     options: &ScanOptions,
     expected: Option<&ShellEvidence>,
+    packaged: Option<(&Path, &[u8], &[u8])>,
 ) -> Result<()> {
     fs::create_dir(root)?;
     let root_pin = directory(root)?;
@@ -268,9 +273,15 @@ fn provision(
             Fixture::enroll_project(
                 folder,
                 vault.join(slot),
-                volume.join(PRACTICAL_PROJECTS).join(slot),
+                packaged
+                    .map_or_else(
+                        || volume.join(PRACTICAL_PROJECTS),
+                        |(projects, _, _)| projects.to_owned(),
+                    )
+                    .join(slot),
                 options,
                 expected,
+                packaged.map(|(_, source, bytecode)| (source, bytecode)),
             )?
         } else {
             Fixture::provision(folder, vault.join(slot), None, &source(id))?
@@ -304,7 +315,7 @@ fn provision(
     serde_json::to_writer(&mut file, &enrollment)?;
     file.flush()?;
     file.sync_all()?;
-    if expected.is_some() {
+    if expected.is_some() || packaged.is_some() {
         // The installed fixture proves the same durable exclusion consumed by
         // the ordinary scanner, automation, Developer Storage and the CLI.
         crate::vaults::register_disposable_vault(vault_pin.leaf())?;
@@ -382,6 +393,43 @@ fn permit_project(path: &Path, cache: &Path, options: &ScanOptions) -> Result<()
     Ok(())
 }
 
+// Compile a snapshot in private scratch, never import or run project code.
+fn compile_witness(
+    root: &Path,
+    source_path: &Path,
+    source: &File,
+    source_size: u64,
+) -> Result<Vec<u8>> {
+    let scratch = tempfile::tempdir_in(root)?;
+    let snapshot = scratch.path().join("source.py");
+    let witness_path = scratch.path().join("witness.pyc");
+    let mut reader = source;
+    reader.seek(SeekFrom::Start(0))?;
+    let mut copy = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&snapshot)?;
+    if io::copy(&mut reader.take(MAX_BYTES + 1), &mut copy)? != source_size {
+        return Err("The held project source changed while taking the witness snapshot.".into());
+    }
+    drop(copy);
+    let filename = source_path
+        .to_str()
+        .ok_or("The source path is not representable.")?;
+    let filename = filename.strip_prefix(r"\\?\").unwrap_or(filename);
+    run_tool(
+        tool("STACKRINSE_STAGE10_PYTHON", scratch.path())?
+            .args(["-I", "-S", "-B", "-c", include_str!("project_witness.py")])
+            .arg(&snapshot)
+            .arg(&witness_path)
+            .arg(filename),
+    )?;
+    let witness = open(&witness_path, false, READ_ACCESS)?;
+    let mut bytes = Vec::new();
+    (&witness).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 impl Fixture {
     pub(super) fn enroll_project(
         root: PathBuf,
@@ -389,6 +437,7 @@ impl Fixture {
         project: PathBuf,
         options: &ScanOptions,
         expected: Option<&ShellEvidence>,
+        packaged: Option<(&[u8], &[u8])>,
     ) -> Result<Self> {
         let root_pin = directory(&root)?;
         // Validate the original spelling before canonicalizing it.
@@ -428,36 +477,21 @@ impl Fixture {
         let cancel = AtomicBool::new(false);
         eligible_inventory(&project, &cache, artifact_stamp.size, options, &cancel)?;
 
-        // Compile a snapshot in private scratch, never import or run project code.
-        let scratch = tempfile::tempdir_in(&root)?;
-        let snapshot = scratch.path().join("source.py");
-        let witness_path = scratch.path().join("witness.pyc");
-        let mut reader = &source;
-        reader.seek(SeekFrom::Start(0))?;
-        let mut copy = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&snapshot)?;
-        if io::copy(&mut reader.take(MAX_BYTES + 1), &mut copy)? != source_stamp.size {
-            return Err(
-                "The held project source changed while taking the witness snapshot.".into(),
-            );
-        }
-        drop(copy);
-        let filename = source_path
-            .to_str()
-            .ok_or("The source path is not representable.")?;
-        let filename = filename.strip_prefix(r"\\?\").unwrap_or(filename);
-        run_tool(
-            tool("STACKRINSE_STAGE10_PYTHON", scratch.path())?
-                .args(["-I", "-S", "-B", "-c", include_str!("project_witness.py")])
-                .arg(&snapshot)
-                .arg(&witness_path)
-                .arg(filename),
-        )?;
-        let witness = open(&witness_path, false, READ_ACCESS)?;
-        let mut bytes = Vec::new();
-        (&witness).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        let bytes = if let Some((expected_source, witness)) = packaged {
+            if !byte_equal(&source, expected_source)? {
+                return Err(
+                    "The example source no longer matches the packaged CPython input.".into(),
+                );
+            }
+            std::borrow::Cow::Borrowed(witness)
+        } else {
+            std::borrow::Cow::Owned(compile_witness(
+                &root,
+                &source_path,
+                &source,
+                source_stamp.size,
+            )?)
+        };
         if bytes.len() as u64 > MAX_BYTES
             || bytes.get(4..8) != Some(&[3, 0, 0, 0])
             || !byte_equal(&artifact, &bytes)?
@@ -545,9 +579,26 @@ impl Area {
             if Self::shell_evidence(expected_volume, &picked, options)? != *expected {
                 return Err("The project or bytecode changed after folder selection. Choose it again and rescan.".into());
             }
-            provision(&root, &volume, true, &SLOTS[..1], options, Some(expected))?;
+            provision(
+                &root,
+                &volume,
+                true,
+                &SLOTS[..1],
+                options,
+                Some(expected),
+                None,
+            )?;
         }
-        Self::reopen_area(volume, &root, true, &SLOTS[..1], options, allow_removal).map(Some)
+        Self::reopen_area(
+            volume,
+            &root,
+            true,
+            &SLOTS[..1],
+            options,
+            allow_removal,
+            None,
+        )
+        .map(Some)
     }
 
     pub fn shell_project(expected_volume: &str) -> Result<PathBuf> {
@@ -566,7 +617,16 @@ impl Area {
         let allowed = bound_volume(expected_volume)?
             .join(PRACTICAL_PROJECTS)
             .join(SLOTS[0]);
-        let canonical = Self::shell_project(expected_volume)?;
+        Self::project_evidence(&allowed, picked, options)
+    }
+
+    fn project_evidence(
+        allowed: &Path,
+        picked: &Path,
+        options: &ScanOptions,
+    ) -> Result<ShellEvidence> {
+        let _allowed = directory(allowed)?;
+        let canonical = allowed.canonicalize()?;
         if picked != allowed && picked != canonical {
             return Err("The chosen folder is outside the bound qualification project.".into());
         }
@@ -599,8 +659,12 @@ impl Area {
         ShellEvidence::capture(project_pin.leaf(), cache_pin.leaf(), &source, &artifact)
     }
 
-    pub fn check_shell_evidence(&self, expected: &ShellEvidence) -> Result<()> {
-        let record = &self.members[0].registration;
+    pub fn check_shell_evidence(&self, index: usize, expected: &ShellEvidence) -> Result<()> {
+        let record = &self
+            .members
+            .get(index)
+            .ok_or("Unknown enrolled item.")?
+            .registration;
         let enrolled = ShellEvidence {
             project: record.project,
             cache: record.source_parent,
@@ -608,7 +672,7 @@ impl Area {
             artifact: record.artifact.id,
             logical_bytes: record.artifact.size,
         };
-        if self.members.len() != 1 || enrolled != *expected {
+        if enrolled != *expected {
             return Err("The selected native file no longer matches the enrolled file.".into());
         }
         Ok(())
@@ -627,9 +691,9 @@ impl Area {
     ) -> Result<Self> {
         let root = volume.join(scope);
         if missing(&root)? && std::env::var("STACKRINSE_STAGE11_INITIALIZE").as_deref() == Ok("1") {
-            provision(&root, &volume, practical, &SLOTS, options, None)?;
+            provision(&root, &volume, practical, &SLOTS, options, None, None)?;
         }
-        Self::reopen_area(volume, &root, practical, &SLOTS, options, true)
+        Self::reopen_area(volume, &root, practical, &SLOTS, options, true, None)
     }
 
     fn reopen_area(
@@ -639,6 +703,7 @@ impl Area {
         slots: &[&str],
         options: &ScanOptions,
         allow_removal: bool,
+        projects: Option<&Path>,
     ) -> Result<Self> {
         let root_pin = directory(root)?;
         let root = root.canonicalize()?;
@@ -668,7 +733,9 @@ impl Area {
                 );
             }
             let project = if practical {
-                let path = volume.join(PRACTICAL_PROJECTS).join(slot);
+                let path = projects
+                    .map_or_else(|| volume.join(PRACTICAL_PROJECTS), Path::to_owned)
+                    .join(slot);
                 directory(&path)?;
                 path.canonicalize()?
             } else {
@@ -704,6 +771,8 @@ impl Area {
             enrollment,
             members,
             allow_removal,
+            registered_vault: slots.len() == 1 || projects.is_some(),
+            packaged_fixture: projects.is_some(),
             vault_path,
             _lease: lease,
             _enrollment_pin: enrollment_pin,
@@ -723,7 +792,7 @@ impl Area {
         {
             return Err("The registered producer or vault identity changed.".into());
         }
-        if self.members.len() == 1 && !crate::vaults::Vaults::registered(self.enrollment.vault)? {
+        if self.registered_vault && !crate::vaults::Vaults::registered(self.enrollment.vault)? {
             return Err("The enrolled vault is absent from the durable scanner index.".into());
         }
         for member in &self.members {
@@ -829,7 +898,8 @@ impl Area {
             Ok(Item { id, original: member.original(), vault: member.quarantined(), state, steps, observations,
                 refusal: blocked.or_else(|| (actions.is_empty() && (current.is_none() || current.is_some_and(State::recorded_in_vault)) && removal.is_none())
                     .then(|| "The current file or destination does not match the recorded evidence.".into())),
-                producer: if member.registration.module.is_some() { "CPython 3.12.10 checked-hash bytecode reproduced from held project source" }
+                producer: if self.packaged_fixture { "Packaged fixture compiled with CPython 3.12.10 in checked-hash mode" }
+                    else if member.registration.module.is_some() { "CPython 3.12.10 checked-hash bytecode reproduced from held project source" }
                     else { "App-managed CPython 3.12 checked-hash bytecode" },
                 identity: format!("{:?}", evidence.id), sha256: evidence.digest.clone(),
                 logical_bytes: evidence.size, allocated_bytes: member.registration.allocation_at_registration, actions })

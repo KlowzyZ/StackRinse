@@ -29,6 +29,8 @@ pub(crate) fn handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
 #[cfg(feature = "managed-shell-qualification")]
 pub(crate) fn shell_handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     tauri::generate_handler![
+        #[cfg(feature = "managed-preview")]
+        managed_preview_prepare,
         managed_shell_recovery,
         managed_shell_review,
         managed_discard,
@@ -41,7 +43,9 @@ pub(crate) fn shell_handler() -> fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
 #[cfg(not(feature = "managed-shell-qualification"))]
 const IDENTIFIER: &str = "dev.klowzy.stackrinse.managed-qualification";
 #[cfg(feature = "managed-shell-qualification")]
-const IDENTIFIER: &str = if cfg!(feature = "managed-disposition-qualification") {
+const IDENTIFIER: &str = if cfg!(feature = "managed-preview") {
+    "dev.klowzy.stackrinse.experimental-preview"
+} else if cfg!(feature = "managed-disposition-qualification") {
     "dev.klowzy.stackrinse.disposition-qualification"
 } else {
     "dev.klowzy.stackrinse.shell-qualification"
@@ -341,7 +345,16 @@ pub(crate) fn record_picker(app: &AppHandle, paths: &[std::path::PathBuf]) -> Re
     *lock(&backend.picker)? = match paths {
         [path] => current_policy(app)
             .ok()
-            .and_then(|policy| Area::shell_evidence(BOUND_VOLUME, path, &policy.options).ok())
+            .and_then(|policy| {
+                #[cfg(feature = "managed-preview")]
+                {
+                    Area::preview_evidence(&preview_profile(app).ok()?, path, &policy.options).ok()
+                }
+                #[cfg(not(feature = "managed-preview"))]
+                {
+                    Area::shell_evidence(BOUND_VOLUME, path, &policy.options).ok()
+                }
+            })
             .map(|evidence| PickerReceipt {
                 path: path.clone(),
                 at: std::time::Instant::now(),
@@ -377,8 +390,44 @@ impl Backend {
     }
 }
 
-#[cfg(feature = "managed-shell-qualification")]
+#[cfg(all(
+    feature = "managed-shell-qualification",
+    not(feature = "managed-preview")
+))]
 const BOUND_VOLUME: &str = env!("STACKRINSE_STAGE11_BOUND_VOLUME");
+
+#[cfg(feature = "managed-preview")]
+fn preview_profile(app: &AppHandle) -> Result<std::path::PathBuf> {
+    app.path().app_local_data_dir().map_err(fault)
+}
+
+#[cfg(feature = "managed-preview")]
+#[tauri::command]
+async fn managed_preview_prepare(app: AppHandle) -> Result<Vec<std::path::PathBuf>> {
+    blocking(move || {
+        let backend = backend(&app)?;
+        let _inventory = inventory_lease(&app)?;
+        let _preferences = store(&app)?.review_lock()?;
+        let mut session = lock(&backend.session)?;
+        if session.status.running {
+            return Err("An operation is active.".into());
+        }
+        let profile = preview_profile(&app)?;
+        if session.area.is_none() {
+            session.area = Some(Arc::new(
+                Area::prepare_preview(
+                    &profile,
+                    &current_policy(&app)?.options,
+                    include_bytes!(env!("STACKRINSE_PREVIEW_SOURCE")),
+                    include_bytes!(env!("STACKRINSE_PREVIEW_BYTECODE")),
+                )
+                .map_err(fault)?,
+            ));
+        }
+        Ok(Area::preview_paths(&profile))
+    })
+    .await
+}
 
 #[cfg(feature = "managed-shell-qualification")]
 fn inventory_lease(app: &AppHandle) -> Result<std::fs::File> {
@@ -389,22 +438,25 @@ fn inventory_lease(app: &AppHandle) -> Result<std::fs::File> {
 
 #[cfg(feature = "managed-shell-qualification")]
 fn open_shell(
+    #[cfg(feature = "managed-preview")] app: &AppHandle,
     session: &mut Session,
-    expected: Option<&managed::ShellEvidence>,
+    #[cfg(not(feature = "managed-preview"))] expected: Option<&managed::ShellEvidence>,
     options: &ScanOptions,
 ) -> Result<()> {
     if session.status.running {
         return Err("An operation is active.".into());
     }
     if session.area.is_none() {
-        session.area = Area::open_shell_bound(
+        #[cfg(feature = "managed-preview")]
+        let area = Area::open_preview(&preview_profile(app)?, options);
+        #[cfg(not(feature = "managed-preview"))]
+        let area = Area::open_shell_bound(
             BOUND_VOLUME,
             expected,
             options,
             cfg!(feature = "managed-disposition-qualification"),
-        )
-        .map_err(fault)?
-        .map(Arc::new);
+        );
+        session.area = area.map_err(fault)?.map(Arc::new);
     }
     Ok(())
 }
@@ -418,7 +470,14 @@ async fn managed_shell_recovery(app: AppHandle) -> Result<Vec<Item>> {
         let _preferences = store(&app)?.review_lock()?;
         let mut session = lock(&backend.session)?;
         let policy = current_policy(&app)?;
-        open_shell(&mut session, None, &policy.options)?;
+        open_shell(
+            #[cfg(feature = "managed-preview")]
+            &app,
+            &mut session,
+            #[cfg(not(feature = "managed-preview"))]
+            None,
+            &policy.options,
+        )?;
         let Some(area) = &session.area else {
             return Ok(Vec::new());
         };
@@ -439,9 +498,13 @@ enum ShellReview {
     Quarantine {
         candidate: std::path::PathBuf,
     },
-    Restore,
+    Restore {
+        item: usize,
+    },
     #[cfg(feature = "managed-disposition-qualification")]
-    Remove,
+    Remove {
+        item: usize,
+    },
 }
 
 #[cfg(feature = "managed-shell-qualification")]
@@ -456,13 +519,21 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
         let mut session = lock(&backend.session)?;
         session.pending = None;
         let policy = current_policy(&app)?;
-        let (action, expected) = match request {
-            ShellReview::Restore => (Action::Restore, None),
+        let (action, item, expected) = match request {
+            ShellReview::Restore { item } => (Action::Restore, item, None),
             #[cfg(feature = "managed-disposition-qualification")]
-            ShellReview::Remove => (Action::Remove, None),
+            ShellReview::Remove { item } => (Action::Remove, item, None),
             ShellReview::Quarantine { candidate } => {
                 let scan = lock(&desktop.last_scan)?.clone().ok_or("Run a fresh folder scan.")?;
-                let project = Area::shell_project(BOUND_VOLUME).map_err(fault)?;
+                #[cfg(feature = "managed-preview")]
+                let (project, id) = {
+                    let [project] = scan.report.scope.roots.as_slice() else {
+                        return Err("Scan one disposable folder on its own.".into());
+                    };
+                    (project.clone(), Area::preview_index(&preview_profile(&app)?, project).map_err(fault)?)
+                };
+                #[cfg(not(feature = "managed-preview"))]
+                let (project, id) = (Area::shell_project(BOUND_VOLUME).map_err(fault)?, 0);
                 let cached = project.join("__pycache__");
                 let picked = scan.picked_at.filter(|picked| picked.activity == activity && picked.at.elapsed() < PICKER_LIFETIME)
                     .ok_or("Choose the disposable project in the native folder picker and scan it again.")?;
@@ -478,14 +549,19 @@ async fn managed_shell_review(app: AppHandle, request: ShellReview) -> Result<Pr
                 {
                     return Err("Choose the disposable project in the folder picker, scan it on its own, and select its complete Python cache candidate.".into());
                 }
-                (Action::Quarantine, Some(picked.evidence))
+                (Action::Quarantine, id, Some(picked.evidence))
             }
         };
-        open_shell(&mut session, expected.as_ref(), &policy.options)?;
+        open_shell(
+            #[cfg(feature = "managed-preview")] &app,
+            &mut session,
+            #[cfg(not(feature = "managed-preview"))] expected.as_ref(),
+            &policy.options,
+        )?;
         let area = session.area.as_ref().ok_or("No persisted managed operation is available.")?;
-        if let Some(expected) = &expected { area.check_shell_evidence(expected).map_err(fault)?; }
-        let rows = area.view_with_options(&policy.options).map_err(fault)?;
-        let plan = area.prepare_with_options(action, vec![0], &policy.options).map_err(fault)?;
+        if let Some(expected) = &expected { area.check_shell_evidence(item, expected).map_err(fault)?; }
+        let rows = area.view_with_options(&policy.options).map_err(fault)?.into_iter().filter(|row| row.id == item).collect();
+        let plan = area.prepare_with_options(action, vec![item], &policy.options).map_err(fault)?;
         let token = Uuid::new_v4();
         session.pending = Some(Pending { token, review: managed::make_review(plan), policy, activity });
         Ok(Preview { token: token.to_string(), items: rows })

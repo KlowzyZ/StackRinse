@@ -6,6 +6,7 @@ import { locationPath } from "./scan-model";
 import { ManagedConfirmation, type ManagedAction } from "./managed-confirmation";
 
 type Item = {
+  id: number;
   original: string;
   vault: string;
   state: string;
@@ -17,6 +18,7 @@ type Item = {
   steps: [string, string][];
   observations: { action: ManagedAction; freeBefore: number; freeAfter: number }[];
 };
+const experimentalPreview = import.meta.env.VITE_STACKRINSE_EXPERIMENTAL_PREVIEW === "1";
 type Preview = { token: string; items: Item[] };
 type Review = Preview & { action: ManagedAction; candidate: string | null; opener: HTMLButtonElement };
 type Status = { running: boolean; cancelled: boolean; error?: string; update?: {
@@ -37,6 +39,7 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
+  const [testFolders, setTestFolders] = useState<string[]>([]);
   const context = useRef({ screen, candidate });
   context.current = { screen, candidate };
   const busy = running || working;
@@ -87,14 +90,24 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
     return () => { live = false; window.clearTimeout(timer); };
   }, [running]);
 
-  async function request(action: ManagedAction, opener: HTMLButtonElement) {
+  async function prepareTestFolders() {
+    setWorking(true);
+    setError("");
+    try {
+      setTestFolders(await invoke<string[]>("managed_preview_prepare"));
+      setRevision(value => value + 1);
+    } catch (err) { setError(String(err)); }
+    finally { setWorking(false); }
+  }
+
+  async function request(action: ManagedAction, opener: HTMLButtonElement, item?: number) {
     const scope = context.current;
     setWorking(true);
     setReview(null);
     setError("");
     try {
       const result = await invoke<Preview>("managed_shell_review", {
-        request: action === "quarantine" ? { action, candidate } : { action },
+        request: action === "quarantine" ? { action, candidate } : { action, item },
       });
       if (scope.screen !== context.current.screen || scope.candidate !== context.current.candidate) {
         await invoke("managed_discard", { token: result.token });
@@ -119,7 +132,7 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
 
   if (!screen && !running) return null;
   return <section className="panel recovery" aria-label="Managed Python artifact">
-    <header className="sectionHead"><div><Archive /> Managed Python artifact</div><span className="pill">Windows qualification</span></header>
+    <header className="sectionHead"><div><Archive /> {experimentalPreview ? "Experimental cleanup" : "Managed Python artifact"}</div><span className="pill">{experimentalPreview ? "Disposable test folders" : "Windows qualification"}</span></header>
     {error && <p className="prefHint" role="alert">{error}</p>}
     {(running || status?.update) && <div className="prefRow" role="status" aria-live="polite">
       <span>{running ? "Operation in progress" : status?.cancelled ? "Operation cancelled" : "Operation ended"}
@@ -131,6 +144,16 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
       {candidate && <button disabled={busy || disabled} onClick={event => void request("quarantine", event.currentTarget)}>Enroll and review quarantine</button>}
     </div>}
     {screen === "Recovery Center" && !running && <>
+      {experimentalPreview && <div className="prefRow">
+        <span>Create two disposable Python projects to try quarantine, restore, and permanent removal.</span>
+        <button disabled={busy || disabled} onClick={() => void prepareTestFolders()}>Open or create test folders</button>
+      </div>}
+      {!!testFolders.length && <div className="prefHint">
+        <p>Use New scan → Folders and add one test folder at a time. Use sample-a to test restore and sample-b to test permanent removal.</p>
+        <ul>{testFolders.map(path => <li key={path}><code>{locationPath(path)}</code>{" "}
+          <button onClick={() => void navigator.clipboard.writeText(locationPath(path)).catch(err => setError(String(err)))}>Copy path</button>
+        </li>)}</ul>
+      </div>}
       <div className="prefRow">
         <span>{records?.length ? "Managed operation records" : records ? "No managed operations" : "Reading managed operations…"}</span>
         <button disabled={busy || disabled} onClick={() => { setError(""); setRevision(n => n + 1); }}>Refresh managed records</button>
@@ -145,8 +168,8 @@ export function ManagedShell({ screen, candidate, disabled, onDispatch, onBusy }
         </dl>
         {item.refusal && <p className="prefHint">{item.refusal}</p>}
         <ol>{item.steps.map(([state, detail], index) => <li key={index}>{state.replaceAll("_", " ")} · {detail}</li>)}</ol>
-        {item.actions.includes("restore") && <button disabled={busy || disabled} onClick={event => void request("restore", event.currentTarget)}>Review restore</button>}
-        {item.actions.includes("remove") && <button disabled={busy || disabled} onClick={event => void request("remove", event.currentTarget)}>Review permanent removal</button>}
+        {item.actions.includes("restore") && <button disabled={busy || disabled} onClick={event => void request("restore", event.currentTarget, item.id)}>Review restore</button>}
+        {item.actions.includes("remove") && <button disabled={busy || disabled} onClick={event => void request("remove", event.currentTarget, item.id)}>Review permanent removal</button>}
       </details>)}
     </>}
     {reviewing && <ManagedConfirmation action={review.action} items={review.items} opener={review.opener}

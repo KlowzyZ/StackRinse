@@ -2,12 +2,19 @@ param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$Evidence,
     [switch]$Shell,
+    [switch]$Preview,
     [ValidateSet('restore','remove','deny-delete')][string]$Operation = 'restore'
 )
 
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
-    -not $env:STACKRINSE_STAGE11_BOUND_VOLUME -or -not $env:STACKRINSE_VHD_FIXTURE_ROOT) {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'This UI probe requires the disposable hosted runner.'
+}
+if ($Preview) {
+    if (-not $Shell) { throw 'Use the embedded desktop shell for the portable preview.' }
+    $profileRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'dev.klowzy.stackrinse.experimental-preview'
+    if (Test-Path (Join-Path $profileRoot 'Cleanup test folders')) { throw 'The runner already contains preview fixtures.' }
+} elseif (-not $env:STACKRINSE_STAGE11_BOUND_VOLUME -or -not $env:STACKRINSE_VHD_FIXTURE_ROOT) {
     throw 'This UI probe requires the bound disposable hosted VHD.'
 }
 
@@ -98,7 +105,7 @@ function Wait-Records([string]$First, [string]$Second) {
     } "The native fixture journals did not confirm '$First' and '$Second'." 25 | Out-Null
 }
 
-function Select-Folder([int]$ProcessId) {
+function Select-Folder([int]$ProcessId, [ValidateSet('sample-a','sample-b')][string]$Sample = 'sample-a') {
     Click 'Add folders'
     $title = 'Choose StackRinse scan folders'
     $dialog = Wait-Ready {
@@ -109,8 +116,12 @@ function Select-Folder([int]$ProcessId) {
     } 'The native folder picker did not open.'
     $keys = New-Object -ComObject WScript.Shell
     if (-not [StackRinseQualificationToken]::Focus([IntPtr]$dialog.Current.NativeWindowHandle)) { throw 'Could not focus the resolved native folder picker.' }
-    $folder = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage12-projects\sample-a'
-    if ($folder -notmatch '^[A-Z]:\\stage12-projects\\sample-a$') { throw 'Unexpected fixture picker path.' }
+    if ($Preview) {
+        $folder = Join-Path $profileRoot "Cleanup test folders\$Sample"
+    } else {
+        $folder = Join-Path $env:STACKRINSE_VHD_FIXTURE_ROOT 'stage12-projects\sample-a'
+        if ($folder -notmatch '^[A-Z]:\\stage12-projects\\sample-a$') { throw 'Unexpected fixture picker path.' }
+    }
     $keys.SendKeys('%d')
     Start-Sleep -Milliseconds 250
     $keys.SendKeys($folder + '{ENTER}')
@@ -126,6 +137,27 @@ function Select-Folder([int]$ProcessId) {
         [int]($bounds.Left + $bounds.Width / 2), [int]($bounds.Top + $bounds.Height / 2))) {
         throw 'The native picker lost focus before confirming the selected folder.'
     }
+}
+
+function Quarantine-Sample([int]$ProcessId, [string]$Sample) {
+    Click 'New scan'
+    Select-Folder $ProcessId $Sample
+    Click 'Start scan'
+    Click 'Projects'
+    $row = Wait-Ready {
+        $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { $_.Current.IsEnabled -and $_.Current.Name -like "$Sample*" -and
+                $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
+            Select-Object -First 1
+    } 'The scan did not report the selected project.'
+    Invoke-Control $row "$Sample project"
+    Click 'Select for review'
+    Click 'Review selection'
+    Click 'Enroll and review quarantine'
+    Wait-Confirmation 'Quarantine' 1
+    $captureName = if ($Preview) { "quarantine-review-$Sample" } else { '01-installed-cleanup-review' }
+    Capture $captureName
+    Click 'Quarantine'
 }
 
 function Wait-RenderedOutcome {
@@ -178,7 +210,15 @@ function Capture([string]$Name) {
 function Invoke-Workbench([string]$Phase) {
     $profile = Join-Path $env:RUNNER_TEMP ('stackrinse-stage11-webview-' + [Guid]::NewGuid().ToString('N'))
     $env:WEBVIEW2_USER_DATA_FOLDER = $profile
-    $process = Start-Process -FilePath $Executable -PassThru
+    if ($Preview) {
+        $hostedFlag = $env:GITHUB_ACTIONS
+        try {
+            $env:GITHUB_ACTIONS = ''
+            $process = Start-Process -FilePath $Executable -PassThru
+        } finally { $env:GITHUB_ACTIONS = $hostedFlag }
+    } else {
+        $process = Start-Process -FilePath $Executable -PassThru
+    }
     $window = $null
     try {
         $window = Wait-Ready {
@@ -256,23 +296,7 @@ function Invoke-Workbench([string]$Phase) {
                 Capture '06-restart-light'
             }
             'shell-quarantine' {
-                Click 'New scan'
-                Select-Folder $process.Id
-                Click 'Start scan'
-                Click 'Projects'
-                $row = Wait-Ready {
-                    $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-                        Where-Object { $_.Current.IsEnabled -and $_.Current.Name -like 'sample-a*' -and
-                            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } |
-                        Select-Object -First 1
-                } 'The scan did not report the selected project.'
-                Invoke-Control $row 'sample-a project'
-                Click 'Select for review'
-                Click 'Review selection'
-                Click 'Enroll and review quarantine'
-                Wait-Confirmation 'Quarantine' 1
-                Capture '01-installed-cleanup-review'
-                Click 'Quarantine'
+                Quarantine-Sample $process.Id 'sample-a'
                 Wait-Records 'quarantined'
                 Wait-RenderedOutcome
                 Click 'Recovery Center'
@@ -332,6 +356,53 @@ function Invoke-Workbench([string]$Phase) {
                 } 'The reopened Recovery Center did not render the disposition result.' | Out-Null
                 Capture '05-installed-disposition-after-restart'
             }
+            'preview-first-quarantine' {
+                Click 'Recovery Center'
+                if (Test-Path (Join-Path $profileRoot 'Cleanup test folders')) { throw 'Preview enrolled without opt-in.' }
+                Click 'Open or create test folders'
+                Wait-Ready { Find-Control 'Copy path' ([System.Windows.Automation.ControlType]::Button) } 'Preview did not prepare its folders.' | Out-Null
+                Quarantine-Sample $process.Id 'sample-a'
+                Wait-RenderedOutcome
+            }
+            'preview-conflict' {
+                Click 'Recovery Center'
+                Wait-Ready {
+                    $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        Where-Object { $_.Current.Name -like 'The current file or destination does not match*' } | Select-Object -First 1
+                } 'The preview did not explain the restoration conflict.' | Out-Null
+                if (Find-Control 'Review restore' ([System.Windows.Automation.ControlType]::Button)) { throw 'The preview offered to overwrite a restoration conflict.' }
+            }
+            'preview-restore' {
+                Click 'Recovery Center'
+                Click 'Review restore'
+                Wait-Confirmation 'Restore' 1
+                Click 'Restore'
+                Wait-RenderedOutcome
+            }
+            'preview-second-quarantine' {
+                Quarantine-Sample $process.Id 'sample-b'
+                Wait-RenderedOutcome
+            }
+            'preview-remove' {
+                Click 'Recovery Center'
+                Click 'Review permanent removal'
+                Wait-Confirmation 'Permanently remove' 1
+                Capture 'preview-permanent-removal'
+                Click 'Cancel'
+                Click 'Review permanent removal'
+                Wait-Confirmation 'Permanently remove' 1
+                Click 'Permanently remove'
+                Wait-RenderedOutcome
+            }
+            'preview-verify' {
+                Click 'Recovery Center'
+                Wait-Ready {
+                    $names = $window.FindAll($descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                        ForEach-Object { $_.Current.Name }
+                    ($names -contains 'Managed artifact restored') -and ($names -contains 'Managed artifact permanently removed')
+                } 'Preview Recovery Center did not reopen both operation records.' | Out-Null
+                Capture 'preview-persisted-results'
+            }
             default { throw 'Unknown native qualification phase.' }
         }
         Write-Host "Windows UI Automation completed the managed phase '$Phase'."
@@ -351,6 +422,38 @@ function Invoke-Workbench([string]$Phase) {
         if (-not $process.HasExited) { $process.Kill() }
         if (-not $process.WaitForExit(10000)) { throw 'Qualification desktop did not exit.' }
     }
+}
+
+if ($Preview) {
+    $expected = (Get-FileHash $env:STACKRINSE_PREVIEW_BYTECODE -Algorithm SHA256).Hash
+    $projectA = Join-Path $profileRoot 'Cleanup test folders\sample-a'
+    $projectB = Join-Path $profileRoot 'Cleanup test folders\sample-b'
+    $artifactA = Join-Path $projectA '__pycache__\preview_sample.cpython-312.pyc'
+    $artifactB = Join-Path $projectB '__pycache__\preview_sample.cpython-312.pyc'
+    $vaultA = Join-Path $profileRoot 'Cleanup test vault\.stackrinse-quarantine\sample-a\artifact.stackrinse-held'
+    $vaultB = Join-Path $profileRoot 'Cleanup test vault\.stackrinse-quarantine\sample-b\artifact.stackrinse-held'
+    Invoke-Workbench 'preview-first-quarantine'
+    if ((Test-Path $artifactA) -or (Get-FileHash $vaultA).Hash -cne $expected) { throw 'Quarantine did not preserve the exact fixture.' }
+    $conflict = [IO.File]::Open($artifactA, 'CreateNew')
+    try { $conflict.WriteByte(42) } finally { $conflict.Dispose() }
+    Invoke-Workbench 'preview-conflict'
+    if (([IO.File]::ReadAllBytes($artifactA) -join ',') -cne '42' -or (Get-FileHash $vaultA).Hash -cne $expected) {
+        throw 'The conflict or vaulted file changed.'
+    }
+    Move-Item -LiteralPath $artifactA -Destination (Join-Path $projectA 'preserved-fixture-conflict.txt')
+    Invoke-Workbench 'preview-restore'
+    if ((Get-FileHash $artifactA).Hash -cne $expected -or (Test-Path $vaultA)) { throw 'Restoration did not preserve the exact fixture.' }
+    Invoke-Workbench 'preview-second-quarantine'
+    if ((Test-Path $artifactB) -or (Get-FileHash $vaultB).Hash -cne $expected) { throw 'The second fixture did not reach the vault.' }
+    Invoke-Workbench 'preview-remove'
+    if ((Test-Path $artifactB) -or (Test-Path $vaultB) -or (Get-FileHash $artifactA).Hash -cne $expected) {
+        throw 'Removal failed or affected the other sample.'
+    }
+    $source = (Get-FileHash $env:STACKRINSE_PREVIEW_SOURCE -Algorithm SHA256).Hash
+    if ((Get-FileHash (Join-Path $projectA 'preview_sample.py')).Hash -cne $source -or
+        (Get-FileHash (Join-Path $projectB 'preview_sample.py')).Hash -cne $source) { throw 'The preview modified source data.' }
+    Invoke-Workbench 'preview-verify'
+    return
 }
 
 if ($Shell) {

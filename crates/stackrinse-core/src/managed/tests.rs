@@ -388,7 +388,7 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
             ..ScanOptions::default()
         };
         let vault = item.join("vault");
-        let result = Fixture::enroll_project(item, vault.clone(), project, &options, None);
+        let result = Fixture::enroll_project(item, vault.clone(), project, &options, None, None);
         let error = result
             .err()
             .unwrap_or_else(|| panic!("{case} unexpectedly enrolled"));
@@ -473,6 +473,7 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
         path.clone(),
         &ScanOptions::default(),
         Some(&evidence),
+        None,
     );
     assert!(result
         .err()
@@ -485,6 +486,7 @@ fn preexisting_project_bytecode_refuses_unsupported_provenance_and_changed_polic
         item.join("vault"),
         path,
         &ScanOptions::default(),
+        None,
         None,
     )
     .unwrap();

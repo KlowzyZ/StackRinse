@@ -1,0 +1,120 @@
+name: Private Windows experimental cleanup preview
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/experimental-cleanup-preview.yml'
+      - '.github/qualification/managed-desktop-uia.ps1'
+      - '.github/release/**'
+      - 'apps/stackrinse-desktop/**'
+      - 'crates/stackrinse-core/src/managed/**'
+      - 'crates/stackrinse-core/Cargo.toml'
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact verified main commit to package
+        required: true
+        type: string
+      recipient_certificate:
+        description: Base64 DER public RSA certificate for private CMS delivery
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TARGET: x86_64-pc-windows-msvc
+      CARGO_INCREMENTAL: '0'
+      VITE_STACKRINSE_MANAGED_SHELL: '1'
+      VITE_STACKRINSE_EXPERIMENTAL_PREVIEW: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the exact requested commit and recipient
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          EXPECTED_COMMIT: ${{ inputs.source_commit }}
+          RECIPIENT_CERT: ${{ inputs.recipient_certificate }}
+        run: |
+          if ($env:EXPECTED_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or
+              $env:EXPECTED_COMMIT -cne $env:GITHUB_SHA -or
+              (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Run the preview from the exact verified main commit.' }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:RECIPIENT_CERT))
+          $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+          if ($cert.HasPrivateKey -or -not $rsa -or $rsa.KeySize -lt 3072) { throw 'A public RSA certificate of at least 3072 bits is required.' }
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer", $cert.RawData)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+          cache: npm
+          cache-dependency-path: apps/stackrinse-desktop/package-lock.json
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065b # v5
+        with:
+          python-version: '3.12.10'
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:TARGET
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          shared-key: managed-portable-preview
+      - run: npm ci --prefix apps/stackrinse-desktop
+      - name: Generate checked-hash bytecode and replay it independently
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'stackrinse-cleanup-input'
+          python -I -S -B .github/release/prepare-cleanup-preview.py $fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "STACKRINSE_PREVIEW_SOURCE=$fixture/source.py" | Add-Content $env:GITHUB_ENV
+          "STACKRINSE_PREVIEW_BYTECODE=$fixture/fixture.pyc" | Add-Content $env:GITHUB_ENV
+      - name: Build the optimized Windows preview
+        working-directory: apps/stackrinse-desktop
+        run: npm run tauri -- build --target $env:TARGET --no-bundle --features managed-preview --config src-tauri/tauri.experimental-preview.conf.json -- --locked
+      - name: Read locked dependencies and verify the portable package
+        run: |
+          $tool = "$env:RUNNER_TEMP/cargo-about.tar.gz"
+          Invoke-WebRequest 'https://github.com/EmbarkStudios/cargo-about/releases/download/0.8.2/cargo-about-0.8.2-x86_64-pc-windows-msvc.tar.gz' -OutFile $tool
+          if ((Get-FileHash $tool -Algorithm SHA256).Hash -ine '15aa6e7b7475e6aeb7498fffdb0034fc322b2023beac14b123c36c5a641a8826') { throw 'cargo-about checksum mismatch.' }
+          tar -xzf $tool -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notices = "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"
+          & "$env:RUNNER_TEMP/cargo-about-0.8.2-x86_64-pc-windows-msvc/cargo-about.exe" about generate --manifest-path apps/stackrinse-desktop/src-tauri/Cargo.toml --features custom-protocol,managed-preview --target $env:TARGET --locked --fail --config .github/release/about.toml .github/release/rust-notices.hbs -o $notices
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node .github/release/verify-embedded.mjs "target/$env:TARGET/release" apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .github/release/package-windows.ps1 -ExperimentalCleanup -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices $notices
+      - name: Exercise the extracted executable on the runner's normal NTFS profile
+        run: |
+          $capture = New-Item -ItemType Directory "$env:RUNNER_TEMP/stackrinse-preview-evidence"
+          $exe = "$env:RUNNER_TEMP/stackrinse-unpacked/StackRinse.exe"
+          powershell.exe -NoProfile -NonInteractive -File .github/qualification/managed-desktop-uia.ps1 -Executable $exe -Evidence $capture.FullName -Shell -Preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content "$($capture.FullName)/preview-first-quarantine-token.json" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - name: Encrypt the verified preview for private delivery
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          Add-Type -AssemblyName System.Security.Cryptography.Pkcs
+          $bundle = "$env:RUNNER_TEMP/stackrinse-delivery.zip"
+          Compress-Archive -Path "$env:RUNNER_TEMP/stackrinse-release/*" -DestinationPath $bundle
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([IO.File]::ReadAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer"))
+          $recipient = [System.Security.Cryptography.Pkcs.CmsRecipient]::new($cert)
+          $content = [System.Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($bundle))
+          $oid = [System.Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.1.42')
+          $cipher = [System.Security.Cryptography.Pkcs.AlgorithmIdentifier]::new($oid)
+          $envelope = [System.Security.Cryptography.Pkcs.EnvelopedCms]::new($content, $cipher)
+          $envelope.Encrypt($recipient)
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/StackRinse-Experimental-Cleanup.cms", $envelope.Encode())
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: StackRinse-Experimental-Cleanup-encrypted
+          path: ${{ runner.temp }}/StackRinse-Experimental-Cleanup.cms
+          if-no-files-found: error
+          retention-days: 7
