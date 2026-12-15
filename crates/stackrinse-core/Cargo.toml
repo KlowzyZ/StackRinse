@@ -6,6 +6,8 @@ license.workspace = true
 description = "Developer artifact discovery, review policy and recoverable cleanup"
 
 [dependencies]
+bstr = { version = "1.14.0", default-features = false, features = ["std"] }
+gix-index = { version = "0.59.0", default-features = false, features = ["sha1", "sha256"] }
 rayon = "1.10"
 serde.workspace = true
 thiserror = "2"
