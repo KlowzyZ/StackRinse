@@ -2,6 +2,7 @@
 identifier = "bound-shell-operations"
 description = "Review, confirm, and inspect quarantine and restoration on the bound test volume."
 commands.allow = [
+    "managed_preview_prepare",
     "managed_shell_recovery",
     "managed_shell_review",
     "managed_discard",

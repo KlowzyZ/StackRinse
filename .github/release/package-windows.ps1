@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$RustNotices
+    [Parameter(Mandatory)][string]$RustNotices,
+    [switch]$ExperimentalCleanup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,8 @@ $verify = Join-Path $env:RUNNER_TEMP 'stackrinse-unpacked'
 New-Item -ItemType Directory -Path $stage, $OutputDirectory | Out-Null
 Copy-Item $exe "$stage/StackRinse.exe"
 Copy-Item LICENSE "$stage/LICENSE"
-Copy-Item docs/releases/windows-launch.txt "$stage/START-HERE.txt"
+$instructions = if ($ExperimentalCleanup) { 'docs/releases/windows-cleanup-preview.txt' } else { 'docs/releases/windows-launch.txt' }
+Copy-Item $instructions "$stage/START-HERE.txt"
 
 node .github/release/prepare-bundle.mjs $RustNotices $target
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -50,11 +52,13 @@ $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "StackRinse $version"
     "Source commit: $commit"
     "Target: $target (Windows x64)"
+    if ($ExperimentalCleanup) { 'Build: private experimental cleanup preview' }
     "Authenticode: unsigned"
     "Executable SHA-256: $exeHash  StackRinse.exe"
 ) | Set-Content "$stage/BUILD.txt"
 
-$zipName = "StackRinse-v$version-Windows-x64-Portable.zip"
+$variant = if ($ExperimentalCleanup) { 'Experimental-Cleanup' } else { 'Portable' }
+$zipName = "StackRinse-v$version-Windows-x64-$variant.zip"
 $zip = Join-Path $OutputDirectory $zipName
 Compress-Archive -Path "$stage/*" -DestinationPath $zip
 Expand-Archive -LiteralPath $zip -DestinationPath $verify

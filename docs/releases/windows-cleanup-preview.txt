@@ -1,0 +1,23 @@
+StackRinse private Windows x64 cleanup preview
+
+Extract the ZIP and run StackRinse.exe from your normal Windows account.
+Windows 10 or 11 x64 with WebView2 Evergreen and a local NTFS user profile is required.
+The executable is unsigned. Verify its SHA-256 in BUILD.txt before launch.
+
+1. Open Recovery Center and choose Open or create test folders.
+   StackRinse creates two disposable examples inside its own preview profile.
+2. Go to New scan > Folders > Add folders. Use the sample-a path shown in Recovery Center.
+   Scan that folder by itself. In Projects, open sample-a, select its Python cache for review,
+   choose Review selection, then Enroll and review quarantine. Check the path and confirm once.
+3. Exit StackRinse and reopen it. In Recovery Center, confirm that the item is still quarantined.
+   Choose Review restore and confirm. The bytecode should return to its original location.
+4. Repeat step 2 for sample-b. In Recovery Center, choose Review permanent removal. Check the file,
+   size and warning. Cancel once to verify that the file stays in the vault. Reopen the review
+   and choose Permanently remove if you want to complete that test.
+
+Both examples contain a single reproducible CPython 3.12.10 checked-hash bytecode file.
+Python and developer tools are not required. Your other projects remain available for read-only scanning.
+Restoration refuses an occupied original path. Quarantine generally keeps allocation in use.
+Available NTFS space is an observation and can change with unrelated disk activity.
+Leave the preview profile intact if you have quarantined files you want to restore.
+Production cleanup activation is separate from this private acceptance build.

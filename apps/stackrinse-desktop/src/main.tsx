@@ -670,7 +670,7 @@ function App() {
           </div>
           <span className="local">
             <ShieldCheck size={14} />
-            {managedShell ? "Local · Windows qualification" : "Local · Read-only"}
+            {managedShell ? import.meta.env.VITE_STACKRINSE_EXPERIMENTAL_PREVIEW === "1" ? "Local · Private preview" : "Local · Windows qualification" : "Local · Read-only"}
           </span>
         </header>
         <main id="main-content" ref={main}>

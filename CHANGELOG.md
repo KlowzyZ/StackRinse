@@ -6,6 +6,7 @@
 - Measure verified Bun package caches in Developer Storage, including scoped packages.
 - Clear all entries in a read-only Cleanup Review in one action.
 - Simplify Windows cleanup qualification to one confirmation per operation, with Cancel focused and an itemized warning for single or bulk permanent removal. Vault files remain held until explicitly restored or removed, with no minimum wait or automatic purge. Ordinary production builds remain read-only.
+- Add a private Windows preview that uses disposable CPython examples in its own user profile for opt-in acceptance of quarantine, restoration, and permanent removal.
 
 - Read recovery journals through an isolated, bounded SQLite snapshot and explain historical restore conflicts without implying live location validation.
 - Qualify directory-relative, collision-safe NTFS movement and interrupted recovery in disposable single-file fixtures. Production remains read-only.
