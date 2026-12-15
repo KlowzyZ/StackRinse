@@ -193,7 +193,7 @@ def smoke(binary, screenshot):
                 assert report["totals"]["logical_bytes"] == 1048578 + dart_bytes
                 dart = next(p for p in report["projects"] if p["name"] == "pub-client")
                 candidate = dart["candidates"][0]
-                assert candidate["ecosystem"] == "Dart" and candidate["classification"] == "review_required"
+                assert candidate["ecosystem"] == "Dart" and candidate["classification"] == "rebuildable"
                 (output / "compiled").write_bytes(b"A" * 524288)
                 assert command("scan", request)["totals"]["logical_bytes"] == 524290 + dart_bytes
                 entries = command("history_list", {})["entries"]
