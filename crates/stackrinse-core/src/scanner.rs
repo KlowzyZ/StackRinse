@@ -176,6 +176,7 @@ fn measure(
     let mut files = 0u64;
     let bytecode = matches!(rule.evidence, rules::Evidence::PythonBytecode);
     let mut all_bytecode = true;
+    let mut outside_link: Option<std::path::PathBuf> = None;
     let base_meta = fs::symlink_metadata(project);
     // Open children only after checking their metadata. In particular an
     // iterator must never open a reparse-point directory before we see it.
@@ -240,14 +241,43 @@ fn measure(
                 continue;
             }
         };
-        if policy::linked(&meta)
-            || base_meta
-                .as_ref()
-                .map_or(true, |m| policy::other_volume(m, &meta))
+        match policy::link_kind(&meta) {
+            policy::LinkKind::None => {}
+            // A link inside the artifact is measured as the link itself and never
+            // followed. Cleanup removes the link and leaves its target alone.
+            policy::LinkKind::Link if depth > 0 => {
+                match fs::read_link(&entry_path) {
+                    Ok(target) => {
+                        let parent = entry_path.parent().unwrap_or(project);
+                        let resolved = policy::lexical(&parent.join(target));
+                        if !policy::within(&resolved, project) {
+                            outside_link.get_or_insert(entry_path);
+                        }
+                    }
+                    // An unreadable Windows reparse point is not a known link type.
+                    Err(_) if cfg!(windows) => {
+                        size_complete = false;
+                        blocked = Some("Contains an unrecognised reparse point.".into());
+                    }
+                    Err(_) => {
+                        outside_link.get_or_insert(entry_path);
+                    }
+                }
+                continue;
+            }
+            _ => {
+                size_complete = false;
+                blocked = Some("The artifact is a link, or contains a cloud placeholder or unrecognised reparse point.".into());
+                continue;
+            }
+        }
+        if base_meta
+            .as_ref()
+            .map_or(true, |m| policy::other_volume(m, &meta))
             || !(meta.is_dir() || meta.is_file())
         {
             size_complete = false;
-            blocked = Some("Contains a filesystem link, mount boundary, or special file.".into());
+            blocked = Some("Contains a mount boundary or special file.".into());
             continue;
         }
         if meta.is_file() {
@@ -341,6 +371,16 @@ fn measure(
                 )
             }
         },
+    };
+    let (classification, reason) = match (classification, outside_link) {
+        (Classification::Rebuildable, Some(link)) => (
+            Classification::ReviewRequired,
+            format!(
+                "Contains a link to a location outside the project ({}). Cleanup removes only the link, never its target.",
+                link.display()
+            ),
+        ),
+        (classification, _) => (classification, reason),
     };
     let evidence = marker.map(|marker| match &conflict {
         Some(second) => format!(

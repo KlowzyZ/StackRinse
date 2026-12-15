@@ -22,6 +22,54 @@ pub fn held_vault_file(path: &Path) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_LEAF))
 }
 
+/// How an entry inside an artifact relates to filesystem links.
+pub enum LinkKind {
+    /// A regular file or directory.
+    None,
+    /// A symbolic link or junction. Cleanup removes the link and never its target.
+    Link,
+    /// Any other reparse point, such as a cloud-files placeholder.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Other,
+}
+
+pub fn link_kind(meta: &Metadata) -> LinkKind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let attributes = meta.file_attributes();
+        // Offline, recall-on-open and recall-on-data-access placeholders.
+        if attributes & (0x1000 | 0x40000 | 0x400000) != 0 {
+            return LinkKind::Other;
+        }
+        if attributes & 0x400 != 0 {
+            return LinkKind::Link;
+        }
+    }
+    if meta.file_type().is_symlink() {
+        LinkKind::Link
+    } else {
+        LinkKind::None
+    }
+}
+
+/// Resolve `.` and `..` without touching the filesystem, so a link target
+/// can be compared with a directory without following anything.
+pub fn lexical(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 pub fn linked(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {

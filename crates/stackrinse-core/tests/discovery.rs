@@ -208,7 +208,14 @@ fn symlinks_in_roots_manifests_and_artifacts_are_never_followed() {
     let report = inventory(&r, Default::default());
     assert_eq!(report.projects.len(), 1);
     assert_eq!(report.projects[0].logical_bytes, 1);
-    assert!(dry_run(&report).candidates().is_empty());
+    // The outside link is measured as a link, never followed, and moves the
+    // artifact from Safe to Check.
+    let [candidate] = &report.projects[0].candidates[..] else {
+        panic!("expected the Rust target directory");
+    };
+    assert_eq!(candidate.classification, Classification::ReviewRequired);
+    assert!(candidate.reason.contains("never its target"));
+    assert!(fs::read(outside.join("private")).is_ok());
     assert!(scan(
         &[r.join("other")],
         &Default::default(),
@@ -759,4 +766,36 @@ fn lockfile_guidance_uses_regular_metadata_and_never_supplies_artifact_evidence(
     assert!(report.inventory_complete());
     assert_eq!(report.projects[0].lockfiles, ["pnpm-lock.yaml"]);
     assert!(report.projects[0].candidates.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_inside_an_artifact_do_not_block_cleanup() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    file(&r, "app/package.json", "{}");
+    file(&r, "app/node_modules/.package-lock.json", "{}");
+    file(&r, "app/node_modules/.pnpm/pkg/index.js", "x");
+    symlink(".pnpm/pkg", r.join("app/node_modules/pkg")).unwrap();
+    let report = inventory(&r, Default::default());
+    let [candidate] = &report.projects[0].candidates[..] else {
+        panic!("expected node_modules");
+    };
+    assert_eq!(candidate.classification, Classification::Rebuildable);
+
+    let (_u, outside) = root();
+    symlink(&outside, r.join("app/node_modules/linked")).unwrap();
+    let report = inventory(&r, Default::default());
+    assert_eq!(
+        report.projects[0].candidates[0].classification,
+        Classification::ReviewRequired
+    );
+
+    // A link as the artifact itself is never a candidate for cleanup.
+    fs::remove_dir_all(r.join("app/node_modules")).unwrap();
+    fs::create_dir_all(outside.join("real")).unwrap();
+    fs::write(outside.join("real/.package-lock.json"), "{}").unwrap();
+    symlink(outside.join("real"), r.join("app/node_modules")).unwrap();
+    let report = inventory(&r, Default::default());
+    assert!(dry_run(&report).candidates().is_empty());
 }
