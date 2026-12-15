@@ -513,14 +513,7 @@ mod tests {
             exclusions: vec![blocked],
             ..ScanOptions::default()
         };
-        let report = measure(
-            selected,
-            &options,
-            &Vaults,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
+        let report = measure(selected, &options, &Vaults, &AtomicBool::new(false), |_| {}).unwrap();
         assert!(report.complete);
         assert_eq!(report.unique_logical_bytes, 6);
         assert_eq!(report.observations[0].logical_bytes, 6);

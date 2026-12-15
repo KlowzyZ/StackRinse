@@ -189,9 +189,9 @@ fn inventory(out: &mut impl Write, report: &Report, details: bool) -> io::Result
         if details {
             for c in &project.candidates {
                 let classification = match c.classification {
-                    Classification::Rebuildable => "Rebuildable",
-                    Classification::ReviewRequired => "Review required",
-                    Classification::Protected => "Protected",
+                    Classification::Rebuildable => "Safe",
+                    Classification::ReviewRequired => "Check",
+                    Classification::Protected => "Kept",
                 };
                 let cost = match c.cost {
                     Cost::Low => "low",

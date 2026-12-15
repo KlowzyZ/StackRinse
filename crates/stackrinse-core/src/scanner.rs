@@ -311,6 +311,13 @@ fn measure(
             }
             rules::matched_marker(path, rule, options, volume, |dir| traversal.directory(dir))
         }) {
+            Ok(Some(current)) if marker.as_ref() == Some(&current) && rule.safe => (
+                Classification::Rebuildable,
+                format!(
+                    "{} project and {current} marker found. The tool regenerates this directory.",
+                    rule.ecosystem
+                ),
+            ),
             Ok(Some(current)) if marker.as_ref() == Some(&current) => (
                 Classification::ReviewRequired,
                 format!(

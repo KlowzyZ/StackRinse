@@ -74,7 +74,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
     await expect(candidate).toContainText(
       "package_config.json and package_graph.json",
     );
-    await expect(candidate).toContainText("Review required");
+    await expect(candidate).toContainText("Safe");
     await expect(candidate).toContainText("dart pub get");
 
     await nav("History").click();

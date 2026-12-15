@@ -26,6 +26,9 @@ pub struct Rule {
     pub category: &'static str,
     pub rebuild: &'static str,
     pub cost: Cost,
+    /// Safe-tier rules regenerate without local work. Check-tier rules can hold
+    /// local edits (vendored patches, virtual environments, configured builds).
+    pub safe: bool,
 }
 impl Rule {
     pub fn matches_directory(&self, name: &str) -> bool {
@@ -50,6 +53,21 @@ const fn rule(
         category,
         rebuild,
         cost,
+        safe: true,
+    }
+}
+
+const fn check(
+    ecosystem: &'static str,
+    names: &'static [&'static str],
+    evidence: Evidence,
+    category: &'static str,
+    rebuild: &'static str,
+    cost: Cost,
+) -> Rule {
+    Rule {
+        safe: false,
+        ..rule(ecosystem, names, evidence, category, rebuild, cost)
     }
 }
 pub const PYTHON_BYTECODE: Rule = rule(
@@ -62,26 +80,26 @@ pub const PYTHON_BYTECODE: Rule = rule(
 );
 
 pub const RULES: &[Rule] = &[
-    rule("Meson", &["build", "builddir", "meson-build"], Evidence::All(&["meson-private/coredata.dat", "meson-info/meson-info.json", "build.ninja"]), "Build outputs", "Configure Meson and rebuild with the original toolchain and options. Preserve local edits and unpublished deliverables.", Cost::High),
-    rule("SwiftPM", &[".build"], Evidence::All(&["build.db", "workspace-state.json", "debug.yaml"]), "Build outputs", "Use swift build with the original Swift toolchain, configuration and resolved dependencies. Fetching remote dependencies or recompiling modules may be required. Preserve editable checkouts.", Cost::High),
-    rule("Godot", &[".godot"], Evidence::All(&[".gdignore", "imported/"]), "Editor caches", "Open the project in Godot to regenerate imports and cache data. Review editor-local state before rebuilding.", Cost::Medium),
-    rule("Go", &["vendor"], Evidence::Any(&["modules.txt"]), "Dependencies", "Regenerate vendored dependencies with the project’s Go toolchain and module sources. Keep local vendor patches before rebuilding.", Cost::High),
-    rule("CMake", &["build", "cmake-build-debug", "cmake-build-release"], Evidence::All(&["CMakeCache.txt", "CMakeFiles/"]), "Build outputs", "Reconfigure with the original CMake generator, toolchain and options, then rebuild. Local cache settings and custom outputs may be unique.", Cost::High),
+    check("Meson", &["build", "builddir", "meson-build"], Evidence::All(&["meson-private/coredata.dat", "meson-info/meson-info.json", "build.ninja"]), "Build outputs", "Configure Meson and rebuild with the original toolchain and options. Preserve local edits and unpublished deliverables.", Cost::High),
+    check("SwiftPM", &[".build"], Evidence::All(&["build.db", "workspace-state.json", "debug.yaml"]), "Build outputs", "Use swift build with the original Swift toolchain, configuration and resolved dependencies. Fetching remote dependencies or recompiling modules may be required. Preserve editable checkouts.", Cost::High),
+    check("Godot", &[".godot"], Evidence::All(&[".gdignore", "imported/"]), "Editor caches", "Open the project in Godot to regenerate imports and cache data. Review editor-local state before rebuilding.", Cost::Medium),
+    check("Go", &["vendor"], Evidence::Any(&["modules.txt"]), "Dependencies", "Regenerate vendored dependencies with the project’s Go toolchain and module sources. Keep local vendor patches before rebuilding.", Cost::High),
+    check("CMake", &["build", "cmake-build-debug", "cmake-build-release"], Evidence::All(&["CMakeCache.txt", "CMakeFiles/"]), "Build outputs", "Reconfigure with the original CMake generator, toolchain and options, then rebuild. Local cache settings and custom outputs may be unique.", Cost::High),
     rule("Node.js", &["node_modules"], Evidence::Any(&[".package-lock.json", ".modules.yaml", ".yarn-state.yml"]), "Dependencies", "Use the original Node.js version and package manager. A matching lockfile can preserve resolution; registries or local dependency sources may still be needed. Preserve editable dependencies and local package changes.", Cost::High),
     rule("Node.js", &[".next"], Evidence::Any(&["BUILD_ID", "build-manifest.json", "server/"]), "Build outputs", "The next Next.js build recreates its output.", Cost::Medium),
     rule("Node.js", &[".nuxt"], Evidence::Any(&["tsconfig.json", "nuxt.d.ts"]), "Build outputs", "Nuxt regenerates types and build metadata.", Cost::Medium),
     rule("Rust", &["target"], Evidence::Any(&[".rustc_info.json", "CACHEDIR.TAG"]), "Build outputs", "Use the original Rust toolchain, target, features and Cargo build profile. A build may compile dependencies and fetch unavailable sources. Preserve custom outputs.", Cost::High),
-    rule("Python", &[".venv", "venv"], Evidence::Any(&["pyvenv.cfg"]), "Virtual environments", "Recreate the environment and reinstall its packages. Manually installed packages may be difficult to reproduce.", Cost::High),
+    check("Python", &[".venv", "venv"], Evidence::Any(&["pyvenv.cfg"]), "Virtual environments", "Recreate the environment and reinstall its packages. Manually installed packages may be difficult to reproduce.", Cost::High),
     rule("Python", &[".pytest_cache"], Evidence::Any(&["CACHEDIR.TAG"]), "Test caches", "pytest recreates cache entries. Last-failed and local plugin state may be lost.", Cost::Low),
     rule("Dart", &[".dart_tool"], Evidence::All(&["package_config.json", "package_graph.json"]), "Tooling metadata", "Run dart pub get (or flutter pub get for a Flutter project) with the original SDK and dependencies. Review other tools’ local state in .dart_tool.", Cost::Medium),
-    rule("PHP", &["vendor"], Evidence::All(&["autoload.php", "composer/installed.json", "composer/autoload_real.php"]), "Dependencies", "Run composer install with the original lockfile, PHP version, extensions and available package sources. Preserve local dependency edits and patches.", Cost::High),
+    check("PHP", &["vendor"], Evidence::All(&["autoload.php", "composer/installed.json", "composer/autoload_real.php"]), "Dependencies", "Run composer install with the original lockfile, PHP version, extensions and available package sources. Preserve local dependency edits and patches.", Cost::High),
     rule("Python", &[".ruff_cache"], Evidence::TaggedCache { tool: "Ruff", creator_line: b"# Automatically created by ruff." }, "Analysis caches", "Run Ruff again with the original version and configuration. Review any files added to the cache by hand.", Cost::Low),
     rule("Python", &[".mypy_cache"], Evidence::TaggedCache { tool: "mypy", creator_line: b"# Automatically created by mypy" }, "Analysis caches", "Run mypy with the original Python environment, plugins and configuration. Incremental type-checking results are recreated.", Cost::Low),
     PYTHON_BYTECODE,
     rule(".NET", &["obj"], Evidence::Any(&["project.assets.json"]), "Build outputs", "Restore NuGet packages and rebuild intermediate files.", Cost::Medium),
-    rule(".NET", &["bin"], Evidence::Any(&["Debug/", "Release/"]), "Build outputs", "Rebuild the project. Unpublished binaries or manually copied files may be present.", Cost::Medium),
+    check(".NET", &["bin"], Evidence::Any(&["Debug/", "Release/"]), "Build outputs", "Rebuild the project. Unpublished binaries or manually copied files may be present.", Cost::Medium),
     rule("Maven", &["target"], Evidence::Any(&["classes/", "maven-status/"]), "Build outputs", "Run the Maven build to recreate compiled classes and packages.", Cost::Medium),
-    rule("Gradle", &["build"], Evidence::Any(&["classes/", "generated/"]), "Build outputs", "Run the Gradle build to regenerate classes and outputs.", Cost::Medium),
+    check("Gradle", &["build"], Evidence::Any(&["classes/", "generated/"]), "Build outputs", "Run the Gradle build to regenerate classes and outputs.", Cost::Medium),
     rule("Gradle", &[".gradle"], Evidence::All(&["buildOutputCleanup/cache.properties", "buildOutputCleanup/outputFiles.bin"]), "Build caches", "Run the same Gradle tasks with the original wrapper, JDK and dependencies. Stop active builds before inspecting local cache state.", Cost::Medium),
 ];
 
