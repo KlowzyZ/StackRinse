@@ -3475,17 +3475,13 @@ dependencies = [
 name = "stackrinse-core"
 version = "0.3.0-alpha.1"
 dependencies = [
- "fs2",
  "libc",
  "rayon",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "socket2",
  "tempfile",
  "thiserror 2.0.21",
- "uuid",
  "windows-sys 0.61.2",
 ]
 
@@ -3507,7 +3503,6 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "ureq",
- "uuid",
  "windows-sys 0.61.2",
 ]
 

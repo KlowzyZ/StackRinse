@@ -30,54 +30,18 @@ pub enum ScanError {
 enum Traversal<'a> {
     Cli(&'a Vaults),
     Desktop(&'a Vaults),
-    #[cfg(all(windows, feature = "managed-qualification"))]
-    Guarded(&'a Vaults, crate::vaults::Identity),
 }
 
 impl Traversal<'_> {
     fn directory(self, path: &Path) -> io::Result<Directory> {
         match self {
             Self::Cli(vaults) | Self::Desktop(vaults) => vaults.chain(path),
-            #[cfg(all(windows, feature = "managed-qualification"))]
-            Self::Guarded(vaults, identity) => {
-                let Directory::Open(mut pinned) = vaults.chain(path)? else {
-                    return Ok(Directory::Vault);
-                };
-                let file = crate::volumes::directory_handle(path)?;
-                let metadata = file.metadata()?;
-                if !metadata.is_dir() || policy::linked(&metadata) {
-                    return Err(io::Error::other("Unverified directory in the managed scan"));
-                }
-                if crate::vaults::identity(&file)? == identity {
-                    return Ok(Directory::Vault);
-                }
-                pinned.push(file);
-                Ok(Directory::Open(pinned))
-            }
         }
     }
 }
 
 fn vaults() -> Result<Vaults, ScanError> {
     Vaults::load().map_err(|error| ScanError::Preferences(error.to_string()))
-}
-
-#[cfg(all(windows, feature = "managed-qualification"))]
-pub(crate) fn scan_with_vault(
-    roots: &[PathBuf],
-    options: &ScanOptions,
-    cancel: &AtomicBool,
-    vault: (u64, [u8; 16]),
-) -> Result<Report, ScanError> {
-    scan_impl(
-        roots,
-        options,
-        ScopeKind::Folders,
-        Traversal::Guarded(&vaults()?, vault),
-        cancel,
-        |_| {},
-        crate::volumes::drive_root,
-    )
 }
 
 fn normalize_root(path: &Path, traversal: Traversal<'_>) -> Result<PathBuf, ScanError> {
@@ -933,28 +897,6 @@ mod tests {
         assert!(report.inventory_complete());
         assert!(report.projects.is_empty());
 
-        #[cfg(windows)]
-        {
-            fs::write(vault.join(policy::VAULT_MARKER), b"").unwrap();
-            let renamed = root.join("renamed-storage");
-            fs::rename(&vault, &renamed).unwrap();
-            assert!(scan(
-                &[renamed.join("private")],
-                &ScanOptions::default(),
-                &ec,
-                |_| {}
-            )
-            .is_err());
-            let report = scan(
-                std::slice::from_ref(&root),
-                &ScanOptions::default(),
-                &ec,
-                |_| {},
-            )
-            .unwrap();
-            assert!(report.projects.is_empty());
-        }
-
         let project = root.join("unrelated-project");
         fixture_project(&project, b"{}");
         fs::write(
@@ -967,43 +909,6 @@ mod tests {
         assert_eq!(item.logical_bytes, 2);
         assert_eq!(item.classification, Classification::Protected);
         assert!(!report.inventory_complete());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn enrolled_directory_stays_hidden_after_rename_and_marker_loss() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let projects = root.join("projects");
-        let vault = projects.join(policy::VAULT_DIRECTORY);
-        fixture_project(&vault.join("hidden-project"), b"private");
-        fs::write(vault.join(policy::VAULT_MARKER), b"").unwrap();
-        let registry = Vaults::fixture(&vault);
-        let moved = projects.join("renamed-builds");
-        fs::rename(&vault, &moved).unwrap();
-        fs::remove_file(moved.join(policy::VAULT_MARKER)).unwrap();
-        fixture_project(&vault.join("replacement-project"), b"untrusted replacement");
-        fixture_project(&projects.join("visible-project"), b"ordinary");
-
-        let cancel = AtomicBool::new(false);
-        let report_at = |root: &Path, traversal| {
-            scan_impl(
-                &[root.to_owned()],
-                &ScanOptions::default(),
-                ScopeKind::Folders,
-                traversal,
-                &cancel,
-                |_| {},
-                crate::volumes::drive_root,
-            )
-        };
-        for traversal in [Traversal::Cli(&registry), Traversal::Desktop(&registry)] {
-            assert!(report_at(&moved.join("hidden-project"), traversal).is_err());
-            let report = report_at(&projects, traversal).unwrap();
-            assert!(report.inventory_complete(), "{:?}", report.warnings);
-            assert_eq!(report.projects.len(), 1);
-            assert_eq!(report.projects[0].name, "visible-project");
-        }
     }
 
     #[test]
@@ -1048,7 +953,7 @@ mod tests {
             &[],
             &ScanOptions::default(),
             scope.clone(),
-            Traversal::Desktop(&Vaults::default()),
+            Traversal::Desktop(&Vaults),
             &cancel,
             |status| *last.lock().unwrap() = status,
             |_, fixed_only| {
@@ -1078,7 +983,7 @@ mod tests {
             &[],
             &ScanOptions::default(),
             scope,
-            Traversal::Desktop(&Vaults::default()),
+            Traversal::Desktop(&Vaults),
             &cancel,
             |_| cancel.store(true, Ordering::Relaxed),
             |_, _| Ok(volume_path.clone()),

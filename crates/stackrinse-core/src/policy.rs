@@ -7,25 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Folder name used by the retired recovery-vault preview. Matched by name only.
 pub const VAULT_DIRECTORY: &str = ".stackrinse-quarantine";
-#[cfg(windows)]
-pub const VAULT_MARKER: &str = ".stackrinse-recovery-vault";
 
-/// The reserved directory is outside both inventory domains. On Windows a
-/// marker also protects the tree after an ordinary same-volume rename.
-pub fn reserved_vault(path: &Path) -> std::io::Result<bool> {
-    let reserved = path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY));
-    #[cfg(windows)]
-    if !reserved {
-        return match fs::symlink_metadata(path.join(VAULT_MARKER)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        };
-    }
-    Ok(reserved)
+pub fn reserved_vault(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY))
 }
 
 pub const VAULT_LEAF: &str = "artifact.stackrinse-held";

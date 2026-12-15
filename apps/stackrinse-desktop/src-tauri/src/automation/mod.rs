@@ -4,7 +4,7 @@ pub(crate) mod model;
 
 use crate::{
     history::{ScanTiming, Snapshot},
-    history_store, lock, recovery, reserve_scan,
+    history_store, lock, reserve_scan,
     settings::{Result, Settings, Store},
     store, Session, Slot,
 };
@@ -27,7 +27,7 @@ use std::{
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
 pub fn now_ms() -> i64 {
     SystemTime::now()
@@ -192,7 +192,7 @@ fn sample(
     }
 }
 
-fn periodic(app: &AppHandle, store: &Store, now: i64) -> Result<Arc<Automation>> {
+fn periodic(store: &Store, now: i64) -> Result<Arc<Automation>> {
     let initial = store.read()?.automation;
     if !initial.alert_prefs.periodic() || now < initial.next_check_at_ms {
         return Ok(initial);
@@ -211,10 +211,6 @@ fn periodic(app: &AppHandle, store: &Store, now: i64) -> Result<Arc<Automation>>
         return Ok(current.automation);
     };
     let drives = prefs.free_space.map(|_| volumes::volumes());
-    let journal = prefs.recovery.then(|| {
-        let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-        recovery::read(&root)
-    });
     Ok(store
         .try_update(|settings| {
             let model = Arc::make_mut(&mut settings.automation);
@@ -259,24 +255,6 @@ fn periodic(app: &AppHandle, store: &Store, now: i64) -> Result<Arc<Automation>>
                     }
                 }
             }
-            match journal {
-                Some(Ok(view)) => model.alert(
-                    sample(
-                        AlertKind::Recovery,
-                        "journal",
-                        None,
-                        Some(view.attention as u64),
-                        None,
-                        now,
-                    ),
-                    view.attention > 0,
-                ),
-                Some(Err(_)) => {
-                    model.monitor_notice =
-                        Some("Recovery journal evidence is temporarily unavailable.".into())
-                }
-                None => (),
-            }
             Ok(())
         })?
         .automation)
@@ -295,7 +273,7 @@ pub(crate) async fn automation_run(
     let config = store(&app)?;
     let initial = config.read()?.automation;
     if profile_id.is_none() && !initial.has_due(now) {
-        return tauri::async_runtime::spawn_blocking(move || periodic(&app, &config, now))
+        return tauri::async_runtime::spawn_blocking(move || periodic(&config, now))
             .await
             .map_err(|e| e.to_string())?;
     }

@@ -110,15 +110,8 @@ def smoke(binary, screenshot):
                 return response.get("result")
 
             try:
-                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Recovery Center"]\')'),
-                         "Desktop recovery navigation did not mount")
-                js('document.querySelector(\'nav button[title="Recovery Center"]\').click()')
-                wait_for(lambda: js('return document.body.innerText.includes("No recovery operations")'),
-                         "Native Recovery Center did not read empty journal state")
-                assert not (Path(tmp) / "data/dev.klowzy.stackrinse/recovery-operations.sqlite3").exists()
-                assert command("recovery_journal", {}) == {
-                    "items": [], "totalItems": 0, "quarantinedBytes": 0, "restoredBytes": 0, "attention": 0
-                }
+                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Settings"]\')'),
+                         "Desktop navigation did not mount")
                 js('document.querySelector(\'nav button[title="Settings"]\').click()')
                 wait_for(lambda: js('return document.body.innerText.includes("About StackRinse")'),
                          "Native About view did not appear")

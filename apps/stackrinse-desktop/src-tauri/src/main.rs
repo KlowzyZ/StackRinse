@@ -5,9 +5,6 @@ mod developer_storage;
 mod distribution;
 mod history;
 mod locations;
-#[cfg(all(windows, feature = "managed-qualification"))]
-mod managed;
-mod recovery;
 mod release_feed;
 mod settings;
 
@@ -39,8 +36,6 @@ struct FreshScan {
     settings: Settings,
     report: Arc<Report>,
     timing: ScanTiming,
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    picked_at: Option<managed::PickedScan>,
 }
 
 #[derive(Default)]
@@ -50,8 +45,6 @@ struct Session {
     last_scan: Mutex<Option<FreshScan>>,
     opened_at_ms: i64,
     storage_scan: Mutex<Option<developer_storage::FreshStorage>>,
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    activity: std::sync::atomic::AtomicU64,
 }
 
 impl Session {
@@ -186,8 +179,6 @@ fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, 
         let file = store(app)?
             .inventory_lock()?
             .ok_or("A scan is already running.")?;
-        #[cfg(all(windows, feature = "managed-shell-qualification"))]
-        session.activity.fetch_add(1, Ordering::Relaxed);
         *slot = Some(ActiveScan {
             cancelled: cancelled.clone(),
             accepting_cancel: true,
@@ -203,10 +194,6 @@ async fn scan(
     request: Option<ScanRequest>,
 ) -> Result<ScanOutcome> {
     let (cancelled, lease) = reserve_scan(&app, &session)?;
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    let picked_at = app
-        .state::<managed::Backend>()
-        .start_scan(request.as_ref(), &session)?;
     let remember = request
         .as_ref()
         .and_then(|request| request.remember)
@@ -291,8 +278,6 @@ async fn scan(
             settings: scan_settings,
             report: result.clone(),
             timing,
-            #[cfg(all(windows, feature = "managed-shell-qualification"))]
-            picked_at,
         });
     }
     drop(lease);
@@ -538,8 +523,6 @@ fn selected_plan(
 
 fn main() {
     let builder = tauri::Builder::default();
-    #[cfg(all(windows, feature = "managed-qualification"))]
-    let builder = builder.manage(managed::Backend::default());
     let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         get_settings,
         locations::list_volumes,
@@ -557,7 +540,6 @@ fn main() {
         cancel_scan,
         measure_containers,
         dry_run,
-        recovery::recovery_journal,
         automation::automation_state,
         automation::automation_preview,
         automation::automation_edit,
@@ -577,23 +559,6 @@ fn main() {
         distribution::diagnostics_preview,
         distribution::export_diagnostics
     ];
-    #[cfg(all(
-        windows,
-        feature = "managed-qualification",
-        not(feature = "managed-shell-qualification")
-    ))]
-    let commands = {
-        let _ = commands;
-        managed::handler()
-    };
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    let commands = move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-        if invoke.message.command().starts_with("managed_") {
-            managed::shell_handler()(invoke)
-        } else {
-            commands(invoke)
-        }
-    };
     builder
         .manage(Session {
             opened_at_ms: automation::now_ms(),
@@ -607,14 +572,10 @@ fn main() {
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { .. } => {
                 app.state::<Session>().begin_shutdown();
-                #[cfg(all(windows, feature = "managed-qualification"))]
-                app.state::<managed::Backend>().cancel();
             }
             tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     app.state::<Session>().begin_shutdown();
-                    #[cfg(all(windows, feature = "managed-qualification"))]
-                    app.state::<managed::Backend>().cancel();
                     // Dispose the WebView2 controller while its parent HWND still exists.
                     #[cfg(windows)]
                     if let Some(window) = app.get_webview_window(&label) {

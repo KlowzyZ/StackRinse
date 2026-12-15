@@ -5,7 +5,6 @@ import type { scanFixture } from "./workspace";
 import type { HistoryDetail } from "../src/history-api";
 import type { StorageLocation, StorageReport } from "../src/developer-storage";
 import type { Report } from "../src/model";
-import type { Journal } from "../src/recovery-center";
 import type { ReleaseCheck } from "../src/distribution";
 import type { ScanRequest, RecentScan, VolumeInventory, Workspace } from "../src/scan-model";
 
@@ -29,8 +28,6 @@ export async function connectDesktop(
     pickFolder?: () => Promise<boolean>;
     scanReport?: () => Report;
     historyError?: () => boolean;
-    recoveryError?: () => boolean;
-    recoveryJournal?: Journal;
     exportReport?: (args: Record<string, unknown>) => boolean;
     releaseCheck?: (includePrerelease: boolean) => ReleaseCheck;
     diagnostics?: { preview: string; saved: boolean };
@@ -273,9 +270,6 @@ export async function connectDesktop(
             args.request as ScanRequest,
           );
         }
-        case "recovery_journal":
-          if (options.recoveryError?.()) throw Error("The recovery journal could not be verified.");
-          return options.recoveryJournal ?? { items: [], totalItems: 0, quarantinedBytes: 0, restoredBytes: 0, attention: 0 };
         case "history_list":
           if (options.historyError?.())
             throw Error("Scan history is unavailable");

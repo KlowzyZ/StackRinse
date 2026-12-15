@@ -542,7 +542,7 @@ test("medium-width navigation fits its longest labels on one line", async ({ pag
   await page.setViewportSize({ width: 1024, height: 706 });
   await page.goto("/");
   await page.evaluate(() => document.fonts.ready);
-  for (const name of ["Developer Storage", "Storage Insights", "Recovery Center"]) {
+  for (const name of ["Developer Storage", "Storage Insights"]) {
     const text = page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name, exact: true }).locator("span").first();
     const lines = await text.evaluate((node) => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
     expect(lines).toBeLessThan(1.15);
