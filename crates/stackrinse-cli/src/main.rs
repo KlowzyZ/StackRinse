@@ -1,8 +1,9 @@
-//! Terminal entry points for the shared, read-only storage engine.
+//! Terminal entry points for the shared storage engine.
 use clap::{ArgAction, Args, Parser, Subcommand};
 use serde::Serialize;
+use stackrinse_core::cleanup::{clean, Method, Outcome, Request};
 use stackrinse_core::storage::{measure_developer_storage, verified_developer_locations};
-use stackrinse_core::{dry_run, scan, Classification, Cost, Report, ScanOptions};
+use stackrinse_core::{dry_run_selected, scan, Classification, Cost, Report, ScanOptions};
 use std::{
     io::{self, BufWriter, IsTerminal, Write},
     path::PathBuf,
@@ -16,8 +17,8 @@ use std::{
     name = "stackrinse",
     version,
     about = "Clean builds. Keep code.",
-    long_about = "Discover generated developer storage and preview cleanup locally. Choose one or more directories to scan. All commands are read-only.",
-    after_help = "Examples:\n  stackrinse scan ./projects --min-size 100MB\n  stackrinse inspect ./projects --json\n  stackrinse clean ./projects --dry-run\n\nExit codes:\n  0 complete   1 operational error   2 invalid arguments\n  3 scan warnings or incomplete check   4 threshold exceeded   130 interrupted"
+    long_about = "Discover generated developer storage and clean it locally. Choose one or more directories to scan. Only clean changes files: it moves items to the Recycle Bin or Trash unless you ask for permanent deletion.",
+    after_help = "Examples:\n  stackrinse scan ./projects --min-size 100MB\n  stackrinse inspect ./projects --json\n  stackrinse clean ./projects --dry-run\n  stackrinse clean ./projects --yes\n\nExit codes:\n  0 complete   1 operational error   2 invalid arguments\n  3 scan warnings or incomplete check   4 threshold exceeded\n  5 some items were not cleaned   130 interrupted"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -69,13 +70,27 @@ enum Command {
     },
     /// Measure the supported local Docker Engine via its read-only storage API.
     Containers,
-    /// Preview a cleanup plan. This build only supports dry runs.
+    /// Move Safe items to the Recycle Bin or Trash after a confirmation.
+    ///
+    /// Without a terminal to confirm in, and without --yes, it only previews.
     Clean {
         #[command(flatten)]
         scope: Scope,
-        /// Explicitly request the default read-only preview.
-        #[arg(long)]
+        /// Preview the plan and change nothing.
+        #[arg(long, conflicts_with = "yes")]
         dry_run: bool,
+        /// Clean without asking for confirmation.
+        #[arg(short, long)]
+        yes: bool,
+        /// Also clean Check items (moved to the Recycle Bin or Trash only).
+        #[arg(long, conflicts_with = "permanent")]
+        include_check: bool,
+        /// Delete Safe items permanently instead of using the Recycle Bin or Trash.
+        #[arg(long)]
+        permanent: bool,
+        /// Append a record of each item to this file instead of the default log.
+        #[arg(long, value_name = "FILE")]
+        log: Option<PathBuf>,
     },
 }
 
@@ -188,11 +203,7 @@ fn inventory(out: &mut impl Write, report: &Report, details: bool) -> io::Result
         )?;
         if details {
             for c in &project.candidates {
-                let classification = match c.classification {
-                    Classification::Rebuildable => "Safe",
-                    Classification::ReviewRequired => "Check",
-                    Classification::Protected => "Kept",
-                };
+                let classification = tier(c.classification);
                 let cost = match c.cost {
                     Cost::Low => "low",
                     Cost::Medium => "medium",
@@ -516,20 +527,65 @@ fn run(cli: Cli) -> io::Result<u8> {
     } else {
         0
     };
-    if cli.quiet {
-        return Ok(status);
-    }
-    let mut out = BufWriter::new(io::stdout().lock());
-    if let Command::Scan { min_size, .. } = cli.command {
-        report.projects.retain(|p| p.logical_bytes >= min_size);
-    }
-    report.projects.sort_by(|a, b| {
-        b.logical_bytes
-            .cmp(&a.logical_bytes)
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    if matches!(cli.command, Command::Clean { .. }) {
-        let plan = dry_run(&report);
+    if let Command::Clean {
+        dry_run: preview,
+        yes,
+        include_check,
+        permanent,
+        log,
+        ..
+    } = &cli.command
+    {
+        let selected = |_: &_, c: &stackrinse_core::Candidate| match c.classification {
+            Classification::Rebuildable => true,
+            Classification::ReviewRequired => *include_check,
+            Classification::Protected => false,
+        };
+        let plan = dry_run_selected(&report, selected);
+        let method = if *permanent {
+            Method::Permanent
+        } else {
+            Method::Trash
+        };
+        let apply = !*preview
+            && !report.cancelled
+            && !plan.candidates().is_empty()
+            && (*yes || confirm(&cli, plan.candidates().len(), plan.logical_bytes(), method)?);
+        if apply {
+            let log = log.clone().or_else(default_log);
+            let outcomes = clean(
+                &Request {
+                    candidates: plan.candidates(),
+                    method,
+                    include_check: *include_check,
+                    options: &options,
+                    log: log.as_deref(),
+                },
+                &cancel,
+                |outcome| {
+                    if cli.verbose {
+                        eprintln!("{}", outcome_line(outcome));
+                    }
+                },
+            );
+            let failed = outcomes.iter().filter(|o| !o.done()).count();
+            if !cli.quiet {
+                let mut out = BufWriter::new(io::stdout().lock());
+                summary(&mut out, &cli, &outcomes, method, log.as_deref())?;
+                out.flush()?;
+            }
+            return Ok(if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                130
+            } else if failed > 0 {
+                5
+            } else {
+                status
+            });
+        }
+        if cli.quiet {
+            return Ok(status);
+        }
+        let mut out = BufWriter::new(io::stdout().lock());
         if cli.json {
             json(
                 &mut out,
@@ -543,20 +599,41 @@ fn run(cli: Cli) -> io::Result<u8> {
         } else {
             writeln!(
                 out,
-                "Dry run · {} candidates · {} logical\nNo files changed.",
+                "Dry run · {} items · {} logical\nNo files changed.{}",
                 plan.candidates().len(),
-                size(plan.logical_bytes())
+                size(plan.logical_bytes()),
+                if *preview || plan.candidates().is_empty() {
+                    ""
+                } else {
+                    " Add --yes to clean."
+                }
             )?;
             for c in plan.candidates() {
                 writeln!(
                     out,
-                    "{:>11}   {}",
+                    "{:>11}   {:<5}   {}",
                     size(c.logical_bytes),
+                    tier(c.classification),
                     terminal_text(&c.path.to_string_lossy())
                 )?;
             }
         }
-    } else if matches!(cli.command, Command::Scan { insights: true, .. }) {
+        out.flush()?;
+        return Ok(status);
+    }
+    if cli.quiet {
+        return Ok(status);
+    }
+    let mut out = BufWriter::new(io::stdout().lock());
+    if let Command::Scan { min_size, .. } = cli.command {
+        report.projects.retain(|p| p.logical_bytes >= min_size);
+    }
+    report.projects.sort_by(|a, b| {
+        b.logical_bytes
+            .cmp(&a.logical_bytes)
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    if matches!(cli.command, Command::Scan { insights: true, .. }) {
         json(
             &mut out,
             &WithInsights {
@@ -575,6 +652,116 @@ fn run(cli: Cli) -> io::Result<u8> {
     }
     out.flush()?;
     Ok(status)
+}
+
+fn tier(classification: Classification) -> &'static str {
+    match classification {
+        Classification::Rebuildable => "Safe",
+        Classification::ReviewRequired => "Check",
+        Classification::Protected => "Kept",
+    }
+}
+
+fn confirm(cli: &Cli, items: usize, bytes: u64, method: Method) -> io::Result<bool> {
+    if cli.json || !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Ok(false);
+    }
+    let action = match method {
+        Method::Trash if cfg!(windows) => "Move to the Recycle Bin",
+        Method::Trash => "Move to the Trash",
+        Method::Permanent => "Permanently delete",
+    };
+    eprint!("{action}: {items} items, {}? [y/N] ", size(bytes));
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
+/// Where each cleanup attempt is recorded unless --log names a file.
+fn default_log() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+            })
+    };
+    let dir = if cfg!(any(windows, target_os = "macos")) {
+        "StackRinse"
+    } else {
+        "stackrinse"
+    };
+    base.map(|base| base.join(dir).join("cleanup-log.jsonl"))
+}
+
+fn outcome_line(outcome: &Outcome) -> String {
+    let path = terminal_text(&outcome.path.to_string_lossy());
+    match &outcome.error {
+        None => format!("{:>11}   cleaned   {path}", size(outcome.logical_bytes)),
+        Some(error) => format!(
+            "{:>11}   kept      {path}: {}",
+            size(outcome.logical_bytes),
+            terminal_text(error)
+        ),
+    }
+}
+
+fn summary(
+    out: &mut impl Write,
+    cli: &Cli,
+    outcomes: &[Outcome],
+    method: Method,
+    log: Option<&std::path::Path>,
+) -> io::Result<()> {
+    let cleaned: u64 = outcomes
+        .iter()
+        .filter(|o| o.done())
+        .map(|o| o.logical_bytes)
+        .sum();
+    let done = outcomes.iter().filter(|o| o.done()).count();
+    if cli.json {
+        #[derive(Serialize)]
+        struct Cleaned<'a> {
+            mode: &'static str,
+            method: Method,
+            cleaned_items: usize,
+            cleaned_logical_bytes: u64,
+            log: Option<&'a std::path::Path>,
+            outcomes: &'a [Outcome],
+        }
+        return json(
+            out,
+            &Cleaned {
+                mode: "clean",
+                method,
+                cleaned_items: done,
+                cleaned_logical_bytes: cleaned,
+                log,
+                outcomes,
+            },
+        );
+    }
+    let place = match method {
+        Method::Trash if cfg!(windows) => "moved to the Recycle Bin",
+        Method::Trash => "moved to the Trash",
+        Method::Permanent => "deleted permanently",
+    };
+    writeln!(
+        out,
+        "{done} of {} items {place} · {}",
+        outcomes.len(),
+        size(cleaned)
+    )?;
+    for outcome in outcomes.iter().filter(|o| !o.done()) {
+        writeln!(out, "{}", outcome_line(outcome))?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

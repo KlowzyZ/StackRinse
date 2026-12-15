@@ -138,3 +138,57 @@ fn threshold_check_has_a_versioned_result_and_keeps_observations_read_only() {
         .join("sample app/node_modules/.package-lock.json")
         .is_file());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn clean_moves_safe_items_to_the_trash_and_logs_them() {
+    let fixture = fixture();
+    let data = fixture.path().join("data");
+    let log = fixture.path().join("log.jsonl");
+    let modules = fixture.path().join("sample app/node_modules");
+    // The Trash lives on the same filesystem as the fixture.
+    let output = command()
+        .env("XDG_DATA_HOME", &data)
+        .args(["clean", "--yes", "--json", "--log"])
+        .arg(&log)
+        .arg(fixture.path().join("sample app").canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["mode"], "clean");
+    assert_eq!(result["method"], "trash");
+    assert_eq!(result["cleaned_items"], 1);
+    assert!(!modules.exists());
+    assert!(data
+        .join("Trash/files/node_modules/.package-lock.json")
+        .exists());
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    // Nothing is left to clean, so a second run changes nothing.
+    let again = run("clean", fixture.path(), &["--yes", "--json"]);
+    assert!(again.status.success(), "{again:?}");
+}
+
+#[test]
+fn clean_permanent_is_explicit_and_safe_only() {
+    let fixture = fixture();
+    assert_eq!(
+        run("clean", fixture.path(), &["--permanent", "--include-check"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let log = fixture.path().join("log.jsonl");
+    let output = command()
+        .args(["clean", "--yes", "--permanent", "--log"])
+        .arg(&log)
+        .arg(fixture.path().join("sample app").canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("1 of 1 items deleted permanently"));
+    assert!(!fixture.path().join("sample app/node_modules").exists());
+    assert!(fixture.path().join("sample app/package.json").exists());
+}

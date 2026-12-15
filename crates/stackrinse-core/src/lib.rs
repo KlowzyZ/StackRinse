@@ -1,4 +1,4 @@
-//! Read-only artifact inventory. Plans are snapshots, never deletion capabilities.
+//! Artifact inventory, review policy and recoverable cleanup. Plans are snapshots; cleanup re-checks every item before it acts.
 pub mod cleanup;
 pub mod containers;
 mod git_index;
