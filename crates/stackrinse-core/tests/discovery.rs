@@ -799,3 +799,36 @@ fn links_inside_an_artifact_do_not_block_cleanup() {
     let report = inventory(&r, Default::default());
     assert!(dry_run(&report).candidates().is_empty());
 }
+
+#[test]
+fn yarn_classic_and_unmarked_node_modules_are_found_without_false_projects() {
+    let (_t, r) = root();
+    // Yarn 1 writes only .yarn-integrity.
+    file(&r, "classic/package.json", "{}");
+    file(&r, "classic/node_modules/.yarn-integrity", "{}");
+    file(&r, "classic/node_modules/left-pad/package.json", "{}");
+    // No package-manager marker at all.
+    file(&r, "bare/package.json", "{}");
+    file(&r, "bare/node_modules/lodash/package.json", "{}");
+    file(
+        &r,
+        "bare/node_modules/lodash/node_modules/x/package.json",
+        "{}",
+    );
+    // A global-style node_modules with no owning project.
+    file(&r, "global/lib/node_modules/tool/package.json", "{}");
+    // An unmarked Rust target is not searched for projects either.
+    file(&r, "crate/Cargo.toml", "");
+    file(&r, "crate/target/package/copy/Cargo.toml", "");
+    let report = inventory(&r, Default::default());
+    let names: Vec<_> = report.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["bare", "classic", "crate"]);
+    let classic = &report.projects[1].candidates[0];
+    assert!(classic.path.ends_with("classic/node_modules"));
+    assert_eq!(classic.classification, Classification::Rebuildable);
+    let bare = &report.projects[0].candidates[0];
+    assert!(bare.path.ends_with("bare/node_modules"));
+    assert_eq!(bare.classification, Classification::ReviewRequired);
+    assert!(bare.reason.contains("package manager"));
+    assert!(report.projects[2].candidates.is_empty());
+}

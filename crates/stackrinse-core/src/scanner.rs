@@ -146,6 +146,8 @@ struct MarkerMatch {
 enum Detection {
     Bytecode,
     Markers(MarkerMatch, Option<MarkerMatch>),
+    /// A `node_modules` beside a manifest with no package-manager marker.
+    Unmarked(&'static rules::Rule),
 }
 
 fn measure(
@@ -161,9 +163,11 @@ fn measure(
         .file_name()
         .and_then(|name| name.to_str())
         .expect("only Unicode candidates are measured");
+    let unmarked = matches!(detection, Detection::Unmarked(_));
     let (rule, marker, conflict) = match detection {
         Detection::Bytecode => (&rules::PYTHON_BYTECODE, None, None),
         Detection::Markers(first, conflict) => (first.rule, Some(first.evidence), conflict),
+        Detection::Unmarked(rule) => (rule, None, None),
     };
     let mut blocked = protection.map(str::to_owned).or_else(|| {
         conflict.as_ref().map(|second| {
@@ -333,6 +337,13 @@ fn measure(
             Classification::Rebuildable,
             "Only interpreter-named bytecode with corresponding source modules was observed."
                 .into(),
+        ),
+        None if unmarked => (
+            Classification::ReviewRequired,
+            format!(
+                "{} project without a package-manager marker in {name}. Check it was installed by a package manager.",
+                rule.ecosystem
+            ),
         ),
         None => match fs::symlink_metadata(path).and_then(|meta| {
             let Ok(volume) = &base_meta else { return Ok(None); };
@@ -624,6 +635,7 @@ fn scan_impl(
             };
             let path = path.as_path();
             if policy::has_git_marker(path)
+                || (path != root_path && rules::never_descend(path))
                 || policy::system_path(path)
                 || policy::excluded(path, &options)
                 || (drive_scan && policy::drive_discovery_skip(path, &root_path))
@@ -830,7 +842,19 @@ fn scan_impl(
                         }
                     });
                     let Some(first) = matches.next() else {
-                        return false;
+                        // An artifact-shaped folder of this project's tool is never
+                        // searched for projects. A node_modules without a marker
+                        // is still offered, in the Check tier.
+                        if let Some(rule) = applicable
+                            .iter()
+                            .copied()
+                            .find(|rule| rule.unmarked_allowed() && rule.matches_directory(name))
+                        {
+                            jobs.push((artifact.clone(), Detection::Unmarked(rule)));
+                            return true;
+                        }
+                        // A source project configured in place is still searched.
+                        return !rules::holds_manifest(artifact);
                     };
                     let detection =
                         if matches!(first.rule.evidence, rules::Evidence::PythonBytecode) {

@@ -31,11 +31,37 @@ pub struct Rule {
     pub safe: bool,
 }
 impl Rule {
+    /// `node_modules` is offered even without a package-manager marker.
+    pub fn unmarked_allowed(&self) -> bool {
+        self.names == ["node_modules"]
+    }
     pub fn matches_directory(&self, name: &str) -> bool {
         self.names.iter().any(|expected| {
             name == *expected || (cfg!(windows) && name.eq_ignore_ascii_case(expected))
         })
     }
+}
+
+/// Folders that never contain the person's own projects. Searching them
+/// would report every installed package as a project.
+pub fn never_descend(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let named =
+        |expected: &str| name == expected || (cfg!(windows) && name.eq_ignore_ascii_case(expected));
+    named("node_modules")
+        || ((named(".venv") || named("venv"))
+            && fs::symlink_metadata(path.join("pyvenv.cfg")).is_ok())
+}
+
+/// Does this folder directly hold a project manifest such as Cargo.toml?
+pub fn holds_manifest(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name().to_str().and_then(manifest).is_some())
+    })
 }
 
 const fn rule(
@@ -85,7 +111,7 @@ pub const RULES: &[Rule] = &[
     check("Godot", &[".godot"], Evidence::All(&[".gdignore", "imported/"]), "Editor caches", "Open the project in Godot to regenerate imports and cache data. Review editor-local state before rebuilding.", Cost::Medium),
     check("Go", &["vendor"], Evidence::Any(&["modules.txt"]), "Dependencies", "Regenerate vendored dependencies with the project’s Go toolchain and module sources. Keep local vendor patches before rebuilding.", Cost::High),
     check("CMake", &["build", "cmake-build-debug", "cmake-build-release"], Evidence::All(&["CMakeCache.txt", "CMakeFiles/"]), "Build outputs", "Reconfigure with the original CMake generator, toolchain and options, then rebuild. Local cache settings and custom outputs may be unique.", Cost::High),
-    rule("Node.js", &["node_modules"], Evidence::Any(&[".package-lock.json", ".modules.yaml", ".yarn-state.yml"]), "Dependencies", "Use the original Node.js version and package manager. A matching lockfile can preserve resolution; registries or local dependency sources may still be needed. Preserve editable dependencies and local package changes.", Cost::High),
+    rule("Node.js", &["node_modules"], Evidence::Any(&[".package-lock.json", ".modules.yaml", ".yarn-state.yml", ".yarn-integrity"]), "Dependencies", "Use the original Node.js version and package manager. A matching lockfile can preserve resolution; registries or local dependency sources may still be needed. Preserve editable dependencies and local package changes.", Cost::High),
     rule("Node.js", &[".next"], Evidence::Any(&["BUILD_ID", "build-manifest.json", "server/"]), "Build outputs", "The next Next.js build recreates its output.", Cost::Medium),
     rule("Node.js", &[".nuxt"], Evidence::Any(&["tsconfig.json", "nuxt.d.ts"]), "Build outputs", "Nuxt regenerates types and build metadata.", Cost::Medium),
     rule("Rust", &["target"], Evidence::Any(&[".rustc_info.json", "CACHEDIR.TAG"]), "Build outputs", "Use the original Rust toolchain, target, features and Cargo build profile. A build may compile dependencies and fetch unavailable sources. Preserve custom outputs.", Cost::High),
