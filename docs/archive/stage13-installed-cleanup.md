@@ -13,4 +13,4 @@ The qualification keeps the inventory lock against competing scans and operation
 
 The alternate-user hosted trial in Stage 9 failed the native known-folder check before app launch. A current-user per-user install is distinct from an independently signed-in Users-only system. The installed probe records the token of the launcher, installer and executable so its Windows qualification can be reported precisely. The [activation follow-up](cleanup-activation-acceptance.md) covers the durable registry, the separate retained disposition fixture and how to reproduce the missing acceptance evidence.
 
-[Producer and low-level native evidence](stage12-practical-cleanup.md) · [Prior hosted profile qualification](distribution.md)
+[Producer and low-level native evidence](stage12-practical-cleanup.md) · [Prior hosted profile qualification](../distribution.md)

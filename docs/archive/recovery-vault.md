@@ -33,3 +33,14 @@ holding entries named `artifact.stackrinse-held`. StackRinse 0.4 and later:
 To restore an item by hand, move the held folder back next to its project and
 give it its original name. To discard it, delete the
 `.stackrinse-quarantine` folder yourself once you no longer need it.
+
+## Design records
+
+The vault's design and qualification documents are kept beside this file:
+[Stage 10 contract](stage10-cleanup-contract.md),
+[Stage 11 managed operations](stage11-managed-operations.md),
+[Stage 12 practical cleanup](stage12-practical-cleanup.md),
+[Stage 13 installed cleanup](stage13-installed-cleanup.md),
+[recoverable operations](recoverable-operations.md),
+[recovery audit](recovery-audit.md) and
+[cleanup activation acceptance](cleanup-activation-acceptance.md).

@@ -45,17 +45,16 @@ The portable build is unsigned and does not need an installer or a development s
 | [Storage Insights](docs/storage-insights.md) | Rank storage consumers, compare compatible scans, and follow each finding back to its evidence. |
 | [Container storage](docs/container-storage.md) | Inspect images, writable layers, BuildKit cache, and volumes on a supported local Docker Engine on Linux. |
 | [Automation](docs/automation.md) | Save scan profiles and opt into daily or weekly read-only measurements and local alerts while the desktop app is open. |
+| [Cleanup](docs/safety.md#how-cleanup-works) | Move confirmed items to the Recycle Bin or Trash from the desktop review or `stackrinse clean`. Each item is checked on disk again before it moves. |
 | [Release checks](docs/updates.md) and [diagnostics](docs/diagnostics.md) | Check for published Windows x64 packages on request and preview or save a local diagnostic report from Settings. |
 
 The current workbench also includes clearer return navigation, a smaller startup bundle and verified native close behavior on Linux. [Desktop lifecycle](docs/native-lifecycle.md) · [Accessibility audit](docs/stage7-audit.md) · [Privacy](docs/privacy.md) · [Distribution support](docs/distribution.md) · [Product readiness](docs/stage9-readiness.md)
-
-The generated-artifact recovery work uses an isolated CPython and NTFS fixture. Normal discovery and Cleanup Review remain non-destructive. [Stage 10 contract](docs/stage10-cleanup-contract.md)
 
 These development features are not part of the public Windows alpha above. See the [changelog](CHANGELOG.md) for details.
 
 ## Safety and privacy
 
-- **The public app is read-only for inspected files.** A dry run previews paths; it does not delete or move them. The user-facing app does not offer cleanup, quarantine, or restore actions.
+- **Nothing moves without your confirmation.** The public alpha is read-only. On `main`, cleanup moves only the items you confirm to the Recycle Bin or Trash, and you can restore them from there. Permanent deletion is a separate CLI option for Safe items only.
 - **Folder names alone are not enough.** StackRinse checks project and artifact evidence and applies filesystem and Git protections. Incomplete or uncertain findings can be excluded from review.
 - **Observed size is not reclaimable space.** A logical byte count measures file lengths seen during a scan; it does not predict how much physical space the filesystem would free.
 - **Scans run locally.** Settings and saved history stay on the device. Exports can include local paths, so review them before sharing.
@@ -72,9 +71,10 @@ Install stable Rust and Cargo. Run these commands from a checkout of the reposit
 cargo run --locked -p stackrinse-cli -- scan ./projects
 cargo run --locked -p stackrinse-cli -- inspect ./projects --json
 cargo run --locked -p stackrinse-cli -- clean ./projects --dry-run
+cargo run --locked -p stackrinse-cli -- clean ./projects
 ```
 
-Replace `./projects` with a folder to inspect. The last command only previews a selection. Use `--help` to see available options. To install the CLI from the checkout: `cargo install --locked --path crates/stackrinse-cli`.
+Replace `./projects` with a folder to inspect. `clean --dry-run` only previews. `clean` shows the plan and asks before moving Safe items to the Recycle Bin or Trash; add `--include-check` to include Check items, `--yes` to skip the question in scripts, or `--permanent` to delete Safe items instead. Each attempt is logged to a local `cleanup-log.jsonl` (`--log` sets the file). Use `--help` to see available options. To install the CLI from the checkout: `cargo install --locked --path crates/stackrinse-cli`.
 
 ### Desktop
 

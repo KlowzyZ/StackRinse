@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Move confirmed items to the Recycle Bin or Trash from the desktop review and with `stackrinse clean`. Each project is re-scanned before anything moves, and every attempt is logged. `--permanent` deletes Safe items only.
+- Show each artifact as Safe, Check or Kept. Vendored dependencies, virtual environments and other items that can hold local edits are Check.
+- Measure links inside artifacts instead of protecting the whole artifact. A link that points outside its project makes the item Check.
+- Read the Git index directly instead of running `git`.
+- Recognise Yarn 1 `node_modules` and stop treating folders inside dependencies as projects.
+- Retire the custom recovery vault and its qualification harness. The code is kept on the `archive/recovery-vault` branch. [Archive notes](docs/archive/recovery-vault.md)
+
 - Prepare a private Windows x64 preview with a matching portable ZIP and per-user installer, checksum verification, and native package checks.
 - Measure verified Bun package caches in Developer Storage, including scoped packages.
 - Clear all entries in a read-only Cleanup Review in one action.

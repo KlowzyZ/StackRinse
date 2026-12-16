@@ -48,4 +48,4 @@ Recommend an **advanced read-only alpha for comprehensive acceptance**. Keep the
 | Signing and release infrastructure | Maintainer-controlled signing and key rotation, authenticated channel and update manifests, Authenticode, Developer ID and notarization where relevant, and verified install failure and rollback against compatible user data. |
 | Must remain unavailable | Real cleanup, quarantine, restoration, permanent deletion, automatic cleaning, real update installation, unsupported background behavior and persistent container trends. |
 
-[Architecture](architecture.md) · [Recovery contract](recoverable-operations.md) · [Safety audit](recovery-audit.md) · [Distribution](distribution.md) · [Update design](updates.md) · [Benchmarks](../benchmarks/README.md)
+[Architecture](architecture.md) · [Recovery contract](archive/recoverable-operations.md) · [Safety audit](archive/recovery-audit.md) · [Distribution](distribution.md) · [Update design](updates.md) · [Benchmarks](../benchmarks/README.md)
