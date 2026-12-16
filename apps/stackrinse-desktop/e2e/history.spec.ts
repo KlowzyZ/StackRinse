@@ -170,13 +170,16 @@ test("filters incompatible snapshots and manages saved history with the keyboard
     await expect(page.getByText("cache", { exact: true })).toBeVisible();
     await pageButton(page, "Overview").click();
     await scan(page);
-    // A symlink inside an otherwise recognized artifact leaves the measurement partial.
-    const { symlinkSync } = await import("node:fs");
-    symlinkSync(
-      "librelay.rlib",
-      join(fixture.root, "relay-engine/target/debug/linked"),
-    );
-    await scan(page);
+    // An unreadable directory inside an otherwise recognized artifact leaves the measurement partial.
+    const { chmodSync, mkdirSync } = await import("node:fs");
+    const locked = join(fixture.root, "relay-engine/target/debug/locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      await scan(page);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
     await pageButton(page, "History").click();
     await expect(
       page.getByText("Incomplete inventories are excluded from comparisons."),
