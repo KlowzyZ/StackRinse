@@ -84,7 +84,6 @@ jobs:
           $script = "target/$env:TARGET/release/nsis/x64/installer.nsi"
           if (-not (Select-String -LiteralPath $script -Pattern '^!include .*[\\/]nsis[\\/]installer-hooks\.nsh"$' -Quiet) -or
               -not (Select-String -LiteralPath $script -Pattern '^\s+!insertmacro NSIS_HOOK_PREINSTALL\s*$' -Quiet)) { throw 'The NSIS path validation hook is not called.' }
-          if (Get-ChildItem apps/stackrinse-desktop/dist/assets -File | Where-Object { $_.Name -like 'managed-*' }) { throw 'Qualification screens cannot be included in the read-only preview.' }
           node .github/release/verify-embedded.mjs "target/$env:TARGET/release" apps/stackrinse-desktop/dist apps/stackrinse-desktop/src-tauri/icons/icon.ico
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .github/release/package-windows.ps1 -OutputDirectory "$env:RUNNER_TEMP/stackrinse-release" -RustNotices "$env:RUNNER_TEMP/stackrinse-rust-notices.txt"

@@ -355,6 +355,65 @@ async fn dry_run(
     selected_plan(&scan.settings, &current, &scan.report, paths)
 }
 
+/// Move the reviewed items to the Recycle Bin or Trash. Every item is checked
+/// again on disk by the core before it is moved. The desktop app offers no
+/// permanent deletion.
+#[tauri::command]
+async fn clean(
+    app: AppHandle,
+    session: State<'_, Session>,
+    paths: Vec<PathBuf>,
+) -> Result<Vec<stackrinse_core::cleanup::Outcome>> {
+    let current = get_settings(app.clone())?;
+    let scan = lock(&session.last_scan)?
+        .clone()
+        .ok_or("Scan a folder first.")?;
+    let review = selected_plan(&scan.settings, &current, &scan.report, paths)?;
+    if review.plan.candidates().is_empty() {
+        return Err("Nothing in this review can be cleaned.".into());
+    }
+    let (cancel, lease) = reserve_scan(&app, &session)?;
+    let worker_lease = lease.clone();
+    let log = app
+        .path()
+        .app_local_data_dir()
+        .map(|dir| dir.join("cleanup-log.jsonl"))
+        .ok();
+    let progress_app = app.clone();
+    let outcomes = tauri::async_runtime::spawn_blocking(move || {
+        let _lease = worker_lease;
+        let options = ScanOptions {
+            exclusions: current
+                .excluded_names
+                .into_iter()
+                .map(PathBuf::from)
+                .chain(current.excluded_paths)
+                .collect(),
+            protected_projects: current.protected_projects,
+        };
+        stackrinse_core::cleanup::clean(
+            &stackrinse_core::cleanup::Request {
+                candidates: review.plan.candidates(),
+                method: stackrinse_core::cleanup::Method::Trash,
+                // The person picked each Check item in the review themselves.
+                include_check: true,
+                options: &options,
+                log: log.as_deref(),
+            },
+            &cancel,
+            |outcome| {
+                let _ = progress_app.emit("clean-progress", outcome);
+            },
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    // The disk changed, so the previous scan can no longer back a review.
+    *lock(&session.last_scan)? = None;
+    drop(lease);
+    Ok(outcomes)
+}
+
 fn history_store(app: &AppHandle) -> Result<HistoryStore> {
     app.path()
         .app_local_data_dir()
@@ -540,6 +599,7 @@ fn main() {
         cancel_scan,
         measure_containers,
         dry_run,
+        clean,
         automation::automation_state,
         automation::automation_preview,
         automation::automation_edit,

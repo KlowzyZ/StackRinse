@@ -16,7 +16,7 @@ import {
   FolderOpen,
   History,
   LayoutDashboard,
-  LockKeyhole,
+  Trash2,
   ScanLine,
   Settings2,
   ShieldCheck,
@@ -40,6 +40,7 @@ import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInv
 import { SavedOverview } from "./saved-overview";
 import { useHistoryIndex } from "./history-api";
 import { Empty, RiskLabel } from "./shared";
+import { binName, CleanupConfirmation } from "./cleanup-confirmation";
 import {
   basename,
   bytes,
@@ -49,6 +50,13 @@ import {
   type Report,
   type Settings,
 } from "./model";
+
+interface CleanOutcome {
+  path: string;
+  logical_bytes: number;
+  method: "trash" | "permanent";
+  error?: string | null;
+}
 
 const navigation = [
   { name: "Overview", icon: LayoutDashboard },
@@ -78,7 +86,7 @@ const subtitles: Partial<Record<Screen, string>> = {
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
   "Storage Insights": "See what contributes most, how it changes, and where to investigate.",
   "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
-  "Cleanup review": "Inspect the exact paths included in your dry run.",
+  "Cleanup review": "Inspect the exact paths before they move to the Recycle Bin or Trash.",
   History: "Browse local snapshots and compare observed artifact sizes.",
   Automation: "Reuse scan scopes, schedule read-only measurements, and review local storage alerts.",
   Settings: "Manage appearance, exclusions, and project protection.",
@@ -131,7 +139,9 @@ function App() {
     [historyNotice, setHistoryNotice] = useState(""),
     [saving, setSaving] = useState(false),
     [selected, setSelected] = useState<Set<string>>(new Set()),
-    [plan, setPlan] = useState<Plan | null>(null);
+    [plan, setPlan] = useState<Plan | null>(null),
+    [confirmOpener, setConfirmOpener] = useState<HTMLButtonElement | null>(null),
+    [cleaning, setCleaning] = useState(false);
   const reviewPanel = useRef<HTMLElement>(null);
   const restoreReviewFocus = useRef(false);
   const main = useRef<HTMLElement>(null);
@@ -545,6 +555,33 @@ function App() {
       setSaving(false);
     }
   }
+  async function clean() {
+    if (!native || !plan?.candidates.length || settingLock.current || scanLock.current || reviewStale) return;
+    const paths = plan.candidates.map((candidate) => candidate.path);
+    settingLock.current = true;
+    setCleaning(true);
+    setError("");
+    try {
+      const outcomes = await invoke<CleanOutcome[]>("clean", { paths });
+      const moved = outcomes.filter((outcome) => !outcome.error);
+      const failed = outcomes.filter((outcome) => outcome.error);
+      const freed = moved.reduce((total, outcome) => total + outcome.logical_bytes, 0);
+      setActionNotice(
+        `Moved ${moved.length} ${moved.length === 1 ? "item" : "items"} (${bytes(freed)}) to the ${binName}.` +
+          (failed.length ? ` ${failed.length} ${failed.length === 1 ? "item was" : "items were"} left in place.` : ""),
+      );
+      if (failed.length) setError(failed.map((outcome) => `${displayPath(outcome.path)}: ${outcome.error}`).join("\n"));
+      setPlan(null);
+      setSelected(new Set());
+      setReviewStale(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      settingLock.current = false;
+      setCleaning(false);
+      setConfirmOpener(null);
+    }
+  }
   function review() {
     navigate("Cleanup review");
     void preview(selected);
@@ -898,11 +935,11 @@ function App() {
                 <header className="sectionHead">
                   <div>
                     <ClipboardCheck />
-                    Dry-run plan
+                    Cleanup review
                   </div>
                   <span className="pill">
-                    <LockKeyhole size={12} />
-                    Preview only
+                    <Trash2 size={12} />
+                    Moves to the {binName}
                   </span>
                 </header>
                 {saving && !plan ? (
@@ -931,8 +968,8 @@ function App() {
                       </button>
                     </div>
                     <dl className="reviewEffects" aria-label="Operation and storage effects">
-                      <div><dt>Effect on files</dt><dd>Files stay in place during this review.</dd></div>
-                      <div><dt>Storage</dt><dd>Logical file lengths. Allocation is unmeasured. Same-volume quarantine generally keeps allocated storage in use.</dd></div>
+                      <div><dt>Effect on files</dt><dd>Nothing changes until you confirm. Cleanup moves the items to the {binName}, where you can restore them.</dd></div>
+                      <div><dt>Storage</dt><dd>Logical file lengths. Space is freed when the {binName} is emptied.</dd></div>
                     </dl>
                     {plan.complete_inventory === false && <p className="prefHint">
                       This inventory is incomplete. The preview shows only candidates eligible for review.
@@ -967,8 +1004,8 @@ function App() {
                       )}
                     </CandidateList>
                     <p className="prefHint">
-                      This preview uses the latest scan. Scan again to inspect
-                      changes on disk.
+                      This review uses the latest scan. Each item is checked
+                      again on disk before it moves.
                     </p>
                   </>
                 ) : (
@@ -994,7 +1031,22 @@ function App() {
                   >
                     Browse projects <ArrowRight size={14} />
                   </button>
-                  <span className="reviewUnavailable"><LockKeyhole size={14} /> Cleanup unavailable</span>
+                  <button
+                    className="primary"
+                    disabled={busy || cleaning || saving || reviewStale || !plan?.candidates.length}
+                    onClick={(event) => setConfirmOpener(event.currentTarget)}
+                  >
+                    <Trash2 size={14} /> Move to {binName}
+                  </button>
+                  {confirmOpener && plan?.candidates.length ? (
+                    <CleanupConfirmation
+                      items={plan.candidates}
+                      opener={confirmOpener}
+                      disabled={cleaning}
+                      cancel={() => setConfirmOpener(null)}
+                      confirm={() => void clean()}
+                    />
+                  ) : null}
                 </footer>
               </section>
             )}

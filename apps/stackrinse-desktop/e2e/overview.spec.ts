@@ -127,14 +127,25 @@ test("filter projects, inspect evidence and review an explicit selection", async
   await expect(
     page.getByRole("button", { name: "Clean selected" }),
   ).toHaveCount(0);
-  await expect(page.getByText("Cleanup unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Move to (Trash|Recycle Bin)$/ })).toBeEnabled();
   await expect(page.getByText("__pycache__", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Move to (Trash|Recycle Bin)$/ }).click();
+  const confirmation = page.getByRole("dialog", { name: /^Move this item to the (Trash|Recycle Bin)\?$/ });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(calls).not.toContain("clean");
   if (process.env.STACKRINSE_SCREENSHOTS) {
     mkdirSync(process.env.STACKRINSE_SCREENSHOTS, { recursive: true });
     await page.screenshot({
       path: join(process.env.STACKRINSE_SCREENSHOTS, "dry-run-review.png"),
     });
   }
+  await page.getByRole("button", { name: /^Move to (Trash|Recycle Bin)$/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Move to (Trash|Recycle Bin)$/ }).click();
+  await expect.poll(() => calls.includes("clean")).toBe(true);
+  await expect(page.getByText(/^Moved 1 item \(.+\) to the (Trash|Recycle Bin)\.$/)).toBeVisible();
+  await expect(page.getByText("Your review is empty")).toBeVisible();
 });
 
 test("appearance is restored and exclusions invalidate inventory", async ({
@@ -369,7 +380,7 @@ test("page and filter artifact paths, then revise the dry-run selection", async 
     await expect(
       page.getByRole("button", { name: "Clean selected" }),
     ).toHaveCount(0);
-    await expect(page.getByText("Cleanup unavailable", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Move to (Trash|Recycle Bin)$/ })).toBeEnabled();
     await page
       .getByRole("button", { name: /Remove from review: .*package-41/ })
       .click();

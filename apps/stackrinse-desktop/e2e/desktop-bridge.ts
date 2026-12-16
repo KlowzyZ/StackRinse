@@ -356,6 +356,17 @@ export async function connectDesktop(
             ),
           };
         }
+        case "clean": {
+          const paths = new Set(args.paths as string[]);
+          return fixture.plan.candidates
+            .filter((candidate) => paths.has(candidate.path))
+            .map((candidate) => ({
+              path: candidate.path,
+              logical_bytes: candidate.logical_bytes,
+              method: "trash",
+              error: null,
+            }));
+        }
         case "plugin:event|listen":
           return Number(args.handler);
         case "plugin:event|unlisten":

@@ -1468,13 +1468,14 @@ select,
 .confirmationDialog h2 { font-weight: 630; font-size: 19px; }
 .confirmationDialog p { margin: 9px 0 17px; color: var(--muted); }
 .confirmationDialog .historyActions, .confirmationDialog .reviewActions { justify-content: end; }
-.managedConfirmation { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); }
-.managedConfirmation[open] { display: flex; flex-direction: column; }
-.managedConfirmationTotal { display: block; font-size: 13px; }
-.managedConfirmationItems { overflow: auto; margin: 12px 0 16px; padding: 0; list-style: none; }
-.managedConfirmationItems li { padding: 8px 0; border-top: 1px solid var(--line); }
-.managedConfirmationItems dd { overflow-wrap: anywhere; }
-.managedDestructive { border-color: var(--bad); color: var(--bad); }
+.cleanupConfirmation { width: min(560px, calc(100% - 32px)); max-height: calc(100% - 32px); }
+.cleanupConfirmation[open] { display: flex; flex-direction: column; }
+.cleanupConfirmationTotal { display: block; font-size: 13px; }
+.cleanupConfirmationItems { overflow: auto; margin: 12px 0 16px; padding: 0; list-style: none; }
+.cleanupConfirmationItems li { padding: 8px 0; border-top: 1px solid var(--line); }
+.cleanupConfirmationItems dd { overflow-wrap: anywhere; }
+.cleanupConfirmationItems li { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.cleanupConfirmationMeta { display: inline-flex; gap: 8px; align-items: center; flex: none; }
 
 .savedOverview {
   display: grid;
@@ -1523,7 +1524,7 @@ select,
   color: var(--accent);
 }
 .skipLink:focus { transform: none; }
-.local svg, .reviewUnavailable svg { color: var(--accent); }
+.local svg { color: var(--accent); }
 .projectRow:focus-visible { outline-offset: -4px; }
 .routeLoading { color: var(--muted); padding: 12px 0; }
 .settingsFailure button { flex: none; margin-inline-start: auto; }
@@ -1589,7 +1590,6 @@ select,
 }
 .scanStatus strong { font-weight: 650; }
 .scanStatus p { color: var(--muted); font-size: 12px; }
-.reviewUnavailable { display: inline-flex; gap: 6px; align-items: center; }
 .candidate .rowIdentity small { overflow-wrap: anywhere; white-space: normal; }
 .historyBreakdown table { font-size: 12px; }
 .historyBreakdown th { overflow-wrap: anywhere; }
@@ -1741,21 +1741,8 @@ select,
 .rememberScope { display: flex; align-items: start; gap: 8px; font-size: 12px; color: var(--muted); }
 .rememberScope input { margin-top: 3px; }
 
-.recoveryTotals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 36px;
-  margin: 0;
-  padding: 14px 16px;
-}
-.recoveryTotals dt, .recoveryPaths dt { color: var(--muted); font-size: 12px; }
-.recoveryTotals dd { margin: 3px 0 0; font: 600 20px var(--mono); }
-.recoveryPaths { padding: 0 16px; }
-.recoveryPaths dd { margin: 0 0 10px; overflow-wrap: anywhere; }
-.recoveryItem > summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
-.recoveryItem ol, .reviewRefusals ul { padding: 0 26px; overflow-wrap: anywhere; }
-.recoveryItem ol { list-style: decimal; }
-.recoveryItem li, .reviewRefusals li { margin: 8px 0; }
+.reviewRefusals ul { padding: 0 26px; overflow-wrap: anywhere; }
+.reviewRefusals li { margin: 8px 0; }
 .reviewRefusals li p { color: var(--muted); font-size: 12px; }
 .reviewEffects { display: grid; gap: 8px; margin: 0 16px; padding: 12px 0; }
 .reviewEffects > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 8px; }
