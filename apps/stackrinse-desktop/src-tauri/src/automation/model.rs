@@ -267,6 +267,7 @@ pub struct AlertPrefs {
     pub project_growth: Option<u64>,
     pub storage_growth: Option<u64>,
     pub failures: bool,
+    /// Retired with the recovery vault; kept so older settings files still load.
     pub recovery: bool,
     pub cooldown: AlertCooldown,
 }
@@ -279,7 +280,7 @@ impl AlertPrefs {
     }
 
     pub fn periodic(self) -> bool {
-        self.free_space.is_some() || self.recovery
+        self.free_space.is_some()
     }
 
     fn enabled(self, kind: AlertKind) -> bool {

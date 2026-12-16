@@ -5,7 +5,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
-  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronRight,
@@ -17,7 +16,7 @@ import {
   FolderOpen,
   History,
   LayoutDashboard,
-  LockKeyhole,
+  Trash2,
   ScanLine,
   Settings2,
   ShieldCheck,
@@ -41,6 +40,7 @@ import { locationPath, modeName, type Progress, type ScanRequest, type VolumeInv
 import { SavedOverview } from "./saved-overview";
 import { useHistoryIndex } from "./history-api";
 import { Empty, RiskLabel } from "./shared";
+import { binName, CleanupConfirmation } from "./cleanup-confirmation";
 import {
   basename,
   bytes,
@@ -51,6 +51,13 @@ import {
   type Settings,
 } from "./model";
 
+interface CleanOutcome {
+  path: string;
+  logical_bytes: number;
+  method: "trash" | "permanent";
+  error?: string | null;
+}
+
 const navigation = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Projects", icon: FolderOpen },
@@ -59,7 +66,6 @@ const navigation = [
   { name: "History", icon: History },
   { name: "Automation", icon: CalendarClock },
   { name: "Cleanup review", icon: ClipboardCheck },
-  { name: "Recovery Center", icon: Archive },
   { name: "Settings", icon: Settings2 },
 ] as const;
 type Screen = (typeof navigation)[number]["name"] | "Project details" | "New scan";
@@ -71,7 +77,6 @@ const titles: Record<Screen, string> = {
   "Cleanup review": "Cleanup review",
   History: "Scan history",
   Automation: "Automation",
-  "Recovery Center": "Recovery Center",
   Settings: "Settings",
   "New scan": "New scan",
   "Project details": "Project details",
@@ -81,20 +86,15 @@ const subtitles: Partial<Record<Screen, string>> = {
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
   "Storage Insights": "See what contributes most, how it changes, and where to investigate.",
   "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
-  "Cleanup review": "Inspect the exact paths included in your dry run.",
+  "Cleanup review": "Inspect the exact paths before they move to the Recycle Bin or Trash.",
   History: "Browse local snapshots and compare observed artifact sizes.",
   Automation: "Reuse scan scopes, schedule read-only measurements, and review local storage alerts.",
-  "Recovery Center": "Inspect recorded quarantine and restoration activity.",
   Settings: "Manage appearance, exclusions, and project protection.",
   "New scan": "Choose the drives or folders to inspect for development artifacts.",
 };
 const native = "__TAURI_INTERNALS__" in window;
-const managedShell = import.meta.env.VITE_STACKRINSE_MANAGED_SHELL === "1"
-  ? lazy(() => import("./managed-shell").then((view) => ({ default: view.ManagedShell })))
-  : null;
 const StorageInsights = lazy(() => import("./storage-insights").then((view) => ({ default: view.StorageInsights })));
 const AutomationView = lazy(() => import("./automation").then((view) => ({ default: view.AutomationView })));
-const RecoveryCenter = lazy(() => import("./recovery-center").then((view) => ({ default: view.RecoveryCenter })));
 const ScanHistory = lazy(() => import("./history").then((view) => ({ default: view.History })));
 const Preferences = lazy(() => import("./preferences").then((view) => ({ default: view.Preferences })));
 
@@ -139,7 +139,9 @@ function App() {
     [historyNotice, setHistoryNotice] = useState(""),
     [saving, setSaving] = useState(false),
     [selected, setSelected] = useState<Set<string>>(new Set()),
-    [plan, setPlan] = useState<Plan | null>(null);
+    [plan, setPlan] = useState<Plan | null>(null),
+    [confirmOpener, setConfirmOpener] = useState<HTMLButtonElement | null>(null),
+    [cleaning, setCleaning] = useState(false);
   const reviewPanel = useRef<HTMLElement>(null);
   const restoreReviewFocus = useRef(false);
   const main = useRef<HTMLElement>(null);
@@ -153,9 +155,8 @@ function App() {
   const overviewData = useMemo(() => summarizeOverview(report), [report]);
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [settingsError, setSettingsError] = useState(false);
-  const [managedBusy, setManagedBusy] = useState(false);
   const baseBusy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
-  const busy = baseBusy || managedBusy;
+  const busy = baseBusy;
   const volumeRefresh = useRef(0);
   const previousVolumeReading = useRef<VolumeInventory | null>(null);
   const [freeSpaceChanges, setFreeSpaceChanges] = useState(new Map<string, number>());
@@ -399,7 +400,7 @@ function App() {
     const nextProfile = Math.min(...automation.profiles.flatMap((profile) =>
       profile.schedule?.enabled ? [profile.schedule.nextAtMs] : []
     ));
-    const periodic = automation.alertPrefs.freeSpace || automation.alertPrefs.recovery;
+    const periodic = automation.alertPrefs.freeSpace;
     const next = Math.min(automation.running ? 0 : nextProfile, periodic ? automation.nextCheckAtMs : Infinity);
     if (!Number.isFinite(next)) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -554,6 +555,33 @@ function App() {
       setSaving(false);
     }
   }
+  async function clean() {
+    if (!native || !plan?.candidates.length || settingLock.current || scanLock.current || reviewStale) return;
+    const paths = plan.candidates.map((candidate) => candidate.path);
+    settingLock.current = true;
+    setCleaning(true);
+    setError("");
+    try {
+      const outcomes = await invoke<CleanOutcome[]>("clean", { paths });
+      const moved = outcomes.filter((outcome) => !outcome.error);
+      const failed = outcomes.filter((outcome) => outcome.error);
+      const freed = moved.reduce((total, outcome) => total + outcome.logical_bytes, 0);
+      setActionNotice(
+        `Moved ${moved.length} ${moved.length === 1 ? "item" : "items"} (${bytes(freed)}) to the ${binName}.` +
+          (failed.length ? ` ${failed.length} ${failed.length === 1 ? "item was" : "items were"} left in place.` : ""),
+      );
+      if (failed.length) setError(failed.map((outcome) => `${displayPath(outcome.path)}: ${outcome.error}`).join("\n"));
+      setPlan(null);
+      setSelected(new Set());
+      setReviewStale(true);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      settingLock.current = false;
+      setCleaning(false);
+      setConfirmOpener(null);
+    }
+  }
   function review() {
     navigate("Cleanup review");
     void preview(selected);
@@ -670,7 +698,7 @@ function App() {
           </div>
           <span className="local">
             <ShieldCheck size={14} />
-            {managedShell ? import.meta.env.VITE_STACKRINSE_EXPERIMENTAL_PREVIEW === "1" ? "Local · Private preview" : "Local · Windows qualification" : "Local · Read-only"}
+            Local · Offline
           </span>
         </header>
         <main id="main-content" ref={main}>
@@ -853,8 +881,7 @@ function App() {
               run={(id) => void runAutomation(id, true)}
               history={(id) => { setHistoryTarget(id); navigate("History"); }}
               openEvidence={(kind, id) => {
-                if (kind === "recovery") navigate("Recovery Center");
-                else if (kind === "free_space") {
+                if (kind === "free_space") {
                   void loadDrives();
                   navigate("Overview");
                   requestAnimationFrame(() => document.querySelector(".driveOverview")?.scrollIntoView());
@@ -903,17 +930,16 @@ function App() {
                 review={() => void review()}
               />
             )}
-            {screen === "Recovery Center" && <RecoveryCenter native={native} managedQualification={!!managedShell} />}
             {screen === "Cleanup review" && (
               <section className="panel" ref={reviewPanel}>
                 <header className="sectionHead">
                   <div>
                     <ClipboardCheck />
-                    Dry-run plan
+                    Cleanup review
                   </div>
                   <span className="pill">
-                    <LockKeyhole size={12} />
-                    Preview only
+                    <Trash2 size={12} />
+                    Moves to the {binName}
                   </span>
                 </header>
                 {saving && !plan ? (
@@ -942,8 +968,8 @@ function App() {
                       </button>
                     </div>
                     <dl className="reviewEffects" aria-label="Operation and storage effects">
-                      <div><dt>Effect on files</dt><dd>Files stay in place during this review.</dd></div>
-                      <div><dt>Storage</dt><dd>Logical file lengths. Allocation is unmeasured. Same-volume quarantine generally keeps allocated storage in use.</dd></div>
+                      <div><dt>Effect on files</dt><dd>Nothing changes until you confirm. Cleanup moves the items to the {binName}, where you can restore them.</dd></div>
+                      <div><dt>Storage</dt><dd>Logical file lengths. Space is freed when the {binName} is emptied.</dd></div>
                     </dl>
                     {plan.complete_inventory === false && <p className="prefHint">
                       This inventory is incomplete. The preview shows only candidates eligible for review.
@@ -978,8 +1004,8 @@ function App() {
                       )}
                     </CandidateList>
                     <p className="prefHint">
-                      This preview uses the latest scan. Scan again to inspect
-                      changes on disk.
+                      This review uses the latest scan. Each item is checked
+                      again on disk before it moves.
                     </p>
                   </>
                 ) : (
@@ -1005,17 +1031,25 @@ function App() {
                   >
                     Browse projects <ArrowRight size={14} />
                   </button>
-                  <span className="reviewUnavailable"><LockKeyhole size={14} /> {managedShell ? "Dry run only" : "Cleanup unavailable"}</span>
+                  <button
+                    className="primary"
+                    disabled={busy || cleaning || saving || reviewStale || !plan?.candidates.length}
+                    onClick={(event) => setConfirmOpener(event.currentTarget)}
+                  >
+                    <Trash2 size={14} /> Move to {binName}
+                  </button>
+                  {confirmOpener && plan?.candidates.length ? (
+                    <CleanupConfirmation
+                      items={plan.candidates}
+                      opener={confirmOpener}
+                      disabled={cleaning}
+                      cancel={() => setConfirmOpener(null)}
+                      confirm={() => void clean()}
+                    />
+                  ) : null}
                 </footer>
               </section>
             )}
-            {managedShell && native && (() => {
-              const ManagedShell = managedShell;
-              const soleCandidate = plan?.complete_inventory && !reviewStale && selected.size === 1 && plan.candidates.length === 1
-                && basename(plan.candidates[0]!.path) === "__pycache__" ? plan.candidates[0]!.path : null;
-              return <ManagedShell screen={screen === "Cleanup review" || screen === "Recovery Center" ? screen : null}
-                candidate={soleCandidate} disabled={baseBusy} onDispatch={clearInventory} onBusy={setManagedBusy} />;
-            })()}
             {screen === "History" && (
               <ScanHistory {...history} native={native} busy={busy} initialId={historyTarget} openOverview={() => navigate("Overview")} />
             )}
@@ -1054,10 +1088,4 @@ function App() {
   );
 }
 const root = createRoot(document.getElementById("root")!);
-if (import.meta.env.VITE_STACKRINSE_MANAGED_QUALIFICATION === "1") {
-  void import("./managed-qualification").then(({ ManagedWorkbench }) => {
-    root.render(<ManagedWorkbench />);
-  });
-} else {
-  root.render(<App />);
-}
+root.render(<App />);

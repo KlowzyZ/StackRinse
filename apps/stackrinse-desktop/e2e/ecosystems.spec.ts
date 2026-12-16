@@ -74,7 +74,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
     await expect(candidate).toContainText(
       "package_config.json and package_graph.json",
     );
-    await expect(candidate).toContainText("Review required");
+    await expect(candidate).toContainText("Safe");
     await expect(candidate).toContainText("dart pub get");
 
     await nav("History").click();
@@ -83,7 +83,7 @@ test("shows the measured ecosystem and separates historical rule versions", asyn
     expect(calls).not.toContain("history_compare");
 
     await page.getByText("Scope and warnings", { exact: true }).click();
-    await expect(page.getByText(/Discovery rules v3/)).toBeVisible();
+    await expect(page.getByText(/Discovery rules v4/)).toBeVisible();
     await page.getByText("Storage breakdown", { exact: true }).click();
     await expect(
       page

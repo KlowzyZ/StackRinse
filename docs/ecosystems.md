@@ -45,9 +45,9 @@ Dart Pub, Composer, Gradle, Ruff and mypy generated the evidence used in the tes
 | Bun and Yarn PnP | The tested isolated Bun install produced links and no stable install marker suitable for this rule set. A lockfile records dependency resolution, while Yarn PnP archives can be intentionally checked in for Zero-Installs. [Bun isolated installs](https://bun.com/docs/pm/isolated-installs) · [Yarn cache](https://yarnpkg.com/features/caching) |
 | Other build systems | In-place Ninja builds can share source and output directories. Meson-generated Ninja trees qualify through the dedicated rule below. Other generators and directory layouts still need producer fixtures. |
 
-## Recoverable cleanup
+## Cleanup tiers
 
-Start with a separately reviewed authorization design for one platform and one narrowly defined artifact class. Use fresh evidence, stable file and volume identities, and operation-time checks of ancestors, repository state, mixed or locally modified content, and exclusions. Record intent before any mutation and verify recovery through interruption and restart. Exercise replacement races, locked files, links, partial failures, and recovery on disposable volumes. Keep logical inventory and confirmed physical recovery as separate measurements.
+Safe rules mark output that the tool regenerates from a lockfile or build: `node_modules`, `.next`, `.nuxt`, Rust `target`, `.pytest_cache`, `.dart_tool`, `.ruff_cache`, `.mypy_cache`, `__pycache__`, .NET `obj`, Maven `target` and `.gradle`. Check rules mark output that can hold local edits or is costly to rebuild: Meson and CMake `build`, SwiftPM `.build`, Godot `.godot`, Go and PHP `vendor`, Python virtual environments, .NET `bin` and Gradle `build`. Cleanup includes Check items only when you ask. [Safety](safety.md#how-cleanup-works)
 
 ## Stage 4 coverage matrix
 

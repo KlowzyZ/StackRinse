@@ -242,7 +242,6 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
         <label>Project growth from compatible history (GiB)<input type="number" step="any" min={0} value={project} onChange={(e) => setProject(e.target.value)} placeholder="Off" /></label>
         <label>Shared storage growth from compatible history (GiB)<input type="number" step="any" min={0} value={storage} onChange={(e) => setStorage(e.target.value)} placeholder="Off" /></label>
         <label className="profileCheck"><input type="checkbox" checked={failures} onChange={(event) => setFailures(event.target.checked)} /> Scheduled scan failures</label>
-        <label className="profileCheck"><input type="checkbox" checked={recovery} onChange={(event) => setRecovery(event.target.checked)} /> Recovery records needing attention</label>
         <label>Minimum time before a resolved alert can recur
           <select value={cooldown} onChange={(event) => setCooldown(event.target.value as AlertPreferences["cooldown"])}>
             <option value="half_hour">30 minutes</option>
@@ -277,7 +276,7 @@ export function AutomationView({ state, workspaces, volumes, busy, error, edit, 
   const enabled = state.profiles.filter((profile) => profile.schedule?.enabled).length;
   return <div className="automationPage">
     <section className="panel automationStatus" aria-label="Monitoring status">
-      <div><span className="eyelabel">Monitoring status</span><strong>{enabled || state.alertPrefs.freeSpace || state.alertPrefs.recovery ? "Monitoring while open" : "No background activity"}</strong><p>Schedules and local alerts run in this window. Closing StackRinse stops monitoring.</p></div>
+      <div><span className="eyelabel">Monitoring status</span><strong>{enabled || state.alertPrefs.freeSpace ? "Monitoring while open" : "No background activity"}</strong><p>Schedules and local alerts run in this window. Closing StackRinse stops monitoring.</p></div>
       <button className="primary" onClick={() => setEditor("new")} disabled={busy || editor !== null}><Plus size={16} /> New profile</button>
     </section>
     {error && <p role="alert" className="locationProblem">{error}</p>}

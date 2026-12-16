@@ -442,47 +442,17 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("ordinary"), b"cache").unwrap();
-        assert!(catalog::safe_directory(&vault, &Vaults::default()).is_err());
+        assert!(catalog::safe_directory(&vault, &Vaults).is_err());
         let report = measure(
             vec![location("fixture", &root)],
             &ScanOptions::default(),
-            &Vaults::default(),
+            &Vaults,
             &AtomicBool::new(false),
             |_| {},
         )
         .unwrap();
         assert_eq!(report.unique_logical_bytes, 5);
         assert!(!report.complete);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn registered_vault_is_not_probed_or_measured_as_a_bun_package() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let caches = root.join("bun-store");
-        let vault = caches.join(crate::policy::VAULT_DIRECTORY);
-        fs::create_dir_all(vault.join("builds")).unwrap();
-        fs::write(vault.join("package.json"), b"hidden package").unwrap();
-        fs::write(vault.join("builds/item"), b"private").unwrap();
-        let vaults = Vaults::fixture(&vault);
-        let alias = caches.join("hidden@1.2.3@@@1");
-        fs::rename(vault, &alias).unwrap();
-        assert!(catalog::safe_directory(&alias.join("builds"), &vaults).is_err());
-        let normal = caches.join("normal@1.2.3@@@1");
-        fs::create_dir(&normal).unwrap();
-        fs::write(normal.join("package.json"), b"{}").unwrap();
-        let report = measure(
-            vec![location("bun-packages", &caches)],
-            &ScanOptions::default(),
-            &vaults,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert!(report.complete);
-        assert_eq!(report.unique_logical_bytes, 2);
-        assert_eq!(report.observations[0].skipped, 1);
     }
 
     #[test]
@@ -509,7 +479,7 @@ mod tests {
         let report = measure(
             vec![location("bun-packages", &root)],
             &ScanOptions::default(),
-            &Vaults::default(),
+            &Vaults,
             &AtomicBool::new(false),
             |_| {},
         )
@@ -543,14 +513,7 @@ mod tests {
             exclusions: vec![blocked],
             ..ScanOptions::default()
         };
-        let report = measure(
-            selected,
-            &options,
-            &Vaults::default(),
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
+        let report = measure(selected, &options, &Vaults, &AtomicBool::new(false), |_| {}).unwrap();
         assert!(report.complete);
         assert_eq!(report.unique_logical_bytes, 6);
         assert_eq!(report.observations[0].logical_bytes, 6);
@@ -575,7 +538,7 @@ mod tests {
         let report = measure(
             vec![location("cache", &root)],
             &ScanOptions::default(),
-            &Vaults::default(),
+            &Vaults,
             &cancelled,
             |_| {
                 cancelled.store(true, Ordering::Relaxed);

@@ -2,30 +2,15 @@ use crate::ScanOptions;
 use std::{
     fs::{self, Metadata},
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
 
+/// Folder name used by the retired recovery-vault preview. Matched by name only.
 pub const VAULT_DIRECTORY: &str = ".stackrinse-quarantine";
-#[cfg(windows)]
-pub const VAULT_MARKER: &str = ".stackrinse-recovery-vault";
 
-/// The reserved directory is outside both inventory domains. On Windows a
-/// marker also protects the tree after an ordinary same-volume rename.
-pub fn reserved_vault(path: &Path) -> std::io::Result<bool> {
-    let reserved = path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY));
-    #[cfg(windows)]
-    if !reserved {
-        return match fs::symlink_metadata(path.join(VAULT_MARKER)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        };
-    }
-    Ok(reserved)
+pub fn reserved_vault(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_DIRECTORY))
 }
 
 pub const VAULT_LEAF: &str = "artifact.stackrinse-held";
@@ -33,6 +18,54 @@ pub const VAULT_LEAF: &str = "artifact.stackrinse-held";
 pub fn held_vault_file(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case(VAULT_LEAF))
+}
+
+/// How an entry inside an artifact relates to filesystem links.
+pub enum LinkKind {
+    /// A regular file or directory.
+    None,
+    /// A symbolic link or junction. Cleanup removes the link and never its target.
+    Link,
+    /// Any other reparse point, such as a cloud-files placeholder.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Other,
+}
+
+pub fn link_kind(meta: &Metadata) -> LinkKind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let attributes = meta.file_attributes();
+        // Offline, recall-on-open and recall-on-data-access placeholders.
+        if attributes & (0x1000 | 0x40000 | 0x400000) != 0 {
+            return LinkKind::Other;
+        }
+        if attributes & 0x400 != 0 {
+            return LinkKind::Link;
+        }
+    }
+    if meta.file_type().is_symlink() {
+        LinkKind::Link
+    } else {
+        LinkKind::None
+    }
+}
+
+/// Resolve `.` and `..` without touching the filesystem, so a link target
+/// can be compared with a directory without following anything.
+pub fn lexical(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 pub fn linked(meta: &Metadata) -> bool {
@@ -221,24 +254,10 @@ pub fn repository_boundary(path: &Path) -> Option<&'static str> {
     None
 }
 
-fn wait_for_index(mut child: Child, cancel: &AtomicBool, timeout: Duration) -> Option<ExitStatus> {
-    let started = Instant::now();
-    let mut delay = Duration::from_millis(1);
-    while !cancel.load(Ordering::Relaxed) && started.elapsed() < timeout {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) => std::thread::sleep(delay),
-            Err(_) => break,
-        }
-        delay = (delay * 2).min(Duration::from_millis(20));
-    }
-    // Reap only the Git process started for this check.
-    let _ = child.kill();
-    let _ = child.wait();
-    None
-}
-
 pub fn tracked(project: &Path, relative: &str, cancel: &AtomicBool) -> Option<&'static str> {
+    if cancel.load(Ordering::Relaxed) {
+        return Some("The Git index could not be verified.");
+    }
     let mut repository = None;
     for dir in project.ancestors() {
         match fs::symlink_metadata(dir.join(".git")) {
@@ -251,95 +270,20 @@ pub fn tracked(project: &Path, relative: &str, cancel: &AtomicBool) -> Option<&'
         }
     }
     let repository = repository?;
-    // ls-files reads the index. Disable hooks, external fsmonitor and optional
-    // index updates; never invoke project commands or filters. Git must be on PATH.
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let executable = std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
-        .find(|file| file.is_file());
-    let Some(executable) = executable else {
-        return Some("Git executable unavailable for index verification.");
-    };
-    let mut git = Command::new(executable);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // A GUI process has no console to inherit. Keep read-only Git checks
-        // from opening a console window for every candidate in a repository.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        git.creation_flags(CREATE_NO_WINDOW);
-    }
-    // Ignore ambient repository/index overrides and injected command config.
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().get(..4).is_some_and(|prefix| {
-            prefix == "GIT_" || (cfg!(windows) && prefix.eq_ignore_ascii_case("GIT_"))
-        }) {
-            git.env_remove(key);
-        }
-    }
     let artifact = project
         .strip_prefix(repository)
         .expect("repository is an ancestor")
         .join(relative);
-    let mut pathspec = std::ffi::OsString::from(if cfg!(any(windows, target_os = "macos")) {
-        ":(icase,literal)"
-    } else {
-        ":(literal)"
-    });
+    let Some(artifact) = artifact.to_str() else {
+        return Some("The Git index could not be verified.");
+    };
     #[cfg(windows)]
-    let artifact = artifact.to_string_lossy().replace('\\', "/");
-    pathspec.push(artifact);
-    let child = git
-        .arg("-C")
-        .arg(repository)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env(
-            "GIT_CONFIG_GLOBAL",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-        )
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "ls-files",
-            "--cached",
-            "--error-unmatch",
-            "--",
-        ])
-        .arg(pathspec)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    let status = child
-        .ok()
-        .and_then(|c| wait_for_index(c, cancel, Duration::from_secs(15)));
-    match status.and_then(|s| s.code()) {
-        Some(0) => Some("The Git index contains tracked paths in this artifact."),
-        Some(1) => None,
-        _ => Some("The Git index could not be verified."),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn interrupted_and_timed_out_git_checks_cannot_approve_a_candidate() {
-        for (cancel, timeout) in [
-            (true, Duration::from_secs(15)),
-            (false, Duration::from_millis(10)),
-        ] {
-            // hash-object waits on our open stdin pipe and does not write an object.
-            let child = Command::new("git")
-                .args(["hash-object", "--stdin"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .spawn()
-                .unwrap();
-            assert!(wait_for_index(child, &AtomicBool::new(cancel), timeout).is_none());
+    let artifact = &artifact.replace('\\', "/");
+    match crate::git_index::tracked(&repository.join(".git"), artifact) {
+        Ok(crate::git_index::Tracked::Yes) => {
+            Some("The Git index contains tracked paths in this artifact.")
         }
+        Ok(crate::git_index::Tracked::No) => None,
+        Err(_) => Some("The Git index could not be verified."),
     }
 }

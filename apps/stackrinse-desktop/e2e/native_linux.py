@@ -110,15 +110,8 @@ def smoke(binary, screenshot):
                 return response.get("result")
 
             try:
-                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Recovery Center"]\')'),
-                         "Desktop recovery navigation did not mount")
-                js('document.querySelector(\'nav button[title="Recovery Center"]\').click()')
-                wait_for(lambda: js('return document.body.innerText.includes("No recovery operations")'),
-                         "Native Recovery Center did not read empty journal state")
-                assert not (Path(tmp) / "data/dev.klowzy.stackrinse/recovery-operations.sqlite3").exists()
-                assert command("recovery_journal", {}) == {
-                    "items": [], "totalItems": 0, "quarantinedBytes": 0, "restoredBytes": 0, "attention": 0
-                }
+                wait_for(lambda: js('return !!document.querySelector(\'nav button[title="Settings"]\')'),
+                         "Desktop navigation did not mount")
                 js('document.querySelector(\'nav button[title="Settings"]\').click()')
                 wait_for(lambda: js('return document.body.innerText.includes("About StackRinse")'),
                          "Native About view did not appear")
@@ -182,8 +175,8 @@ def smoke(binary, screenshot):
                 wait_for(lambda: js('return document.body.innerText.includes("Your review is empty")'),
                          "Removing a preview entry did not clear the selection")
                 assert marker.read_bytes() == b"{}"
-                assert js('return document.querySelector(".reviewFoot .reviewUnavailable")?.textContent.includes("Cleanup unavailable")')
-                assert js('return document.querySelectorAll(".reviewFoot button").length') == 1
+                assert js('return document.querySelector(".reviewFoot .primary")?.textContent.includes("Move to Trash")')
+                assert js('return document.querySelector(".reviewFoot .primary").disabled')
 
                 assert len(command("history_list", {})["entries"]) == 1
                 markers = (Path(__file__).resolve().parents[3] /
@@ -200,7 +193,7 @@ def smoke(binary, screenshot):
                 assert report["totals"]["logical_bytes"] == 1048578 + dart_bytes
                 dart = next(p for p in report["projects"] if p["name"] == "pub-client")
                 candidate = dart["candidates"][0]
-                assert candidate["ecosystem"] == "Dart" and candidate["classification"] == "review_required"
+                assert candidate["ecosystem"] == "Dart" and candidate["classification"] == "rebuildable"
                 (output / "compiled").write_bytes(b"A" * 524288)
                 assert command("scan", request)["totals"]["logical_bytes"] == 524290 + dart_bytes
                 entries = command("history_list", {})["entries"]

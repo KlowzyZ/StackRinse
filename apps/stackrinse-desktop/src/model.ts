@@ -66,9 +66,9 @@ export const initialSettings: Settings = {
   protectedProjects: [],
 };
 export const riskName: Record<Risk, string> = {
-  rebuildable: "Rebuildable",
-  review_required: "Review required",
-  protected: "Protected",
+  rebuildable: "Safe",
+  review_required: "Check",
+  protected: "Kept",
 };
 export const basename = (path: string) =>
   path.split(/[\\/]/).filter(Boolean).pop() || path;

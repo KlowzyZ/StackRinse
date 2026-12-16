@@ -123,7 +123,7 @@ export function DistributionSettings({ native, busy, includePrerelease, saveChan
         {diagnosticsNotice && <p role="status">{diagnosticsNotice}</p>}
         {diagnosticsError && <p role="alert" className="distributionError">{diagnosticsError}</p>}
       </section>}
-      <p>Cleanup is limited to dry-run review in this build.</p>
+      <p>Cleanup moves confirmed items to the Recycle Bin or Trash.</p>
     </div>
   </section>;
 }

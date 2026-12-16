@@ -28,7 +28,7 @@ The Linux design probe compares opened directory ancestry to a retained vault id
 
 Before considering production cleanup, independently qualify namespace and writer exclusion, persistent identity after process and machine restart, journal authenticity and destination durability on disposable Windows volumes. Require an external reviewer and maintainer sign-off on the exact platform, API and artifact class.
 
-The [Stage 9 readiness record](stage9-readiness.md) adds a directory-relative NTFS result, expanded process interruption evidence, and a review of the production read-only journal boundary. The Windows observations below describe the earlier Sprint 7 and Stage 3 probes.
+The [Stage 9 readiness record](../stage9-readiness.md) adds a directory-relative NTFS result, expanded process interruption evidence, and a review of the production read-only journal boundary. The Windows observations below describe the earlier Sprint 7 and Stage 3 probes.
 
 ## Stage 3 protocol and Windows fixture expansion
 

@@ -504,7 +504,7 @@ mod tests {
             };
             Some(root.join(directory).into_os_string())
         };
-        let found = discover(&resolve_test, None, &Vaults::default());
+        let found = discover(&resolve_test, None, &Vaults);
         assert_eq!(
             found
                 .iter()
@@ -531,6 +531,6 @@ mod tests {
         std::os::unix::fs::symlink(root.join("actual"), root.join("link")).unwrap();
         let read =
             |key: &str| (key == "npm_config_cache").then(|| root.join("link").into_os_string());
-        assert!(discover(&read, None, &Vaults::default()).is_empty());
+        assert!(discover(&read, None, &Vaults).is_empty());
     }
 }

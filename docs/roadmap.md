@@ -16,15 +16,11 @@ Extend explainable insights with longer compatible series and producer-qualified
 
 ## Safe cleaning
 
-Start with one platform and a narrowly defined artifact class. Prove candidate identity and authorization across the entire operation. Add switched-ancestor, link, tracked and untracked content, concurrent rename, locked-file, crash and partial-operation fixtures before exposing an executor.
-
-Design recoverable cleanup with its own operation log and verified recovery instructions. Review permanent removal separately. Keep each unsupported mode unavailable on each platform until its safety tests pass.
+Cleanup moves confirmed items to the Recycle Bin or Trash, re-scanning each project first (see [safety](safety.md)). Next steps are the plan's remaining items: age and `.gitignore` filters for Check items, more ecosystem rules, and signed Windows, macOS and Linux builds. The earlier recovery vault is archived in [the archive](archive/recovery-vault.md).
 
 ## Release candidate
 
 The [Stage 9 readiness record](stage9-readiness.md) defines the advanced read-only alpha acceptance scope and the separate signing, native platform and recovery gates.
-
-Stage 10 prioritizes executing a genuinely generated file in the isolated NTFS qualification environment. Stage 11 must extend the producer ownership and persistent vault contract before connecting a production executor. [Stage 10 contract](stage10-cleanup-contract.md)
 
 Measure traversal performance and memory on documented fixtures. Exercise packaged applications on Windows, macOS and Linux, including keyboard navigation, high-DPI and slow or inaccessible volumes. Validate dependency licenses, packaging, installation and upgrade behavior. Stage 8 adds internal package qualification and unsigned, read-only release discovery. Stage 9 should finish standard-user Windows upgrade and uninstall testing, authentic updater and OS signing qualification, and an independent review of narrowly scoped recovery before broader product qualification. Stable publication requires a maintainer decision. [Distribution](distribution.md) · [Update prerequisites](updates.md)
 

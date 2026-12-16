@@ -73,7 +73,7 @@ export function scanFixture(prepare?: (root: string) => void) {
         ),
       );
     const report: Report = cli(["scan", "--insights"]);
-    const plan: Plan = cli(["clean", "--dry-run"]).plan;
+    const plan: Plan = cli(["clean", "--dry-run", "--include-check"]).plan;
     return {
       root,
       report,

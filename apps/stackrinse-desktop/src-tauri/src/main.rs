@@ -5,9 +5,6 @@ mod developer_storage;
 mod distribution;
 mod history;
 mod locations;
-#[cfg(all(windows, feature = "managed-qualification"))]
-mod managed;
-mod recovery;
 mod release_feed;
 mod settings;
 
@@ -39,8 +36,6 @@ struct FreshScan {
     settings: Settings,
     report: Arc<Report>,
     timing: ScanTiming,
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    picked_at: Option<managed::PickedScan>,
 }
 
 #[derive(Default)]
@@ -50,8 +45,6 @@ struct Session {
     last_scan: Mutex<Option<FreshScan>>,
     opened_at_ms: i64,
     storage_scan: Mutex<Option<developer_storage::FreshStorage>>,
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    activity: std::sync::atomic::AtomicU64,
 }
 
 impl Session {
@@ -186,8 +179,6 @@ fn reserve_scan(app: &AppHandle, session: &Session) -> Result<(Arc<AtomicBool>, 
         let file = store(app)?
             .inventory_lock()?
             .ok_or("A scan is already running.")?;
-        #[cfg(all(windows, feature = "managed-shell-qualification"))]
-        session.activity.fetch_add(1, Ordering::Relaxed);
         *slot = Some(ActiveScan {
             cancelled: cancelled.clone(),
             accepting_cancel: true,
@@ -203,10 +194,6 @@ async fn scan(
     request: Option<ScanRequest>,
 ) -> Result<ScanOutcome> {
     let (cancelled, lease) = reserve_scan(&app, &session)?;
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    let picked_at = app
-        .state::<managed::Backend>()
-        .start_scan(request.as_ref(), &session)?;
     let remember = request
         .as_ref()
         .and_then(|request| request.remember)
@@ -291,8 +278,6 @@ async fn scan(
             settings: scan_settings,
             report: result.clone(),
             timing,
-            #[cfg(all(windows, feature = "managed-shell-qualification"))]
-            picked_at,
         });
     }
     drop(lease);
@@ -368,6 +353,65 @@ async fn dry_run(
         .clone()
         .ok_or("Scan a folder first.")?;
     selected_plan(&scan.settings, &current, &scan.report, paths)
+}
+
+/// Move the reviewed items to the Recycle Bin or Trash. Every item is checked
+/// again on disk by the core before it is moved. The desktop app offers no
+/// permanent deletion.
+#[tauri::command]
+async fn clean(
+    app: AppHandle,
+    session: State<'_, Session>,
+    paths: Vec<PathBuf>,
+) -> Result<Vec<stackrinse_core::cleanup::Outcome>> {
+    let current = get_settings(app.clone())?;
+    let scan = lock(&session.last_scan)?
+        .clone()
+        .ok_or("Scan a folder first.")?;
+    let review = selected_plan(&scan.settings, &current, &scan.report, paths)?;
+    if review.plan.candidates().is_empty() {
+        return Err("Nothing in this review can be cleaned.".into());
+    }
+    let (cancel, lease) = reserve_scan(&app, &session)?;
+    let worker_lease = lease.clone();
+    let log = app
+        .path()
+        .app_local_data_dir()
+        .map(|dir| dir.join("cleanup-log.jsonl"))
+        .ok();
+    let progress_app = app.clone();
+    let outcomes = tauri::async_runtime::spawn_blocking(move || {
+        let _lease = worker_lease;
+        let options = ScanOptions {
+            exclusions: current
+                .excluded_names
+                .into_iter()
+                .map(PathBuf::from)
+                .chain(current.excluded_paths)
+                .collect(),
+            protected_projects: current.protected_projects,
+        };
+        stackrinse_core::cleanup::clean(
+            &stackrinse_core::cleanup::Request {
+                candidates: review.plan.candidates(),
+                method: stackrinse_core::cleanup::Method::Trash,
+                // The person picked each Check item in the review themselves.
+                include_check: true,
+                options: &options,
+                log: log.as_deref(),
+            },
+            &cancel,
+            |outcome| {
+                let _ = progress_app.emit("clean-progress", outcome);
+            },
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    // The disk changed, so the previous scan can no longer back a review.
+    *lock(&session.last_scan)? = None;
+    drop(lease);
+    Ok(outcomes)
 }
 
 fn history_store(app: &AppHandle) -> Result<HistoryStore> {
@@ -538,8 +582,6 @@ fn selected_plan(
 
 fn main() {
     let builder = tauri::Builder::default();
-    #[cfg(all(windows, feature = "managed-qualification"))]
-    let builder = builder.manage(managed::Backend::default());
     let commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         get_settings,
         locations::list_volumes,
@@ -557,7 +599,7 @@ fn main() {
         cancel_scan,
         measure_containers,
         dry_run,
-        recovery::recovery_journal,
+        clean,
         automation::automation_state,
         automation::automation_preview,
         automation::automation_edit,
@@ -577,23 +619,6 @@ fn main() {
         distribution::diagnostics_preview,
         distribution::export_diagnostics
     ];
-    #[cfg(all(
-        windows,
-        feature = "managed-qualification",
-        not(feature = "managed-shell-qualification")
-    ))]
-    let commands = {
-        let _ = commands;
-        managed::handler()
-    };
-    #[cfg(all(windows, feature = "managed-shell-qualification"))]
-    let commands = move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-        if invoke.message.command().starts_with("managed_") {
-            managed::shell_handler()(invoke)
-        } else {
-            commands(invoke)
-        }
-    };
     builder
         .manage(Session {
             opened_at_ms: automation::now_ms(),
@@ -607,14 +632,10 @@ fn main() {
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { .. } => {
                 app.state::<Session>().begin_shutdown();
-                #[cfg(all(windows, feature = "managed-qualification"))]
-                app.state::<managed::Backend>().cancel();
             }
             tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => match event {
                 tauri::WindowEvent::CloseRequested { .. } => {
                     app.state::<Session>().begin_shutdown();
-                    #[cfg(all(windows, feature = "managed-qualification"))]
-                    app.state::<managed::Backend>().cancel();
                     // Dispose the WebView2 controller while its parent HWND still exists.
                     #[cfg(windows)]
                     if let Some(window) = app.get_webview_window(&label) {

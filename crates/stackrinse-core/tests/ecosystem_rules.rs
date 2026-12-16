@@ -170,12 +170,19 @@ fn positive_markers_attribute_nested_workspace_artifacts_once() {
         assert_eq!(candidate.path, project.path.join(sample.artifact));
         assert_eq!(candidate.ecosystem, sample.ecosystem);
         assert_eq!(candidate.category, sample.category);
-        assert_eq!(candidate.classification, Classification::ReviewRequired);
+        // Vendored PHP dependencies can carry local patches, so they stay in
+        // the Check tier; tool-owned caches are Safe.
+        let (tier, reason) = if sample.artifact == "vendor" {
+            (Classification::ReviewRequired, "local changes")
+        } else {
+            (Classification::Rebuildable, "regenerates")
+        };
+        assert_eq!(candidate.classification, tier, "{}", sample.label);
         assert!(candidate
             .evidence
             .as_deref()
             .is_some_and(|value| !value.is_empty()));
-        assert!(candidate.reason.contains("local changes"));
+        assert!(candidate.reason.contains(reason));
         assert!(!candidate.rebuild.is_empty());
     }
 }
