@@ -15,7 +15,7 @@ because it duplicated what every desktop already offers, while adding about
 Nothing was lost. The last commit with the vault is preserved as:
 
 - branch `archive/recovery-vault`
-- tag `v0.3.0-alpha.1-recovery`
+- tag `v0.3.0-alpha.1-recovery` on the same commit, `7a1cbee`
 
 Build the archived Windows preview from that tag with the
 `managed-preview` feature, as described in its own README.

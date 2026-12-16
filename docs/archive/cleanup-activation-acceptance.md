@@ -29,7 +29,7 @@ The preparer supplies these before the operator signs in.
 
 ## Run the installed acceptance
 
-Use the Windows sign-in screen to sign in as the test account. Confirm with `whoami /groups` that the account has no Administrators membership. Run the supplied launcher, installer and application with ordinary privileges. The existing [process token probe](https://github.com/KlowzyZ/StackRinse/blob/v0.3.0-alpha.1-recovery/.github/qualification/managed-token.ps1) can record tokens for all three. Expect medium integrity (`S-1-16-8192`), elevation false and Administrators disabled for the actual processes. If those conditions fail, stop the qualification.
+Use the Windows sign-in screen to sign in as the test account. Confirm with `whoami /groups` that the account has no Administrators membership. Run the supplied launcher, installer and application with ordinary privileges. The existing [process token probe](https://github.com/KlowzyZ/StackRinse/blob/archive/recovery-vault/.github/qualification/managed-token.ps1) can record tokens for all three. Expect medium integrity (`S-1-16-8192`), elevation false and Administrators disabled for the actual processes. If those conditions fail, stop the qualification.
 
 | Case | Operator steps | Evidence to save |
 | --- | --- | --- |
