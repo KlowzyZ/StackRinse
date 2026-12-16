@@ -170,16 +170,11 @@ test("filters incompatible snapshots and manages saved history with the keyboard
     await expect(page.getByText("cache", { exact: true })).toBeVisible();
     await pageButton(page, "Overview").click();
     await scan(page);
-    // An unreadable directory inside an otherwise recognized artifact leaves the measurement partial.
-    const { chmodSync, mkdirSync } = await import("node:fs");
-    const locked = join(fixture.root, "relay-engine/target/debug/locked");
-    mkdirSync(locked);
-    chmodSync(locked, 0o000);
-    try {
-      await scan(page);
-    } finally {
-      chmodSync(locked, 0o755);
-    }
+    // A special file inside an otherwise recognized artifact leaves the measurement
+    // partial without a scan warning. Links inside artifacts are now measured.
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("mkfifo", [join(fixture.root, "relay-engine/target/debug/pipe")]);
+    await scan(page);
     await pageButton(page, "History").click();
     await expect(
       page.getByText("Incomplete inventories are excluded from comparisons."),
