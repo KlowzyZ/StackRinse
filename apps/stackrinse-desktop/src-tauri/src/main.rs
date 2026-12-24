@@ -355,9 +355,16 @@ async fn dry_run(
     selected_plan(&scan.settings, &current, &scan.report, paths)
 }
 
-/// Read only the recent tail of the existing local activity log.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CleanupEntry {
+    time: u64,
+    #[serde(flatten)]
+    outcome: stackrinse_core::cleanup::Outcome,
+}
+
+/// Read only complete entries from the recent tail of the local activity log.
 #[tauri::command]
-fn cleanup_activity(app: AppHandle) -> Result<Vec<serde_json::Value>> {
+fn cleanup_activity(app: AppHandle) -> Result<Vec<CleanupEntry>> {
     use std::io::{Read, Seek, SeekFrom};
     let path = app
         .path()

@@ -348,12 +348,30 @@ fn measure(
                     leaf,
                     "debug" | ".rustc_info.json" | "CACHEDIR.TAG" | ".cargo-lock" | ".fingerprint"
                 ))
-                || (name == "node_modules" && meta.is_file() && !leaf.starts_with('.'))
+                || (name.eq_ignore_ascii_case("node_modules")
+                    && meta.is_file()
+                    && !leaf.starts_with('.'))
+                || (name.eq_ignore_ascii_case(".pytest_cache")
+                    && !matches!(leaf, "CACHEDIR.TAG" | "README.md" | ".gitignore" | "v"))
                 || (rule.safe
                     && meta.is_file()
                     && matches!(
                         entry_path.extension().and_then(|e| e.to_str()),
-                        Some("py" | "rs" | "java" | "cs" | "mdx" | "sqlite" | "db" | "zip")
+                        Some(
+                            "py" | "rs"
+                                | "java"
+                                | "cs"
+                                | "mdx"
+                                | "sqlite"
+                                | "db"
+                                | "zip"
+                                | "pdf"
+                                | "docx"
+                                | "xlsx"
+                                | "sql"
+                                | "pem"
+                                | "key"
+                        )
                     )))
         {
             mixed = true;

@@ -172,3 +172,53 @@ fn locked_file_is_reported_as_failure() {
     );
     assert!(!results[0].done() && locked.exists());
 }
+
+#[test]
+fn permanent_cleanup_unlinks_only_the_internal_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/keep.txt"), "safe").unwrap();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("node_modules/.package-lock.json"), "{}").unwrap();
+    let link = root.join("node_modules/dependency");
+    #[cfg(windows)]
+    {
+        // Junctions work on ordinary Windows accounts without symlink privileges.
+        let status = std::process::Command::new("cmd.exe")
+            .current_dir(root)
+            .args([
+                "/d",
+                "/c",
+                "mklink",
+                "/J",
+                "node_modules\\dependency",
+                "src",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.canonicalize().unwrap().join("src"), &link).unwrap();
+    assert!(link.join("keep.txt").exists());
+    let items = artifacts(root);
+    let results = clean(
+        &Request {
+            candidates: &items,
+            method: Method::Permanent,
+            include_check: false,
+            options: &Default::default(),
+            log: None,
+        },
+        &AtomicBool::new(false),
+        |_| {},
+    );
+    assert!(results[0].done(), "{results:?}");
+    assert!(!root.join("node_modules").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("src/keep.txt")).unwrap(),
+        "safe"
+    );
+}

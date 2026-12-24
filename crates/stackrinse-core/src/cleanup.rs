@@ -31,13 +31,14 @@ pub enum Method {
     Permanent,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Outcome {
     pub path: PathBuf,
     pub logical_bytes: u64,
     pub method: Method,
     /// `None` when the item was moved or deleted.
     pub error: Option<String>,
+    #[serde(default)]
     pub skipped: bool,
 }
 

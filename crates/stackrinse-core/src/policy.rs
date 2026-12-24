@@ -180,11 +180,22 @@ pub fn within(path: &Path, ancestor: &Path) -> bool {
     return path.starts_with(ancestor);
     #[cfg(windows)]
     {
+        use std::path::{Component, Prefix};
         let mut child = path.components();
         ancestor.components().all(|part| {
-            child
-                .next()
-                .is_some_and(|next| same_basename(next.as_os_str(), part.as_os_str()))
+            child.next().is_some_and(|next| {
+                // read_link can return C:\... while canonicalize uses \\?\C:\...
+                if let (Component::Prefix(a), Component::Prefix(b)) = (next, part) {
+                    if let (
+                        Prefix::Disk(x) | Prefix::VerbatimDisk(x),
+                        Prefix::Disk(y) | Prefix::VerbatimDisk(y),
+                    ) = (a.kind(), b.kind())
+                    {
+                        return x == y;
+                    }
+                }
+                same_basename(next.as_os_str(), part.as_os_str())
+            })
         })
     }
 }
