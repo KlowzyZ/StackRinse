@@ -54,6 +54,8 @@ import {
 interface CleanOutcome {
   path: string;
   logical_bytes: number;
+  skipped?: boolean;
+  time?: number;
   method: "trash" | "permanent";
   error?: string | null;
 }
@@ -86,7 +88,7 @@ const subtitles: Partial<Record<Screen, string>> = {
   Projects: "Explore projects, artifact sizes, and rebuild costs.",
   "Storage Insights": "See what contributes most, how it changes, and where to investigate.",
   "Developer Storage": "Inspect shared caches, dependency stores, and installed development tools.",
-  "Cleanup review": "Inspect the exact paths before they move to the Recycle Bin or Trash.",
+  "Cleanup review": "Check the selected paths and choose how to remove them.",
   History: "Browse local snapshots and compare observed artifact sizes.",
   Automation: "Reuse scan scopes, schedule read-only measurements, and review local storage alerts.",
   Settings: "Manage appearance, exclusions, and project protection.",
@@ -97,6 +99,18 @@ const StorageInsights = lazy(() => import("./storage-insights").then((view) => (
 const AutomationView = lazy(() => import("./automation").then((view) => ({ default: view.AutomationView })));
 const ScanHistory = lazy(() => import("./history").then((view) => ({ default: view.History })));
 const Preferences = lazy(() => import("./preferences").then((view) => ({ default: view.Preferences })));
+
+function CleanupLog({ rows, title }: { rows: CleanOutcome[]; title: string }) {
+  return <details className="cleanupLog" open={title === "Cleanup results"}>
+    <summary>{title} · {rows.length}</summary>
+    <p>Open the {binName}, select an item and choose {binName === "Recycle Bin" ? "Restore" : "Put Back or Restore"}. Recycled bytes still occupy disk space. Sizes are logical file lengths.</p>
+    <ul>{rows.map((row, i) => <li key={i}>
+      <strong>{row.skipped ? "Skipped" : row.error ? "Failed" : row.method === "trash" ? "Recycled" : "Deleted permanently"}</strong>
+      <span>{bytes(row.logical_bytes)} {row.time && " · " + new Date(row.time * 1000).toLocaleString()}</span>
+      <code>{locationPath(row.path)}</code>{row.error && <span className="historyDanger">{row.error}</span>}
+    </li>)}</ul>
+  </details>;
+}
 
 function App() {
   const history = useHistoryIndex(native);
@@ -142,6 +156,19 @@ function App() {
     [plan, setPlan] = useState<Plan | null>(null),
     [confirmOpener, setConfirmOpener] = useState<HTMLButtonElement | null>(null),
     [cleaning, setCleaning] = useState(false);
+  const [permanent, setPermanent] = useState(false);
+  const [results, setResults] = useState<CleanOutcome[]>([]);
+  const [activity, setActivity] = useState<CleanOutcome[]>([]);
+  const [completed, setCompleted] = useState(0);
+  const lastRequest = useRef<ScanRequest | null>(null);
+  useEffect(() => {
+    if (!native || screen !== "History") return;
+    let active = true;
+    invoke<CleanOutcome[]>("cleanup_activity").then(rows => {
+      if (active) setActivity(rows);
+    }).catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [screen, cleaning]);
   const reviewPanel = useRef<HTMLElement>(null);
   const restoreReviewFocus = useRef(false);
   const main = useRef<HTMLElement>(null);
@@ -156,7 +183,7 @@ function App() {
   const [settingsAttempt, setSettingsAttempt] = useState(0);
   const [settingsError, setSettingsError] = useState(false);
   const baseBusy = loadingSettings || settingsError || scanPhase !== "idle" || saving;
-  const busy = baseBusy;
+  const busy = baseBusy || cleaning;
   const volumeRefresh = useRef(0);
   const previousVolumeReading = useRef<VolumeInventory | null>(null);
   const [freeSpaceChanges, setFreeSpaceChanges] = useState(new Map<string, number>());
@@ -462,13 +489,14 @@ function App() {
       setCancelling(false);
     }
   }
-  async function scan(request: ScanRequest) {
+  async function scan(request: ScanRequest, refreshing = false) {
     if (scanLock.current || settingLock.current || !requireDesktop()) return;
     scanLock.current = true;
     setError("");
     setProgress(null);
     setElapsed(0);
     setScopeLabel(modeName[request.kind.mode]);
+    if (!refreshing) setResults([]);
     setCancelling(false);
     setActionNotice("");
     try {
@@ -477,6 +505,7 @@ function App() {
       setHistoryNotice("");
       setScanPhase("scanning");
       const result = await invoke<Report>("scan", { request });
+      lastRequest.current = request;
       setReport(result);
       setReviewStale(false);
       if (result.recentScans) {
@@ -490,7 +519,10 @@ function App() {
           minute: "2-digit",
         }),
       );
-      if (request.kind.mode === "project" && result.projects.length === 1) {
+      if (refreshing) {
+        setDetail(null);
+        navigate("Cleanup review");
+      } else if (request.kind.mode === "project" && result.projects.length === 1) {
         setDetail(result.projects[0]!);
         navigate("Project details");
       } else {
@@ -560,27 +592,39 @@ function App() {
     const paths = plan.candidates.map((candidate) => candidate.path);
     settingLock.current = true;
     setCleaning(true);
+    setConfirmOpener(null);
+    setCompleted(0);
+    setCancelling(false);
+    setResults([]);
     setError("");
+    let unlisten: (() => void) | undefined;
+    let outcomes: CleanOutcome[];
     try {
-      const outcomes = await invoke<CleanOutcome[]>("clean", { paths });
-      const moved = outcomes.filter((outcome) => !outcome.error);
-      const failed = outcomes.filter((outcome) => outcome.error);
-      const freed = moved.reduce((total, outcome) => total + outcome.logical_bytes, 0);
-      setActionNotice(
-        `Moved ${moved.length} ${moved.length === 1 ? "item" : "items"} (${bytes(freed)}) to the ${binName}.` +
-          (failed.length ? ` ${failed.length} ${failed.length === 1 ? "item was" : "items were"} left in place.` : ""),
-      );
-      if (failed.length) setError(failed.map((outcome) => `${displayPath(outcome.path)}: ${outcome.error}`).join("\n"));
+      unlisten = await listen<CleanOutcome>("clean-progress", () => setCompleted(n => n + 1));
+      outcomes = await invoke<CleanOutcome[]>("clean", { paths, method: permanent ? "permanent" : "trash" });
+      setResults(outcomes);
       setPlan(null);
       setSelected(new Set());
       setReviewStale(true);
     } catch (e) {
       setError(String(e));
+      return;
     } finally {
+      unlisten?.();
       settingLock.current = false;
       setCleaning(false);
-      setConfirmOpener(null);
+      setCancelling(false);
     }
+    const request = lastRequest.current;
+    if (request) await scan(request.kind.mode === "project"
+      ? { ...request, kind: { mode: "folders" }, remember: false } : request, true);
+    const done = outcomes.filter(row => !row.error);
+    const skipped = outcomes.filter(row => row.skipped).length;
+    const total = bytes(done.reduce((sum, row) => sum + row.logical_bytes, 0));
+    const count = done.length + (done.length === 1 ? " item" : " items");
+    setActionNotice((permanent ? 'Permanently deleted ' + count + ' (' + total + ' logical).' :
+      'Moved ' + count + ' (' + total + ') to the ' + binName + '.') +
+      (done.length === outcomes.length ? "" : ' Skipped ' + skipped + ' · Failed ' + (outcomes.length - done.length - skipped)));
   }
   function review() {
     navigate("Cleanup review");
@@ -759,6 +803,11 @@ function App() {
                 <button aria-label="Dismiss notice" onClick={() => setActionNotice("")}><X size={14} /></button>
               </div>
             )}
+            {cleaning && <section className="scanStatus" aria-label="Cleanup progress">
+              <strong role="status">{cancelling ? "Stopping after the current item…" : "Checking and cleaning…"} {completed} of {selected.size}</strong>
+              <progress value={completed} max={selected.size || 1} />
+              <button onClick={() => void cancel()} disabled={cancelling}>Cancel cleanup</button>
+            </section>}
             {scanning && (
               <section className="scanStatus liveScan" aria-label="Live scan progress">
                 <strong role="status"><Activity size={16} aria-hidden="true" /> {cancelling ? "Cancellation requested" : "Scanning " + scopeLabel.toLowerCase()}</strong>
@@ -896,6 +945,13 @@ function App() {
                 <Explorer
                   projects={report?.projects || []}
                   scanned={!!report}
+                  locked={busy || reviewStale || !!report?.cancelled}
+                  selectSafe={paths => {
+                    const next = new Set(paths);
+                    setSelected(next);
+                    navigate("Cleanup review");
+                    void preview(next);
+                  }}
                   open={open}
                   state={explorer}
                   setState={setExplorer}
@@ -939,9 +995,10 @@ function App() {
                   </div>
                   <span className="pill">
                     <Trash2 size={12} />
-                    Moves to the {binName}
+                    Default · {binName}
                   </span>
                 </header>
+                {!!results.length && !plan && <CleanupLog rows={results} title="Cleanup results" />}
                 {saving && !plan ? (
                   <div role="status" className="prefHint">
                     Preparing preview…
@@ -968,8 +1025,8 @@ function App() {
                       </button>
                     </div>
                     <dl className="reviewEffects" aria-label="Operation and storage effects">
-                      <div><dt>Effect on files</dt><dd>Nothing changes until you confirm. Cleanup moves the items to the {binName}, where you can restore them.</dd></div>
-                      <div><dt>Storage</dt><dd>Logical file lengths. Space is freed when the {binName} is emptied.</dd></div>
+                      <div><dt>Effect on files</dt><dd>The {binName} allows restoration. Permanent deletion is available for Safe items only.</dd></div>
+                      <div><dt>Storage</dt><dd>Recycling moves files without reclaiming their space. Logical size can differ from actual free space.</dd></div>
                     </dl>
                     {plan.complete_inventory === false && <p className="prefHint">
                       This inventory is incomplete. The preview shows only candidates eligible for review.
@@ -1005,7 +1062,7 @@ function App() {
                     </CandidateList>
                     <p className="prefHint">
                       This review uses the latest scan. Each item is checked
-                      again on disk before it moves.
+                      again on disk before cleanup.
                     </p>
                   </>
                 ) : (
@@ -1034,13 +1091,18 @@ function App() {
                   <button
                     className="primary"
                     disabled={busy || cleaning || saving || reviewStale || !plan?.candidates.length}
-                    onClick={(event) => setConfirmOpener(event.currentTarget)}
+                    onClick={(event) => { setPermanent(false); setConfirmOpener(event.currentTarget); }}
                   >
                     <Trash2 size={14} /> Move to {binName}
                   </button>
+                  {!!plan?.candidates.length && plan.candidates.every(c => c.classification === "rebuildable") &&
+                    <button className="historyDanger" disabled={busy || reviewStale}
+                      onClick={event => { setPermanent(true); setConfirmOpener(event.currentTarget); }}>Delete permanently</button>}
                   {confirmOpener && plan?.candidates.length ? (
                     <CleanupConfirmation
                       items={plan.candidates}
+                      displayPath={displayPath}
+                      permanent={permanent}
                       opener={confirmOpener}
                       disabled={cleaning}
                       cancel={() => setConfirmOpener(null)}
@@ -1050,6 +1112,7 @@ function App() {
                 </footer>
               </section>
             )}
+            {screen === "History" && !!activity.length && <section className="panel"><CleanupLog rows={activity} title="Cleanup activity" /></section>}
             {screen === "History" && (
               <ScanHistory {...history} native={native} busy={busy} initialId={historyTarget} openOverview={() => navigate("Overview")} />
             )}

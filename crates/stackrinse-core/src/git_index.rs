@@ -5,21 +5,13 @@
 //! fsmonitor or configuration from the repository.
 
 use bstr::{BStr, ByteSlice};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::{fs, io, path::Path};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Tracked {
     No,
     Yes,
 }
-
-type Cached = (PathBuf, Option<SystemTime>, u64, Arc<gix_index::File>);
-static LAST: Mutex<Option<Cached>> = Mutex::new(None);
 
 fn object_hash(git_dir: &Path) -> gix_index::hash::Kind {
     let config = fs::read(git_dir.join("config")).unwrap_or_default();
@@ -35,25 +27,21 @@ fn object_hash(git_dir: &Path) -> gix_index::hash::Kind {
     }
 }
 
-fn load(git_dir: &Path) -> io::Result<Option<Arc<gix_index::File>>> {
+fn load(git_dir: &Path) -> io::Result<Option<gix_index::File>> {
     let path = git_dir.join("index");
-    let meta = match fs::metadata(&path) {
-        Ok(meta) => meta,
-        // A repository without an index has nothing tracked yet.
+    match fs::symlink_metadata(git_dir.join("index.lock")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        _ => return Err(io::Error::other("Git index is being updated")),
+    }
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && !crate::policy::linked(&meta) => {}
+        Ok(_) => return Err(io::Error::other("Unexpected Git index type")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
-    };
-    let key = (path.clone(), meta.modified().ok(), meta.len());
-    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((p, m, l, file)) = last.as_ref() {
-        if (p, m, l) == (&key.0, &key.1, &key.2) {
-            return Ok(Some(file.clone()));
-        }
     }
+    // A same-size index replacement can preserve mtime. Never authorize from a cache.
     let file = gix_index::File::at(&path, object_hash(git_dir), false, Default::default())
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let file = Arc::new(file);
-    *last = Some((key.0, key.1, key.2, file.clone()));
     Ok(Some(file))
 }
 
@@ -135,6 +123,18 @@ mod tests {
         assert_eq!(tracked(&git_dir, "app/build").unwrap(), Tracked::No);
         // A sibling that only shares a name prefix is not inside the artifact.
         assert_eq!(tracked(&git_dir, "app/dis").unwrap(), Tracked::No);
+        // Replacing an index with one of the same length and mtime must
+        // never reuse the earlier "not tracked" answer.
+        let index = git_dir.join("index");
+        let stamp = fs::metadata(&index).unwrap().modified().unwrap();
+        git(&["mv", "app/dist2", "app/build"]);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&index)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert_eq!(tracked(&git_dir, "app/build").unwrap(), Tracked::Yes);
         // A damaged index never approves cleanup.
         fs::write(git_dir.join("index"), b"DIRC broken").unwrap();
         assert!(tracked(&git_dir, "app/build").is_err());

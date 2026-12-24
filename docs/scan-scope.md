@@ -20,7 +20,7 @@ All-drive eligibility requires verified Windows system-volume or data-partition 
 
 ## Traversal
 
-The scanner looks for supported project manifests and generated artifact evidence. It skips operating system locations, recovery folders, the Recycle Bin, System Volume Information, and Git metadata. Drive scans also skip AppData and Local Settings directories. Junctions, mount points, symbolic links and cloud placeholders are excluded. The scanner checks Windows volume paths and holds directory handles during inspection. Unix traversal skips entries whose device differs from the selected root.
+The scanner looks for supported project manifests and generated artifact evidence. It skips operating system locations, recovery folders, the Recycle Bin, System Volume Information, and Git metadata. Drive scans also skip AppData, Local Settings and common global toolchain and package stores. Select a specific folder to inspect workspaces under those names. Junctions, mount points, symbolic links and cloud placeholders are excluded. The scanner checks Windows volume paths and holds directory handles during inspection. Unix traversal skips entries whose device differs from the selected root.
 
 Access errors produce warnings and leave accessible siblings visible. Excluded discovery directories count as policy skips. A candidate with an incomplete measurement stays protected. Directory counts reflect discovery. Logical byte counts reflect observed artifact lengths and cannot estimate safe physical space recovery. An entire drive scope still reports only recognized artifacts.
 

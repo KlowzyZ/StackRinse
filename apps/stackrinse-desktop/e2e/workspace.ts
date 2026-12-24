@@ -57,14 +57,14 @@ export function scanFixture(prepare?: (root: string) => void) {
     const cli = (args: string[]) =>
       JSON.parse(
         execFileSync(
-          "cargo",
+          process.env.STACKRINSE_CLI || "cargo",
           [
-            "run",
+            ...(process.env.STACKRINSE_CLI ? [] : ["run",
             "--locked",
             "--quiet",
             "-p",
             "stackrinse-cli",
-            "--",
+            "--"]),
             ...args,
             root,
             "--json",

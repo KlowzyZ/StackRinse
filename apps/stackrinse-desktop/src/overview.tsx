@@ -1,3 +1,4 @@
+import { locationPath } from "./scan-model";
 import { useState, type ReactNode } from "react";
 import { ExportControl } from "./export-control";
 import {
@@ -425,7 +426,7 @@ export function Overview({
             </button>
           </header>
           {data.top.length ? (
-            data.top.map((p) => <ProjectRow key={p.path} p={p} open={open} />)
+            data.top.map((p) => <ProjectRow key={p.path} p={p} open={open} displayPath={path => locationPath(path, report?.scope)} />)
           ) : (
             <Empty title={report ? "No projects discovered" : "Ready to scan"}>
               {report

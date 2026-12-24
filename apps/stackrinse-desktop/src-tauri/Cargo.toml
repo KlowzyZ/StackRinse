@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Offline developer storage discovery and dry-run review"
+description = "Developer storage discovery and reviewed cleanup"
 publish = false
 
 [build-dependencies]

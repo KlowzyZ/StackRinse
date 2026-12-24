@@ -215,7 +215,23 @@ pub fn drive_discovery_skip(path: &Path, root: &Path) -> bool {
     relative.components().next().is_some_and(|entry| {
         system_entry(&entry.as_os_str().to_string_lossy().to_ascii_lowercase())
     }) || path.file_name().is_some_and(|name| {
-        name.eq_ignore_ascii_case("AppData") || name.eq_ignore_ascii_case("Local Settings")
+        [
+            "AppData",
+            "Local Settings",
+            ".npm",
+            ".pnpm-store",
+            ".nuget",
+            ".rustup",
+            ".cache",
+            ".pub-cache",
+            ".m2",
+            ".vscode",
+            ".gradle",
+            ".cargo",
+            "site-packages",
+        ]
+        .iter()
+        .any(|skip| name.eq_ignore_ascii_case(skip))
     })
 }
 

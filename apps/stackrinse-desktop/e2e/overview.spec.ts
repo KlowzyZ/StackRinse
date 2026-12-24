@@ -443,8 +443,8 @@ test("first launch has one scan action and keyboard detail return restores proje
     .getByRole("button", { name: "Projects", exact: true }).click();
   await page.getByRole("textbox", { name: "Search projects" }).fill("signal");
   const project = page.getByRole("button", { name: /^signal-notebook/ });
-  await project.focus();
-  await page.keyboard.press("Enter");
+  await expect(page.locator(".projectRow")).toHaveCount(1);
+  await project.press("Enter");
   await expect(page.getByRole("heading", { name: "signal-notebook" })).toBeFocused();
   await page.locator("main").getByRole("button", { name: "Back to Projects", exact: true }).click();
   await expect(project).toBeFocused();
@@ -558,4 +558,21 @@ test("medium-width navigation fits its longest labels on one line", async ({ pag
     const lines = await text.evaluate((node) => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
     expect(lines).toBeLessThan(1.15);
   }
+});
+
+test("filtered bulk review and explicit permanent confirmation refresh the scan", async ({page}) => {
+  const calls = await connectDesktop(page,fixture);
+  await page.goto("/");
+  await startFolderScan(page);
+  await page.getByRole("button", {name:"Projects",exact:true}).click();
+  await page.getByLabel("Minimum artifact size").selectOption("1048576");
+  await page.getByRole("button", {name:"Review all Safe (2)"}).click();
+  await page.getByRole("button", {name:"Delete permanently"}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("cannot be restored");
+  expect(calls).not.toContain("clean");
+  await dialog.getByRole("button", {name:"Delete permanently"}).click();
+  await expect(page.getByText(/Permanently deleted 2 items/)).toBeVisible();
+  await expect(page.locator(".cleanupLog li")).toHaveCount(2);
+  expect(calls.filter(c => c === "scan")).toHaveLength(2);
 });

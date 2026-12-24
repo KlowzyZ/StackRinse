@@ -1,6 +1,6 @@
 # Privacy and diagnostics
 
-StackRinse performs project scans and storage analysis locally. Saved settings can include folder paths, workspace names, profile scope and directory identity, exclusions and protection preferences. Saved history can contain paths and observations. The separate Recovery Center reads the existing local operation journal. Alerts are visible inside the workbench and use those local records.
+StackRinse performs project scans and storage analysis locally. Saved settings can include folder paths, workspace names, profile scope and directory identity, exclusions and protection preferences. Saved history can contain paths and observations. Cleanup appends paths, times, methods, logical sizes and results to cleanup-log.jsonl in local app data. The activity view reads up to 100 recent entries. Clearing scan history leaves this log in place.
 
 Project, Developer Storage, drive and container observations retain their own accounting boundaries. The opt-in Linux Docker integration makes a bounded read-only request to a qualified local engine. Container observations are session-only by default. The desktop app has no telemetry or upload flow.
 

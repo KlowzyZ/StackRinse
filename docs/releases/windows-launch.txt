@@ -5,7 +5,7 @@ StackRinse | Windows x64
 2. Extract the ZIP to a folder you can write to.
 3. Ensure Microsoft Edge WebView2 Evergreen Runtime is installed.
    https://developer.microsoft.com/microsoft-edge/webview2/
-4. Open StackRinse.exe. This alpha is unsigned. Windows may display a
+4. Open StackRinse.exe. This beta is unsigned. Windows may display a
    reputation warning. Follow your organization's policy for unsigned apps.
 
 The app requires an x64 Windows 10 or 11 system with WebView2 Evergreen.
@@ -18,10 +18,11 @@ the current user's Windows app data directories, including after a move
 or re-extraction of the executable.
 
 Use New scan to choose Windows drives, folders or saved workspaces.
-Inventory and dry-run review are read-only.
-Actual cleanup, quarantine, restoration and permanent deletion are
-unavailable. Observed logical bytes are file sizes, with no guaranteed
-disk-space recovery.
+Review selected projects and stop running builds before cleanup.
+Recycle Bin is the default. Open it and choose Restore to recover an
+item while it is still available. Recycled items still occupy disk space.
+Delete permanently is irreversible and is offered only for Safe selections.
+Reported logical bytes can differ from the change in free disk space.
 
-See BUILD.txt for the build commit and executable checksum.
-Issues: https://github.com/KlowzyZ/StackRinse/issues
+See BUILD.txt for the source commit and executable checksum.
+https://github.com/KlowzyZ/StackRinse/issues

@@ -224,10 +224,7 @@ impl Store {
         builder.create(&self.0).map_err(|e| e.to_string())
     }
 
-    pub(crate) fn try_update(
-        &self,
-        change: impl FnOnce(&mut Settings) -> Result<()>,
-    ) -> Result<Settings> {
+    pub(crate) fn lock_settings(&self) -> Result<File> {
         self.ensure_directory()?;
         let lock = OpenOptions::new()
             .create(true)
@@ -238,6 +235,14 @@ impl Store {
             .map_err(|e| e.to_string())?;
         lock.try_lock_exclusive()
             .map_err(|_| "Settings are busy. Try again.".to_string())?;
+        Ok(lock)
+    }
+
+    pub(crate) fn try_update(
+        &self,
+        change: impl FnOnce(&mut Settings) -> Result<()>,
+    ) -> Result<Settings> {
+        let _lock = self.lock_settings()?;
         let mut settings = self.read()?;
         let previous = settings.clone();
         change(&mut settings)?;

@@ -356,6 +356,7 @@ export async function connectDesktop(
             ),
           };
         }
+        case "cleanup_activity": return [];
         case "clean": {
           const paths = new Set(args.paths as string[]);
           return fixture.plan.candidates
@@ -363,7 +364,7 @@ export async function connectDesktop(
             .map((candidate) => ({
               path: candidate.path,
               logical_bytes: candidate.logical_bytes,
-              method: "trash",
+              method: args.method,
               error: null,
             }));
         }

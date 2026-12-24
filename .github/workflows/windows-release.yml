@@ -1,16 +1,13 @@
-name: Private Windows x64 maintainer preview
+name: Windows x64 distribution
 
 on:
   workflow_dispatch:
-    inputs:
-      source_commit:
-        description: Exact verified main commit SHA to package
-        required: true
-        type: string
-      recipient_certificate:
-        description: Base64 DER RSA certificate for CMS encryption. Supply the public certificate only.
-        required: true
-        type: string
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: distribution-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -18,15 +15,12 @@ permissions:
 jobs:
   portable:
     name: Verified Windows x64 portable and per-user installer
-    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      RUSTUP_TOOLCHAIN: '1.100.1'
+      RUSTUP_TOOLCHAIN: 'stable'
       TARGET: x86_64-pc-windows-msvc
       CARGO_INCREMENTAL: '0'
-      VITE_STACKRINSE_MANAGED_QUALIFICATION: '0'
-      VITE_STACKRINSE_MANAGED_SHELL: '0'
     defaults:
       run:
         shell: pwsh
@@ -34,24 +28,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Bind the preview to its verified source
-        env:
-          EXPECTED_COMMIT: ${{ inputs.source_commit }}
-        run: |
-          if ($env:EXPECTED_COMMIT -cnotmatch '^[0-9a-f]{40}$' -or
-              $env:EXPECTED_COMMIT -cne $env:GITHUB_SHA -or
-              (git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Run the preview from the exact verified main commit.' }
-      - name: Validate public recipient certificate
-        env:
-          RECIPIENT_CERT: ${{ inputs.recipient_certificate }}
-        run: |
-          $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
-              [Convert]::FromBase64String($env:RECIPIENT_CERT))
-          $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificate)
-          if ($certificate.HasPrivateKey -or -not $rsa -or $rsa.ExportParameters($false).Modulus.Length -lt 384) {
-              throw 'Supply a public RSA certificate with a key of at least 3072 bits.'
-          }
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer", $certificate.RawData)
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22.22.0'
@@ -61,10 +37,11 @@ jobs:
         working-directory: apps/stackrinse-desktop
         run: |
           npm ci
+          npm audit --omit=dev --audit-level=high
       - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --target $env:TARGET
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          shared-key: qualified-release-x86_64-pc-windows-msvc
+          shared-key: release-x86_64-pc-windows-msvc
       - name: Review locked Rust dependency licenses
         run: |
           $tool = "$env:RUNNER_TEMP/cargo-about.tar.gz"
@@ -99,7 +76,6 @@ jobs:
           $hash = (Get-FileHash "$delivery/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Add-Content "$delivery/SHA256SUMS.txt" -Encoding ascii
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/stackrinse-unpacked/BUILD.txt" -Destination "$delivery/BUILD.txt"
-          Copy-Item -LiteralPath 'docs/releases/maintainer-preview.md' -Destination "$delivery/ACCEPTANCE.md"
           "- Installer SHA-256 $hash" | Add-Content $env:GITHUB_STEP_SUMMARY
       - name: Smoke-test the extracted app in native Windows
         id: smoke
@@ -108,24 +84,10 @@ jobs:
           if (Test-Path "$env:RUNNER_TEMP/stackrinse-windows-native.png") {
             'capture=true' | Add-Content $env:GITHUB_OUTPUT
           }
-      - name: Encrypt release files for the maintainer
-        run: |
-          Add-Type -AssemblyName System.Security.Cryptography.Pkcs
-          $bundle = "$env:RUNNER_TEMP/stackrinse-delivery.zip"
-          Compress-Archive -Path "$env:RUNNER_TEMP/stackrinse-release/*" -DestinationPath $bundle
-          $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
-              [IO.File]::ReadAllBytes("$env:RUNNER_TEMP/stackrinse-recipient.cer"))
-          $recipient = [System.Security.Cryptography.Pkcs.CmsRecipient]::new($certificate)
-          $content = [System.Security.Cryptography.Pkcs.ContentInfo]::new([IO.File]::ReadAllBytes($bundle))
-          $oid = [System.Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.1.42')
-          $cipher = [System.Security.Cryptography.Pkcs.AlgorithmIdentifier]::new($oid)
-          $envelope = [System.Security.Cryptography.Pkcs.EnvelopedCms]::new($content, $cipher)
-          $envelope.Encrypt($recipient)
-          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/StackRinse-Windows-x64.cms", $envelope.Encode())
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: StackRinse-Windows-x64-encrypted
-          path: ${{ runner.temp }}/StackRinse-Windows-x64.cms
+          name: StackRinse-Windows-x64
+          path: ${{ runner.temp }}/stackrinse-release/
           if-no-files-found: error
           retention-days: 14
       - name: Retain verified native scan screen capture

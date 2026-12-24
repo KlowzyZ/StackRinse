@@ -840,3 +840,68 @@ fn yarn_classic_and_unmarked_node_modules_are_found_without_false_projects() {
     assert!(bare.reason.contains("package manager"));
     assert!(report.projects[2].candidates.is_empty());
 }
+
+#[test]
+fn frameworks_and_game_engines_need_project_and_tool_evidence() {
+    let (_temp, root) = root();
+    for path in [
+        "web/package.json",
+        "web/.vite/deps/_metadata.json",
+        "web/.turbo/cache/task.tar.zst",
+        "web/.next/BUILD_ID",
+        "web/.nuxt/nuxt.d.ts",
+        "web/.output/nitro.json",
+        "web/.output/server/index.mjs",
+        "web/node_modules/.bun/pkg/index.js",
+        "web/.gitignore",
+        "web/dist/keep.html",
+        "unity/ProjectSettings/ProjectVersion.txt",
+        "unity/Assets/Scene.unity",
+        "unity/Packages/manifest.json",
+        "unity/Library/ArtifactDB",
+        "unreal/Game.uproject",
+        "unreal/Intermediate/Build/gen.cpp",
+        "unreal/Saved/SaveGames/save",
+        "flutter/pubspec.yaml",
+        "flutter/build/flutter_assets/font",
+        "mobile/build.gradle.kts",
+        "mobile/build/outputs/apk/app.apk",
+        "rust/Cargo.toml",
+        "rust/target/.rustc_info.json",
+        "rust/target/release/binary",
+    ] {
+        file(&root, path, "x");
+    }
+    file(&root, "web/.gitignore", "/.vite/\ndist/");
+    let report = inventory(&root, Default::default());
+    let find = |name: &str| {
+        report
+            .projects
+            .iter()
+            .flat_map(|p| &p.candidates)
+            .find(|c| c.path == root.join(name))
+    };
+    for name in ["web/.vite", "web/.nuxt", "web/node_modules"] {
+        assert_eq!(
+            find(name).unwrap().classification,
+            Classification::Rebuildable
+        );
+    }
+    assert!(find("web/.vite").unwrap().reason.contains(".gitignore"));
+    for name in [
+        "web/.next",
+        "web/.turbo",
+        "web/.output",
+        "unity/Library",
+        "unreal/Intermediate",
+        "flutter/build",
+        "mobile/build",
+        "rust/target",
+    ] {
+        assert_eq!(
+            find(name).unwrap().classification,
+            Classification::ReviewRequired
+        );
+    }
+    assert!(find("web/dist").is_none() && find("unreal/Saved").is_none());
+}

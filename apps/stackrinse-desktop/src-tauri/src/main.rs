@@ -355,15 +355,47 @@ async fn dry_run(
     selected_plan(&scan.settings, &current, &scan.report, paths)
 }
 
-/// Move the reviewed items to the Recycle Bin or Trash. Every item is checked
-/// again on disk by the core before it is moved. The desktop app offers no
-/// permanent deletion.
+/// Read only the recent tail of the existing local activity log.
+#[tauri::command]
+fn cleanup_activity(app: AppHandle) -> Result<Vec<serde_json::Value>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let path = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("cleanup-log.jsonl");
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
+    };
+    let start = file
+        .metadata()
+        .map_err(|e| e.to_string())?
+        .len()
+        .saturating_sub(256 * 1024);
+    file.seek(SeekFrom::Start(start))
+        .map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    file.take(256 * 1024)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    Ok(data
+        .rsplit(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .take(100)
+        .collect())
+}
+
 #[tauri::command]
 async fn clean(
     app: AppHandle,
     session: State<'_, Session>,
     paths: Vec<PathBuf>,
+    method: stackrinse_core::cleanup::Method,
 ) -> Result<Vec<stackrinse_core::cleanup::Outcome>> {
+    let (cancel, lease) = reserve_scan(&app, &session)?;
+    let policy_lock = store(&app)?.lock_settings()?;
     let current = get_settings(app.clone())?;
     let scan = lock(&session.last_scan)?
         .clone()
@@ -372,7 +404,6 @@ async fn clean(
     if review.plan.candidates().is_empty() {
         return Err("Nothing in this review can be cleaned.".into());
     }
-    let (cancel, lease) = reserve_scan(&app, &session)?;
     let worker_lease = lease.clone();
     let log = app
         .path()
@@ -381,7 +412,7 @@ async fn clean(
         .ok();
     let progress_app = app.clone();
     let outcomes = tauri::async_runtime::spawn_blocking(move || {
-        let _lease = worker_lease;
+        let _lease = (worker_lease, policy_lock);
         let options = ScanOptions {
             exclusions: current
                 .excluded_names
@@ -394,7 +425,7 @@ async fn clean(
         stackrinse_core::cleanup::clean(
             &stackrinse_core::cleanup::Request {
                 candidates: review.plan.candidates(),
-                method: stackrinse_core::cleanup::Method::Trash,
+                method,
                 // The person picked each Check item in the review themselves.
                 include_check: true,
                 options: &options,
@@ -600,6 +631,7 @@ fn main() {
         measure_containers,
         dry_run,
         clean,
+        cleanup_activity,
         automation::automation_state,
         automation::automation_preview,
         automation::automation_edit,

@@ -442,11 +442,11 @@ mod tests {
         )
         .unwrap();
         fs::write(root.join("ordinary"), b"cache").unwrap();
-        assert!(catalog::safe_directory(&vault, &Vaults).is_err());
+        assert!(catalog::safe_directory(&vault, &Vaults::default()).is_err());
         let report = measure(
             vec![location("fixture", &root)],
             &ScanOptions::default(),
-            &Vaults,
+            &Vaults::default(),
             &AtomicBool::new(false),
             |_| {},
         )
@@ -479,7 +479,7 @@ mod tests {
         let report = measure(
             vec![location("bun-packages", &root)],
             &ScanOptions::default(),
-            &Vaults,
+            &Vaults::default(),
             &AtomicBool::new(false),
             |_| {},
         )
@@ -513,7 +513,14 @@ mod tests {
             exclusions: vec![blocked],
             ..ScanOptions::default()
         };
-        let report = measure(selected, &options, &Vaults, &AtomicBool::new(false), |_| {}).unwrap();
+        let report = measure(
+            selected,
+            &options,
+            &Vaults::default(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
         assert!(report.complete);
         assert_eq!(report.unique_logical_bytes, 6);
         assert_eq!(report.observations[0].logical_bytes, 6);
@@ -538,7 +545,7 @@ mod tests {
         let report = measure(
             vec![location("cache", &root)],
             &ScanOptions::default(),
-            &Vaults,
+            &Vaults::default(),
             &cancelled,
             |_| {
                 cancelled.store(true, Ordering::Relaxed);

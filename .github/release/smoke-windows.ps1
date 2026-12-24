@@ -1,7 +1,7 @@
 param([switch]$RequireInteraction)
 $ErrorActionPreference = 'Stop'
 if (-not [Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
-    if ($RequireInteraction) { throw 'A native interactive Windows desktop is required for preview delivery.' }
+    if ($RequireInteraction) { throw 'A native interactive Windows desktop is required for distribution checks.' }
     'Windows launch smoke skipped because the runner has no interactive desktop session.' |
         Add-Content $env:GITHUB_STEP_SUMMARY
     Write-Warning 'No interactive Windows desktop session is available.'
@@ -53,7 +53,7 @@ try {
                     -Screenshot "$env:RUNNER_TEMP/stackrinse-windows-native.png"
                 $automation = $LASTEXITCODE
                 if ($automation -eq 2) {
-                    if ($RequireInteraction) { throw 'Windows UI Automation did not expose the preview scan controls.' }
+                    if ($RequireInteraction) { throw 'Windows UI Automation did not expose the scan controls.' }
                     'Native interaction was unqualified because the runner did not expose WebView2 controls through UI Automation.' |
                         Add-Content $env:GITHUB_STEP_SUMMARY
                 } elseif ($automation -ne 0) {

@@ -4,7 +4,7 @@ The Cargo workspace contains a headless discovery library, a terminal client and
 
 | Component | Responsibility |
 | --- | --- |
-| `crates/stackrinse-core` | Project and artifact evidence, traversal policy, classifications, logical size inventory and a dry-run plan |
+| `crates/stackrinse-core` | Project and artifact evidence, traversal policy, classifications, logical size inventory, review plans and cleanup |
 | `crates/stackrinse-cli` | Explicit roots, cancellation and terminal or JSON presentation |
 | `apps/stackrinse-desktop/src-tauri` | Native folder and save dialogs, settings and history persistence, scan lifetime and renderer IPC |
 | `apps/stackrinse-desktop/src` | Storage map, project navigation, candidate inspection, review, history and preferences |
@@ -18,6 +18,10 @@ A scan receives explicit roots, exclusions and protected project paths. Manifest
 A project reports its effective protection and any mandatory repository-boundary reason. Each candidate reports whether its logical size is complete. The renderer uses these fields to explain protection and partial measurements.
 
 The CLI formats the report directly. The native desktop host runs traversal outside the UI thread and forwards throttled progress events. The renderer uses the report for the category ring, sorting and detailed inspection. Only the native side touches the filesystem. Selecting a candidate for review does not grant a capability to delete it.
+
+## Cleanup
+
+The desktop locks inventory and preferences while resolving requests against the latest scan. Native-only snapshots retain project and folder IDs and a fingerprint of entry metadata. The core rechecks only the owning project and selected subtree for each item, rereads Git protection and reports skipped and failed attempts separately. Windows calls the Shell's recycle-only operation. Permanent deletion uses a separate Safe-only branch. The renderer refreshes inventory after the batch.
 
 ## Review snapshots
 

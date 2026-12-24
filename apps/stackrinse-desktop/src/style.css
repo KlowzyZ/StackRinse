@@ -1924,3 +1924,23 @@ button.insightRow:hover { color: var(--accent); background: transparent; }
 .releaseNotes { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 78ch; }
 .distributionPreferences .distributionError { color: var(--bad); }
 .distributionPreferences pre { margin-top: 8px; padding: 12px; border-radius: 6px; background: var(--inset); font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.bulkReview, .cleanupLog li, .pathEntry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bulkReview, .cleanupLog { padding: 14px 18px; font-size: 13px; border-bottom: 1px solid var(--line); }
+.bulkReview, .cleanupLog li { justify-content: space-between; }
+.bulkReview span, .cleanupLog p, .cleanupLog li span { color: var(--muted); }
+.cleanupLog summary { cursor: pointer; font-weight: 600; }
+.cleanupLog ul { max-height: 300px; overflow: auto; padding: 0; }
+.cleanupLog li { padding: 10px 0; border-top: 1px solid var(--line); }
+.cleanupLog code, .cleanupLog li .historyDanger { width: 100%; overflow-wrap: anywhere; }
+.cleanupLog li .historyDanger { color: var(--bad); }
+button.deleteForever { color: white; background: #b42234; border-color: #b42234; }
+button.deleteForever:hover { background: #951b2a; }
+.reviewFoot, .locationTools { flex-wrap: wrap; }
+.pathEntry { min-width: 0; flex: 1 1 220px; }
+.pathEntry input { flex: 1; min-width: 100px; }

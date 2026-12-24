@@ -12,10 +12,9 @@ mod platform;
 #[path = "cleanup/windows.rs"]
 mod platform;
 
-use crate::{policy, scan, Candidate, Classification, ScanOptions};
+use crate::{policy, scanner, Candidate, Classification, ScanOptions};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -39,6 +38,7 @@ pub struct Outcome {
     pub method: Method,
     /// `None` when the item was moved or deleted.
     pub error: Option<String>,
+    pub skipped: bool,
 }
 
 impl Outcome {
@@ -72,28 +72,149 @@ fn refuse(candidate: &Candidate, method: Method, error: impl Into<String>) -> Ou
         logical_bytes: candidate.logical_bytes,
         method,
         error: Some(error.into()),
+        skipped: true,
     }
 }
 
-/// The last check before an item is removed: it must still be a real
-/// directory, not a link, at the same place.
-fn still_a_directory(path: &Path) -> Result<(), String> {
-    let meta =
-        fs::symlink_metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    if policy::linked(&meta) || !meta.is_dir() {
-        return Err("The folder changed into a link or file after the scan.".into());
+#[cfg(windows)]
+type Id = crate::vaults::Identity;
+#[cfg(unix)]
+type Id = (u64, u64);
+
+fn id(path: &Path) -> std::io::Result<Id> {
+    #[cfg(windows)]
+    {
+        let handle = crate::volumes::directory_handle(path)?;
+        let meta = handle.metadata()?;
+        if !meta.is_dir() || policy::linked(&meta) {
+            return Err(std::io::Error::other("Directory changed"));
+        }
+        crate::vaults::identity(&handle)
     }
-    Ok(())
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = path.symlink_metadata()?;
+        if !meta.is_dir() {
+            return Err(std::io::Error::other("Directory changed"));
+        }
+        Ok((meta.dev(), meta.ino()))
+    }
 }
 
-fn remove(path: &Path, method: Method) -> Result<(), String> {
-    still_a_directory(path)?;
-    match method {
-        Method::Trash => platform::recycle(path),
-        // remove_dir_all never follows links inside the tree.
-        Method::Permanent => fs::remove_dir_all(path)
-            .map_err(|error| format!("Could not delete {}: {error}", path.display())),
+/// Only lives in the native scan. Paths sent by a client cannot supply these IDs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    owner: PathBuf,
+    project: Id,
+    parent: Id,
+    folder: Id,
+    pub(crate) entries: u64,
+}
+
+impl Snapshot {
+    pub(crate) fn capture(owner: &Path, path: &Path) -> Option<Self> {
+        let parent = path.parent()?;
+        let folder = id(path).ok()?;
+        let project = id(owner).ok()?;
+        let parent = id(parent).ok()?;
+        (folder.0 == project.0 && folder.0 == parent.0).then(|| Self {
+            owner: owner.into(),
+            project,
+            parent,
+            folder,
+            entries: 0,
+        })
     }
+}
+
+fn validate(
+    candidate: &Candidate,
+    request: &Request<'_>,
+    cancel: &AtomicBool,
+) -> Result<Vec<fs::File>, String> {
+    let stale = "The folder or its contents changed. Scan again.";
+    let snapshot = candidate.snapshot.as_ref().ok_or(stale)?;
+    let path = &candidate.path;
+    #[cfg(windows)]
+    let mut guards = Vec::new();
+    #[cfg(unix)]
+    let guards = Vec::new();
+    let ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    for parent in ancestors.into_iter().rev() {
+        #[cfg(windows)]
+        let meta = {
+            let handle = crate::volumes::directory_handle(parent).map_err(|_| stale)?;
+            let meta = handle.metadata().map_err(|_| stale)?;
+            guards.push(handle);
+            meta
+        };
+        #[cfg(unix)]
+        let meta = parent.symlink_metadata().map_err(|_| stale)?;
+        if !meta.is_dir()
+            || policy::linked(&meta)
+            || policy::reserved_vault(parent)
+            || policy::held_vault_file(parent)
+            || policy::system_path(parent)
+            || policy::excluded(parent, request.options)
+        {
+            return Err("Protected, excluded or linked ancestor.".into());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // st_dev alone cannot distinguish same-filesystem bind mounts.
+        let mounts = fs::read_to_string("/proc/self/mountinfo")
+            .map_err(|_| "Cannot verify mount boundaries.")?;
+        for entry in mounts.lines() {
+            let mount = entry
+                .split_ascii_whitespace()
+                .nth(4)
+                .ok_or("Invalid mount information.")?
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\");
+            let mount = Path::new(&mount);
+            if mount.starts_with(path)
+                || (path.starts_with(mount)
+                    && mount != snapshot.owner
+                    && mount.starts_with(&snapshot.owner))
+            {
+                return Err("Cannot clean across a mount boundary.".into());
+            }
+        }
+    }
+    let current = scanner::recheck(&snapshot.owner, path, request.options, cancel)?;
+    if !current.size_complete || current.classification == Classification::Protected {
+        return Err(current.reason);
+    }
+    if current.snapshot != candidate.snapshot
+        || current.logical_bytes != candidate.logical_bytes
+        || current.classification != candidate.classification
+        || current.ecosystem != candidate.ecosystem
+        || current.evidence != candidate.evidence
+        || !candidate.size_complete
+    {
+        return Err(stale.into());
+    }
+    let parent = path.parent().ok_or(stale)?;
+    if let Some(reason) = policy::repository_boundary(parent).or_else(|| {
+        policy::tracked(
+            parent,
+            path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            cancel,
+        )
+    }) {
+        return Err(reason.into());
+    }
+    if id(path).ok() != Some(snapshot.folder)
+        || id(parent).ok() != Some(snapshot.parent)
+        || id(&snapshot.owner).ok() != Some(snapshot.project)
+    {
+        return Err(stale.into());
+    }
+    Ok(guards)
 }
 
 fn log_line(log: &Path, outcome: &Outcome) {
@@ -125,80 +246,56 @@ pub fn clean(
     cancel: &AtomicBool,
     progress: impl Fn(&Outcome),
 ) -> Vec<Outcome> {
-    let mut by_project: BTreeMap<&Path, Vec<&Candidate>> = BTreeMap::new();
-    for candidate in request.candidates {
-        let project = candidate.path.parent().unwrap_or(&candidate.path);
-        by_project.entry(project).or_default().push(candidate);
-    }
     let mut outcomes = Vec::with_capacity(request.candidates.len());
-    let mut emit = |outcome: Outcome| {
+    let method = request.method;
+    for candidate in request.candidates {
+        let attempt = || {
+            if cancel.load(Ordering::Relaxed) {
+                return refuse(candidate, method, "Cleanup was cancelled.");
+            }
+            if !allowed(candidate.classification, method, request.include_check) {
+                return refuse(
+                    candidate,
+                    method,
+                    "This item is ineligible for the selected cleanup method.",
+                );
+            }
+            let _guards = match validate(candidate, request, cancel) {
+                Ok(guards) => guards,
+                Err(reason) => return refuse(candidate, method, reason),
+            };
+            if cancel.load(Ordering::Relaxed) {
+                return refuse(candidate, method, "Cleanup was cancelled.");
+            }
+            let result = match method {
+                #[cfg(windows)]
+                Method::Trash => platform::recycle(
+                    &candidate.path,
+                    candidate
+                        .snapshot
+                        .as_ref()
+                        .expect("validated identity")
+                        .folder,
+                ),
+                #[cfg(unix)]
+                Method::Trash => platform::recycle(&candidate.path),
+                Method::Permanent => fs::remove_dir_all(&candidate.path)
+                    .map_err(|error| format!("Deletion failed and may be partial: {error}")),
+            };
+            Outcome {
+                path: candidate.path.clone(),
+                logical_bytes: candidate.logical_bytes,
+                method,
+                error: result.err(),
+                skipped: false,
+            }
+        };
+        let outcome = attempt();
         if let Some(log) = request.log {
             log_line(log, &outcome);
         }
         progress(&outcome);
         outcomes.push(outcome);
-    };
-    for (project, candidates) in by_project {
-        let fresh = if cancel.load(Ordering::Relaxed) {
-            Err("Cleanup was cancelled.".to_string())
-        } else {
-            scan(&[project.to_path_buf()], request.options, cancel, |_| {})
-                .map_err(|error| format!("Could not re-check the project: {error}"))
-                .and_then(|report| {
-                    if report.cancelled {
-                        Err("Cleanup was cancelled.".into())
-                    } else {
-                        Ok(report)
-                    }
-                })
-        };
-        for candidate in candidates {
-            let method = request.method;
-            let report = match &fresh {
-                Ok(report) => report,
-                Err(error) => {
-                    emit(refuse(candidate, method, error.clone()));
-                    continue;
-                }
-            };
-            if cancel.load(Ordering::Relaxed) {
-                emit(refuse(candidate, method, "Cleanup was cancelled."));
-                continue;
-            }
-            let current = report
-                .projects
-                .iter()
-                .flat_map(|project| &project.candidates)
-                .find(|current| current.path == candidate.path);
-            let Some(current) = current else {
-                emit(refuse(
-                    candidate,
-                    method,
-                    "The folder is no longer found as a build artifact.",
-                ));
-                continue;
-            };
-            if !allowed(candidate.classification, method, request.include_check)
-                || !allowed(current.classification, method, request.include_check)
-            {
-                let why = match current.classification {
-                    Classification::Protected => current.reason.clone(),
-                    Classification::ReviewRequired if method == Method::Permanent => {
-                        "Permanent deletion is only for Safe items.".into()
-                    }
-                    _ => "This item needs review before cleanup.".into(),
-                };
-                emit(refuse(candidate, method, why));
-                continue;
-            }
-            let error = remove(&candidate.path, method).err();
-            emit(Outcome {
-                path: candidate.path.clone(),
-                logical_bytes: current.logical_bytes,
-                method,
-                error,
-            });
-        }
     }
     outcomes
 }

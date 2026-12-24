@@ -29,13 +29,16 @@ pub enum ScanError {
 #[derive(Clone, Copy)]
 enum Traversal<'a> {
     Cli(&'a Vaults),
+    Recheck(&'a Vaults, &'a Path),
     Desktop(&'a Vaults),
 }
 
 impl Traversal<'_> {
     fn directory(self, path: &Path) -> io::Result<Directory> {
         match self {
-            Self::Cli(vaults) | Self::Desktop(vaults) => vaults.chain(path),
+            Self::Cli(vaults) | Self::Desktop(vaults) | Self::Recheck(vaults, _) => {
+                vaults.chain(path)
+            }
         }
     }
 }
@@ -151,6 +154,7 @@ enum Detection {
 }
 
 fn measure(
+    owner: &Path,
     path: &Path,
     detection: Detection,
     options: &ScanOptions,
@@ -158,6 +162,7 @@ fn measure(
     protection: Option<&str>,
     traversal: Traversal<'_>,
 ) -> (Candidate, Option<String>) {
+    let mut snapshot = crate::cleanup::Snapshot::capture(owner, path);
     let project = path.parent().expect("candidate has an owning directory");
     let name = path
         .file_name()
@@ -174,12 +179,17 @@ fn measure(
             format!("{} and {} evidence overlaps in this directory. Its contents require separate inspection.", rule.ecosystem, second.rule.ecosystem)
         })
     });
+    if snapshot.is_none() {
+        blocked =
+            Some("Cannot verify the project and artifact identities on the same volume.".into());
+    }
     let mut bytes = 0u64;
     let mut read_error = None;
     let mut size_complete = true;
     let mut files = 0u64;
     let bytecode = matches!(rule.evidence, rules::Evidence::PythonBytecode);
     let mut all_bytecode = true;
+    let mut mixed = false;
     let mut outside_link: Option<std::path::PathBuf> = None;
     let base_meta = fs::symlink_metadata(project);
     // Open children only after checking their metadata. In particular an
@@ -245,6 +255,20 @@ fn measure(
                 continue;
             }
         };
+        if let Some(state) = &mut snapshot {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            // Directory enumeration order can change between scans.
+            let mut hash = DefaultHasher::new();
+            entry_path
+                .strip_prefix(path)
+                .unwrap_or(&entry_path)
+                .hash(&mut hash);
+            meta.file_type().hash(&mut hash);
+            meta.len().hash(&mut hash);
+            meta.modified().ok().hash(&mut hash);
+            meta.created().ok().hash(&mut hash);
+            state.entries = state.entries.wrapping_add(hash.finish());
+        }
         match policy::link_kind(&meta) {
             policy::LinkKind::None => {}
             // A link inside the artifact is measured as the link itself and never
@@ -252,6 +276,14 @@ fn measure(
             policy::LinkKind::Link if depth > 0 => {
                 match fs::read_link(&entry_path) {
                     Ok(target) => {
+                        #[cfg(windows)]
+                        if crate::volumes::is_guid_path(&target)
+                            || target.to_string_lossy().starts_with(r"\??\Volume{")
+                        {
+                            blocked = Some("Contains a volume mount point.".into());
+                            size_complete = false;
+                            continue;
+                        }
                         let parent = entry_path.parent().unwrap_or(project);
                         let resolved = policy::lexical(&parent.join(target));
                         if !policy::within(&resolved, project) {
@@ -283,6 +315,48 @@ fn measure(
             size_complete = false;
             blocked = Some("Contains a mount boundary or special file.".into());
             continue;
+        }
+        let leaf = entry_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if depth > 0
+            && (matches!(
+                leaf,
+                ".env" | "id_rsa" | "id_ed25519" | ".hg" | ".svn" | "export_credentials.cfg"
+            ) || leaf.ends_with(".pfx")
+                || leaf.ends_with(".keystore")
+                || leaf.ends_with(".jks")
+                || (depth == 1
+                    && matches!(
+                        leaf,
+                        "Cargo.toml"
+                            | "pyproject.toml"
+                            | "pom.xml"
+                            | "project.godot"
+                            | "package.json"
+                            | "Assets"
+                            | "src"
+                    )))
+        {
+            blocked =
+                Some("Contains source, credentials or project metadata. Keep this folder.".into());
+        }
+        if depth == 1
+            && ((rule.ecosystem == "Rust"
+                && !matches!(
+                    leaf,
+                    "debug" | ".rustc_info.json" | "CACHEDIR.TAG" | ".cargo-lock" | ".fingerprint"
+                ))
+                || (name == "node_modules" && meta.is_file() && !leaf.starts_with('.'))
+                || (rule.safe
+                    && meta.is_file()
+                    && matches!(
+                        entry_path.extension().and_then(|e| e.to_str()),
+                        Some("py" | "rs" | "java" | "cs" | "mdx" | "sqlite" | "db" | "zip")
+                    )))
+        {
+            mixed = true;
         }
         if meta.is_file() {
             files += 1;
@@ -391,8 +465,23 @@ fn measure(
                 link.display()
             ),
         ),
+        (Classification::Rebuildable, _) if mixed => (
+            Classification::ReviewRequired,
+            "May include custom files, packaged builds or release outputs. Check before recycling.".into(),
+        ),
         (classification, _) => (classification, reason),
     };
+    // Literal sibling entries are supporting context only. Never change eligibility.
+    let mut reason = reason;
+    let ignore = project.join(".gitignore");
+    if !policy::excluded(&ignore, options)
+        && ignore
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && !policy::linked(&m) && m.len() <= 65536)
+        && rules::ignore_mentions(&ignore, name)
+    {
+        reason.push_str(" Also listed in the local .gitignore.");
+    }
     let evidence = marker.map(|marker| match &conflict {
         Some(second) => format!(
             "{}: {marker}. {}: {}.",
@@ -412,6 +501,7 @@ fn measure(
     };
     (
         Candidate {
+            snapshot,
             path: path.into(),
             ecosystem,
             evidence,
@@ -521,6 +611,39 @@ pub fn scan_scoped(
     Ok(report)
 }
 
+pub(crate) fn recheck(
+    owner: &Path,
+    target: &Path,
+    options: &ScanOptions,
+    cancel: &AtomicBool,
+) -> Result<Candidate, String> {
+    let vaults = Vaults::load().map_err(|e| e.to_string())?;
+    let report = scan_impl(
+        &[owner.to_owned()],
+        options,
+        ScopeKind::Folders,
+        Traversal::Recheck(&vaults, target),
+        cancel,
+        |_| {},
+        crate::volumes::drive_root,
+    )
+    .map_err(|e| e.to_string())?;
+    vaults.confirm_current().map_err(|e| e.to_string())?;
+    if report.cancelled {
+        return Err("Cleanup was cancelled.".into());
+    }
+    if !report.warnings.is_empty() {
+        return Err(report.warnings.join(" "));
+    }
+    report
+        .projects
+        .into_iter()
+        .filter(|p| p.path == owner)
+        .flat_map(|p| p.candidates)
+        .find(|c| c.path == target)
+        .ok_or_else(|| "Artifact or owning project changed. Scan again.".into())
+}
+
 fn scan_impl(
     roots: &[PathBuf],
     options: &ScanOptions,
@@ -533,7 +656,12 @@ fn scan_impl(
     let started = Instant::now();
     let drives = kind.volumes();
     let fixed_only = matches!(kind, ScopeKind::AllDrives { .. });
-    let mut options = normalize_options(options, drives.is_some())?;
+    #[cfg(windows)]
+    let guid =
+        matches!(traversal, Traversal::Recheck(_, target) if crate::volumes::is_guid_path(target));
+    #[cfg(not(windows))]
+    let guid = false;
+    let mut options = normalize_options(options, drives.is_some() || guid)?;
     let mut targets = if let Some(drives) = drives {
         let mut ids = std::collections::HashSet::new();
         let mut targets = Vec::new();
@@ -556,6 +684,13 @@ fn scan_impl(
                     folder_root_for(root, traversal)?
                 } else {
                     normalize_root(root, traversal)?
+                };
+                let path = if guid {
+                    crate::volumes::guid_path(&path)
+                        .filter(|p| p == root)
+                        .ok_or_else(|| ScanError::Preferences("Drive mapping changed.".into()))?
+                } else {
+                    path
                 };
                 Ok((path, root.clone()))
             })
@@ -718,6 +853,7 @@ fn scan_impl(
                             .protected
                             .then_some("The owning project is protected.");
                         let (candidate, read_error) = measure(
+                            &owner.path,
                             path,
                             Detection::Bytecode,
                             &options,
@@ -756,7 +892,9 @@ fn scan_impl(
                 let result = entry.and_then(|entry| {
                     let kind = entry.file_type()?;
                     if kind.is_dir() {
-                        pending.push(entry.path());
+                        if !matches!(traversal, Traversal::Recheck(_, target) if !target.starts_with(entry.path())) {
+                            pending.push(entry.path());
+                        }
                     } else if kind.is_symlink() {
                         report.skipped += 1;
                     } else {
@@ -772,6 +910,12 @@ fn scan_impl(
                 break;
             }
             pending[first_child..].reverse();
+            if pending[first_child..]
+                .iter()
+                .any(|p| p.ends_with("ProjectSettings"))
+            {
+                evidence.unity(path, &options, &volume, |dir| traversal.directory(dir));
+            }
             let (ecosystems, last_activity, lockfiles) = evidence.finish();
             if ecosystems.is_empty() {
                 continue;
@@ -875,7 +1019,7 @@ fn scan_impl(
                 jobs.into_par_iter()
                     .map(|(artifact, detection)| {
                         measure(
-                            &artifact, detection, &options, cancel, protection, traversal,
+                            path, &artifact, detection, &options, cancel, protection, traversal,
                         )
                     })
                     .collect()
@@ -1024,7 +1168,7 @@ mod tests {
             &[],
             &ScanOptions::default(),
             scope.clone(),
-            Traversal::Desktop(&Vaults),
+            Traversal::Desktop(&Vaults::default()),
             &cancel,
             |status| *last.lock().unwrap() = status,
             |_, fixed_only| {
@@ -1050,11 +1194,26 @@ mod tests {
             b"{}"
         );
 
+        let review = crate::dry_run(&report);
+        let results = crate::cleanup::clean(
+            &crate::cleanup::Request {
+                candidates: review.candidates(),
+                method: crate::cleanup::Method::Permanent,
+                include_check: false,
+                options: &ScanOptions::default(),
+                log: None,
+            },
+            &cancel,
+            |_| {},
+        );
+        assert!(results[0].done(), "{results:?}");
+        assert!(!project_parent.join("Mañana/node_modules").exists());
+
         let cancelled = scan_impl(
             &[],
             &ScanOptions::default(),
             scope,
-            Traversal::Desktop(&Vaults),
+            Traversal::Desktop(&Vaults::default()),
             &cancel,
             |_| cancel.store(true, Ordering::Relaxed),
             |_, _| Ok(volume_path.clone()),

@@ -212,7 +212,6 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
   const [project, setProject] = useState(field(prefs.projectGrowth));
   const [storage, setStorage] = useState(field(prefs.storageGrowth));
   const [failures, setFailures] = useState(prefs.failures);
-  const [recovery, setRecovery] = useState(prefs.recovery);
   const [cooldown, setCooldown] = useState(prefs.cooldown);
   const [error, setError] = useState("");
   function submit(event: FormEvent) {
@@ -228,13 +227,13 @@ function AlertSettings({ prefs, busy, save }: { prefs: AlertPreferences; busy: b
     setError("");
     save({
       freeSpace: sizes[0] || floor ? { minimumBytes: sizes[0], minimumPercent: floor } : null,
-      projectGrowth: sizes[1], storageGrowth: sizes[2], failures, recovery, cooldown,
+      projectGrowth: sizes[1], storageGrowth: sizes[2], failures, recovery: false, cooldown,
     });
   }
   return <details className="panel automationPrefs">
     <summary><Bell size={15} /> Alert preferences <ArrowRight size={14}/></summary>
     <form className="automationForm" onSubmit={submit}>
-      <p>Alerts appear inside StackRinse. Leave a threshold blank to turn it off. Drive and journal checks run at most every five minutes.</p>
+      <p>Alerts appear inside StackRinse. Leave a threshold blank to turn it off. Drive checks run at most every five minutes.</p>
       <fieldset className="automationFields" disabled={busy}>
         <legend>Thresholds</legend>
         <label>Windows available space below (GiB)<input type="number" step="any" min={0} value={free} onChange={(e) => setFree(e.target.value)} placeholder="Off" /></label>
@@ -271,7 +270,7 @@ export function AutomationView({ state, workspaces, volumes, busy, error, edit, 
   const [removal, setRemoval] = useState<number | null>(null);
   const [showRuns, setShowRuns] = useState(false);
   if (!state) return <p role={error ? "alert" : "status"}>{error || "Loading automation settings…"}</p>;
-  const alerts = state.alerts.filter((alert) => alert.active && !alert.dismissed);
+  const alerts = state.alerts.filter((alert) => alert.kind !== "recovery" && alert.active && !alert.dismissed);
   const nameFor = (id: number) => state.profiles.find((profile) => profile.id === id)?.name ?? "Removed profile";
   const enabled = state.profiles.filter((profile) => profile.schedule?.enabled).length;
   return <div className="automationPage">

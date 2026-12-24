@@ -26,6 +26,7 @@ The preview only ever placed items in folders named `.stackrinse-quarantine`,
 holding entries named `artifact.stackrinse-held`. StackRinse 0.4 and later:
 
 - never scans, measures or cleans anything inside a folder with either name;
+- also excludes renamed directories matching the registered Windows volume and file ID,
 - leaves the registry value
   `HKCU\Software\KLOWZY\StackRinse\RecoveryVaultV1` untouched, so the archived
   build still recognises its vault.
