@@ -479,7 +479,7 @@ fn measure(
         (Classification::Rebuildable, Some(link)) => (
             Classification::ReviewRequired,
             format!(
-                "Contains a link to a location outside the project ({}). Cleanup removes only the link, never its target.",
+                "A link may point outside the project ({}). Cleanup removes only the link, never its target.",
                 link.display()
             ),
         ),

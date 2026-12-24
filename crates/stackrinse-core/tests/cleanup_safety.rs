@@ -186,8 +186,11 @@ fn permanent_cleanup_unlinks_only_the_internal_link() {
     #[cfg(windows)]
     {
         // Junctions work on ordinary Windows accounts without symlink privileges.
+        // TEMP may use an 8.3 alias. Author the junction using the scan's
+        // full path, since ambiguous aliases intentionally require review.
+        let full = root.canonicalize().unwrap();
         let status = std::process::Command::new("cmd.exe")
-            .current_dir(root)
+            .current_dir(full.to_str().unwrap().trim_start_matches(r"\\?\"))
             .args([
                 "/d",
                 "/c",
@@ -204,6 +207,13 @@ fn permanent_cleanup_unlinks_only_the_internal_link() {
     std::os::unix::fs::symlink(root.canonicalize().unwrap().join("src"), &link).unwrap();
     assert!(link.join("keep.txt").exists());
     let items = artifacts(root);
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0].classification,
+        stackrinse_core::Classification::Rebuildable,
+        "{}",
+        items[0].reason
+    );
     let results = clean(
         &Request {
             candidates: &items,
