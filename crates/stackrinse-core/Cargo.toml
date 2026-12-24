@@ -3,7 +3,7 @@ name = "stackrinse-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Developer artifact discovery, review policy and recoverable cleanup"
+description = "Developer artifact discovery, review policy and confirmed cleanup"
 
 [dependencies]
 bstr = { version = "1.14.0", default-features = false, features = ["std"] }

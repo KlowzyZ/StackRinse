@@ -19,10 +19,10 @@ The keyboard regression test covers the skip link, the single first-launch scan 
 
 | Theme | Before | After |
 | --- | --- | --- |
-| Dark | [Sprint 7 gallery](screenshots/sprint8/before-dark.jpg) | [Sprint 8 gallery](screenshots/sprint8/after-dark.jpg) |
-| Light | [Sprint 7 gallery](screenshots/sprint8/before-light.jpg) | [Sprint 8 gallery](screenshots/sprint8/after-light.jpg) |
+| Dark | [Sprint 7 gallery](../screenshots/sprint8/before-dark.jpg) | [Sprint 8 gallery](../screenshots/sprint8/after-dark.jpg) |
+| Light | [Sprint 7 gallery](../screenshots/sprint8/before-light.jpg) | [Sprint 8 gallery](../screenshots/sprint8/after-light.jpg) |
 
-[Dark Overview](screenshots/sprint8/overview-dark.png) · [Light first launch](screenshots/sprint8/first-launch-light.png) · [Compact Overview](screenshots/sprint8/compact-dark.png) · [Light history comparison](screenshots/sprint8/comparison-light.png)
+[Dark Overview](../screenshots/sprint8/overview-dark.png) · [Light first launch](../screenshots/sprint8/first-launch-light.png) · [Compact Overview](../screenshots/sprint8/compact-dark.png) · [Light history comparison](../screenshots/sprint8/comparison-light.png)
 
 To regenerate individual PNG files, run this from `apps/stackrinse-desktop` after setting up the development dependencies and Playwright Chromium.
 

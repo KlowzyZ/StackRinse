@@ -17,4 +17,4 @@ The first hosted Windows screenshot exposed centered, two-line navigation labels
 
 Keyboard checks cover the skip link, visible focus, entering and leaving New Scan, restoring rows and scroll, and accessible chart controls. Reflow checks use 640 × 480 and 800 × 600. Browser accessibility semantics and keyboard interaction were inspected without a human screen-reader narration pass. See the gallery for the paired states and their provenance.
 
-[Stage 7 screenshot gallery](screenshots/README.md#stage-7-product-experience)
+[Stage 7 screenshot gallery](../screenshots/README.md)

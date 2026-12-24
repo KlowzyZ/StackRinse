@@ -35,4 +35,4 @@ The executor emits the active item, committed journal states, elapsed time, comp
 
 Establish an app-managed cache ownership and writer contract for one deliberately registered producer. Bind a durable per-volume vault registry into discovery before opening any production quarantine path. Qualify restart and recovery on disposable Windows storage with an independent reviewer. A separate opt-in restore review should cover moved parents, conflicts and damaged records. Permanent removal and its physical-accounting policy should remain a distinct authority.
 
-[Stage 9 readiness](../stage9-readiness.md) · [Recovery protocol](recoverable-operations.md) · [PR #51](https://github.com/KlowzyZ/StackRinse/pull/51)
+[Stage 9 readiness](stage9-readiness.md) · [Recovery protocol](recoverable-operations.md) · [PR #51](https://github.com/KlowzyZ/StackRinse/pull/51)
