@@ -29,7 +29,7 @@ import { Empty, ProjectRow, RiskLabel } from "./shared";
 
 export type ChartFilter = { field: "category" | "ecosystem" | "drive"; value: string };
 
-export const initialExplorer = { query: "", tech: "", risk: "", sort: "size", page: 0 };
+export const initialExplorer = { query: "", days: 0, minimum: 0, tech: "", risk: "", sort: "size", page: 0 };
 type ExplorerState = typeof initialExplorer;
 
 // English uses Unicode default lowercasing. Preserve locale-specific mappings elsewhere.
@@ -40,6 +40,7 @@ const normalizeProjectSearch = englishCaseMapping
 
 export function Explorer({
   projects,
+  selectSafe, locked,
   scanned,
   open,
   state,
@@ -49,6 +50,8 @@ export function Explorer({
   displayPath,
 }: {
   projects: Project[];
+  locked: boolean;
+  selectSafe: (paths: string[]) => void;
   scanned: boolean;
   state: ExplorerState;
   setState: (state: ExplorerState) => void;
@@ -57,26 +60,30 @@ export function Explorer({
   displayPath: (path: string) => string;
   open: (p: Project, button?: HTMLButtonElement) => void;
 }) {
-  const { query, tech, risk, sort, page } = state;
+  const { query, tech, risk, sort, page, days, minimum } = state;
   const search = useDeferredValue(normalizeProjectSearch(query));
   const ecosystems = useMemo(
     () => [...new Set(projects.flatMap((p) => p.ecosystems))].sort(),
     [projects],
   );
+  const matchesArtifact = useMemo(() => (c: Project["candidates"][number]) =>
+    (!tech || c.ecosystem === tech) && (!risk || c.classification === risk)
+    && c.logical_bytes >= minimum
+    && (!chartFilter || chartFilter.field === "drive" || c[chartFilter.field] === chartFilter.value),
+    [tech, risk, minimum, chartFilter]);
   const matching = useMemo(() => {
-    if (!search && !tech && !risk && !chartFilter) return projects;
-    return projects.filter(
-      (p) =>
-        (!search || normalizeProjectSearch(displayPath(p.path)).includes(search)) &&
-        (!tech || p.ecosystems.includes(tech)) &&
-        (!risk || p.candidates.some((c) => c.classification === risk)) &&
-        (!chartFilter || (chartFilter.field === "drive"
-          ? displayPath(p.path).toLowerCase().startsWith(chartFilter.value.toLowerCase())
-          : p.candidates.some((c) =>
-            (chartFilter.field === "category" ? c.category : c.ecosystem) === chartFilter.value
-          ))),
+    const cutoff = Date.now() / 1000 - days * 86400;
+    return projects.filter(p =>
+      (!search || normalizeProjectSearch(displayPath(p.path)).includes(search)) &&
+      (!days || (p.last_activity !== null && p.last_activity <= cutoff)) &&
+      (!tech || p.ecosystems.includes(tech)) &&
+      (chartFilter?.field !== "drive" || displayPath(p.path).toLowerCase().startsWith(chartFilter.value.toLowerCase())) &&
+      ((!minimum && !risk && (!chartFilter || chartFilter.field === "drive")) || p.candidates.some(matchesArtifact))
     );
-  }, [projects, search, tech, risk, chartFilter, displayPath]);
+  }, [projects, search, days, tech, minimum, risk, chartFilter, displayPath, matchesArtifact]);
+  const safePaths = useMemo(() => matching.flatMap(p => p.protected ? [] :
+    p.candidates.filter(c => c.size_complete && c.classification === "rebuildable" && matchesArtifact(c)).map(c => c.path)
+  ), [matching, matchesArtifact]);
   const filtered = useMemo(
     () => matching.slice().sort(
       sort === "size"
@@ -130,6 +137,14 @@ export function Explorer({
             </option>
           ))}
         </select>
+        <select aria-label="Manifest age" value={days} onChange={e => setState({ ...state, days: Number(e.target.value), page: 0 })}>
+          <option value={0}>Any manifest age</option>
+          {[7,30,90,180,365].map(n => <option key={n} value={n}>Unchanged for {n}+ days</option>)}
+        </select>
+        <select aria-label="Minimum artifact size" value={minimum} onChange={e => setState({ ...state, minimum: Number(e.target.value), page: 0 })}>
+          <option value={0}>Any artifact size</option>
+          {[1,10,100,500,1024].map(n => <option key={n} value={n * 1048576}>At least {n} MiB</option>)}
+        </select>
         <select
           aria-label="Sort projects"
           value={sort}
@@ -142,6 +157,11 @@ export function Explorer({
           <option value="name">Name A–Z</option>
         </select>
       </div>
+      {scanned && <div className="bulkReview">
+        <span>Across all matching projects</span>
+        <button disabled={locked || !safePaths.length || search !== normalizeProjectSearch(query)}
+          onClick={() => selectSafe(safePaths)}>Review all Safe ({safePaths.length})</button>
+      </div>}
       {chartFilter && <div className="prefRow"><span>From storage overview · {chartFilter.value}</span><button className="linkBtn" onClick={clearChart}>Clear chart filter</button></div>}
       <header className="sectionHead">
         <div>

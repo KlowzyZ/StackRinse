@@ -1,37 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.1
 
-- Prepare a private Windows x64 preview with a matching portable ZIP and per-user installer, checksum verification, and native package checks.
-- Measure verified Bun package caches in Developer Storage, including scoped packages.
-- Clear all entries in a read-only Cleanup Review in one action.
-- Simplify Windows cleanup qualification to one confirmation per operation, with Cancel focused and an itemized warning for single or bulk permanent removal. Vault files remain held until explicitly restored or removed, with no minimum wait or automatic purge. Ordinary production builds remain read-only.
-- Add a private Windows preview that uses disposable CPython examples in its own user profile for opt-in acceptance of quarantine, restoration, and permanent removal.
-
-- Read recovery journals through an isolated, bounded SQLite snapshot and explain historical restore conflicts without implying live location validation.
-- Qualify directory-relative, collision-safe NTFS movement and interrupted recovery in disposable single-file fixtures. Production remains read-only.
-- Verify Tauri-signed update metadata and payloads in a separate test pipeline with disposable keys.
-
-- Add on-demand official Windows x64 release checks with stable and opt-in prerelease channels, bounded plain-text notes, and manual release-page navigation.
-- Add a local, previewable diagnostics report with a native Save dialog and a fixed payload that omits paths, preferences and credentials.
-- Add internal packaging qualification for Windows x64 portable and per-user NSIS, Debian x64 and macOS arm64 bundles. Measure comparable optimized Linux builds with proportional and private memory accounting.
-
-- Focus first launch on scanning and restore the originating view, scroll and keyboard focus after scan setup or project details.
-- Defer secondary view code, avoid empty history database creation, and reuse one validated settings read at startup.
-- Request cancellation on native shutdown and pause interrupted profile schedules for explicit review.
-
-- Add scope-bound scan profiles and opt-in daily or weekly read-only schedules for the open desktop app.
-- Add in-app storage alerts with compatible history checks, acknowledgement, and cooldowns.
-- Add the versioned CLI size check and cross-instance serialization for inventory scans.
-
-- Add explicit Linux Docker Engine storage measurement with separate image, container writable layer, BuildKit cache, and persistent-volume observations.
-- Add Storage Insights with evidence-based investigation priorities, project and shared-storage concentration, and increases and decreases across compatible saved scans.
-- Record known lockfile names and expose manifest modification and scan observation dates separately. Provide illustrative regeneration commands when evidence supports them.
-
-- Add an explicit Developer Storage catalog and measurement workflow for shared developer caches, dependency stores, toolchains and SDK components.
-- Count repeated hard links once within a selected measurement and report project and developer storage totals independently.
-- Add Developer Storage snapshots, compatible comparisons and separate JSON and CSV inventory records.
-- Recognize generated Meson/Ninja and conventional SwiftPM builds using producer evidence. Protect Godot editor caches that contain export signing state.
+- Clean one or many confirmed folders through Recycle Bin or Trash. Delete Safe selections permanently with a separate explicit action.
+- Check folder and project identity, contents, exclusions and Git again for each item. Keep legacy vault names and registered Windows vault identities excluded.
+- Filter by artifact size, manifest age, technology and risk. Review matching Safe items together and inspect progress, cancellations and results.
+- Refresh the scan after cleanup. Keep a local activity log separate from saved inventories and distinguish recycled logical bytes from measured free space.
+- Detect additional JavaScript package managers, Vite, Turbo, Flutter, Android, Unity and Unreal Engine artifacts. Treat deployment builds and mixed output cautiously. Discovery rules are now version 5.
+- Support pasted paths and recognize mounted Windows data partitions. Include an unsigned portable ZIP and per-user installer with SHA-256 checksums.
+- Retain shared-cache analysis, scan history, storage insights, exports, scheduled measurements, manual release checks and local diagnostics. The [old recovery implementation](docs/archive/recovery-vault.md) remains archived.
 
 ## 0.2.0-alpha.1
 

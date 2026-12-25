@@ -10,4 +10,4 @@ Run `cargo fmt --all -- --check`, `cargo test --workspace` and `cargo clippy --w
 
 Contributions are distributed under the MIT license.
 
-For Windows release regressions, identify the portable ZIP version, Windows build, WebView2 version and filesystem. Include the smallest synthetic workspace that shows the problem. The [Windows qualification record](docs/releases/windows-qualification.md) lists the configurations already exercised.
+For Windows release regressions, identify the portable ZIP version, Windows build, WebView2 version and filesystem. Include the smallest synthetic workspace that shows the problem. See [Windows distribution checks](docs/distribution.md).

@@ -177,10 +177,11 @@ mod windows {
                 let kind = gpt.PartitionType;
                 let is_basic = (kind.data1, kind.data2, kind.data3, kind.data4)
                     == (basic.data1, basic.data2, basic.data3, basic.data4);
+                // NO_DRIVE_LETTER controls default assignment. These basic
+                // data partitions already have an explicit mounted letter.
                 let protected_flags = GPT_BASIC_DATA_ATTRIBUTE_HIDDEN
                     | GPT_BASIC_DATA_ATTRIBUTE_SERVICE
-                    | GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY
-                    | GPT_BASIC_DATA_ATTRIBUTE_NO_DRIVE_LETTER;
+                    | GPT_BASIC_DATA_ATTRIBUTE_SHADOW_COPY;
                 if is_basic && gpt.Attributes & protected_flags == 0 {
                     Partition::Data
                 } else {

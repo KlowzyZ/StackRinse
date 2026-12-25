@@ -1,4 +1,0 @@
-{
-  "identifier": "dev.klowzy.stackrinse.shell-qualification",
-  "bundle": { "windows": { "nsis": { "installMode": "currentUser" } } }
-}

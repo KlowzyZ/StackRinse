@@ -208,7 +208,14 @@ fn symlinks_in_roots_manifests_and_artifacts_are_never_followed() {
     let report = inventory(&r, Default::default());
     assert_eq!(report.projects.len(), 1);
     assert_eq!(report.projects[0].logical_bytes, 1);
-    assert!(dry_run(&report).candidates().is_empty());
+    // The outside link is measured as a link, never followed, and moves the
+    // artifact from Safe to Check.
+    let [candidate] = &report.projects[0].candidates[..] else {
+        panic!("expected the Rust target directory");
+    };
+    assert_eq!(candidate.classification, Classification::ReviewRequired);
+    assert!(candidate.reason.contains("never its target"));
+    assert!(fs::read(outside.join("private")).is_ok());
     assert!(scan(
         &[r.join("other")],
         &Default::default(),
@@ -259,7 +266,7 @@ fn nested_python_bytecode_belongs_to_nearest_project() {
 
 #[cfg(windows)]
 #[test]
-fn junction_inside_candidate_protects_it_and_skips_the_target() {
+fn junction_inside_candidate_needs_a_check_and_skips_the_target() {
     let (_temp, dir) = root();
     file(&dir, "app/Cargo.toml", "");
     file(&dir, "app/target/.rustc_info.json", "x");
@@ -276,8 +283,16 @@ fn junction_inside_candidate_protects_it_and_skips_the_target() {
         String::from_utf8_lossy(&junction.stderr)
     );
     let report = inventory(&dir.join("app"), Default::default());
+    // The junction's target is never measured or followed. Because it points
+    // outside the project, the artifact needs a check before cleanup.
     assert_eq!(report.projects[0].logical_bytes, 1);
-    assert!(dry_run(&report).candidates().is_empty());
+    let candidate = &report.projects[0].candidates[0];
+    assert_eq!(candidate.classification, Classification::ReviewRequired);
+    assert!(
+        candidate.reason.contains("outside the project"),
+        "{}",
+        candidate.reason
+    );
     assert!(scan(
         &[dir.join("app/target/linked")],
         &Default::default(),
@@ -759,4 +774,134 @@ fn lockfile_guidance_uses_regular_metadata_and_never_supplies_artifact_evidence(
     assert!(report.inventory_complete());
     assert_eq!(report.projects[0].lockfiles, ["pnpm-lock.yaml"]);
     assert!(report.projects[0].candidates.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_inside_an_artifact_do_not_block_cleanup() {
+    use std::os::unix::fs::symlink;
+    let (_t, r) = root();
+    file(&r, "app/package.json", "{}");
+    file(&r, "app/node_modules/.package-lock.json", "{}");
+    file(&r, "app/node_modules/.pnpm/pkg/index.js", "x");
+    symlink(".pnpm/pkg", r.join("app/node_modules/pkg")).unwrap();
+    let report = inventory(&r, Default::default());
+    let [candidate] = &report.projects[0].candidates[..] else {
+        panic!("expected node_modules");
+    };
+    assert_eq!(candidate.classification, Classification::Rebuildable);
+
+    let (_u, outside) = root();
+    symlink(&outside, r.join("app/node_modules/linked")).unwrap();
+    let report = inventory(&r, Default::default());
+    assert_eq!(
+        report.projects[0].candidates[0].classification,
+        Classification::ReviewRequired
+    );
+
+    // A link as the artifact itself is never a candidate for cleanup.
+    fs::remove_dir_all(r.join("app/node_modules")).unwrap();
+    fs::create_dir_all(outside.join("real")).unwrap();
+    fs::write(outside.join("real/.package-lock.json"), "{}").unwrap();
+    symlink(outside.join("real"), r.join("app/node_modules")).unwrap();
+    let report = inventory(&r, Default::default());
+    assert!(dry_run(&report).candidates().is_empty());
+}
+
+#[test]
+fn yarn_classic_and_unmarked_node_modules_are_found_without_false_projects() {
+    let (_t, r) = root();
+    // Yarn 1 writes only .yarn-integrity.
+    file(&r, "classic/package.json", "{}");
+    file(&r, "classic/node_modules/.yarn-integrity", "{}");
+    file(&r, "classic/node_modules/left-pad/package.json", "{}");
+    // No package-manager marker at all.
+    file(&r, "bare/package.json", "{}");
+    file(&r, "bare/node_modules/lodash/package.json", "{}");
+    file(
+        &r,
+        "bare/node_modules/lodash/node_modules/x/package.json",
+        "{}",
+    );
+    // A global-style node_modules with no owning project.
+    file(&r, "global/lib/node_modules/tool/package.json", "{}");
+    // An unmarked Rust target is not searched for projects either.
+    file(&r, "crate/Cargo.toml", "");
+    file(&r, "crate/target/package/copy/Cargo.toml", "");
+    let report = inventory(&r, Default::default());
+    let names: Vec<_> = report.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["bare", "classic", "crate"]);
+    let classic = &report.projects[1].candidates[0];
+    assert!(classic.path.ends_with("classic/node_modules"));
+    assert_eq!(classic.classification, Classification::Rebuildable);
+    let bare = &report.projects[0].candidates[0];
+    assert!(bare.path.ends_with("bare/node_modules"));
+    assert_eq!(bare.classification, Classification::ReviewRequired);
+    assert!(bare.reason.contains("package manager"));
+    assert!(report.projects[2].candidates.is_empty());
+}
+
+#[test]
+fn frameworks_and_game_engines_need_project_and_tool_evidence() {
+    let (_temp, root) = root();
+    for path in [
+        "web/package.json",
+        "web/.vite/deps/_metadata.json",
+        "web/.turbo/cache/task.tar.zst",
+        "web/.next/BUILD_ID",
+        "web/.nuxt/nuxt.d.ts",
+        "web/.output/nitro.json",
+        "web/.output/server/index.mjs",
+        "web/node_modules/.bun/pkg/index.js",
+        "web/.gitignore",
+        "web/dist/keep.html",
+        "unity/ProjectSettings/ProjectVersion.txt",
+        "unity/Assets/Scene.unity",
+        "unity/Packages/manifest.json",
+        "unity/Library/ArtifactDB",
+        "unreal/Game.uproject",
+        "unreal/Intermediate/Build/gen.cpp",
+        "unreal/Saved/SaveGames/save",
+        "flutter/pubspec.yaml",
+        "flutter/build/flutter_assets/font",
+        "mobile/build.gradle.kts",
+        "mobile/build/outputs/apk/app.apk",
+        "rust/Cargo.toml",
+        "rust/target/.rustc_info.json",
+        "rust/target/release/binary",
+    ] {
+        file(&root, path, "x");
+    }
+    file(&root, "web/.gitignore", "/.vite/\ndist/");
+    let report = inventory(&root, Default::default());
+    let find = |name: &str| {
+        report
+            .projects
+            .iter()
+            .flat_map(|p| &p.candidates)
+            .find(|c| c.path == root.join(name))
+    };
+    for name in ["web/.vite", "web/.nuxt", "web/node_modules"] {
+        assert_eq!(
+            find(name).unwrap().classification,
+            Classification::Rebuildable
+        );
+    }
+    assert!(find("web/.vite").unwrap().reason.contains(".gitignore"));
+    for name in [
+        "web/.next",
+        "web/.turbo",
+        "web/.output",
+        "unity/Library",
+        "unreal/Intermediate",
+        "flutter/build",
+        "mobile/build",
+        "rust/target",
+    ] {
+        assert_eq!(
+            find(name).unwrap().classification,
+            Classification::ReviewRequired
+        );
+    }
+    assert!(find("web/dist").is_none() && find("unreal/Saved").is_none());
 }

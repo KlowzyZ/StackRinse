@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
-    [string]$RecoveryState,
-    [string]$Screenshot = "$env:RUNNER_TEMP/native-windows-stage7.png"
+    [string]$Screenshot = "$env:RUNNER_TEMP/native-windows.png"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +20,7 @@ if (-not $version) {
     return
 }
 
-$profile = Join-Path $env:RUNNER_TEMP "stackrinse-stage7-$([Guid]::NewGuid())"
+$profile = Join-Path $env:RUNNER_TEMP "stackrinse-$([Guid]::NewGuid())"
 $env:WEBVIEW2_USER_DATA_FOLDER = $profile
 function Get-TestWebView {
     Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
@@ -42,7 +41,6 @@ try {
     if (-not $ready) { throw 'The native StackRinse window or isolated WebView2 process did not become ready.' }
 
     $arguments = @('-Handle', $app.MainWindowHandle.ToInt64(), '-Screenshot', $Screenshot, '-Maximize')
-    if ($RecoveryState) { $arguments += @('-RecoveryState', $RecoveryState) }
     & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/../release/windows-scan-ui.ps1" @arguments
     if ($LASTEXITCODE -eq 2) {
         'Windows UI Automation could not inspect WebView2 controls on this runner.' |

@@ -123,73 +123,6 @@ fn relative_protection_and_exclusion_resolve_from_current_directory() {
 }
 
 #[test]
-fn recovery_is_unavailable_at_production_entry_points() {
-    let root = fixture();
-    for verb in ["quarantine", "restore", "purge", "delete"] {
-        assert_eq!(run(verb, root.path(), &[]).status.code(), Some(2));
-    }
-    for flag in [
-        "--execute",
-        "--experimental",
-        "--purge",
-        "--permanent",
-        "--restore",
-        "--quarantine",
-    ] {
-        assert_eq!(run("clean", root.path(), &[flag]).status.code(), Some(2));
-    }
-    let host = include_str!("../../../apps/stackrinse-desktop/src-tauri/src/main.rs");
-    let (_, registration) = host.split_once("tauri::generate_handler![").unwrap();
-    let names: Vec<_> = registration
-        .split_once(']')
-        .unwrap()
-        .0
-        .split(',')
-        .map(|name| name.trim().rsplit("::").next().unwrap())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "get_settings",
-            "list_volumes",
-            "pick_folders",
-            "inspect_folders",
-            "edit_workspace",
-            "open_folder",
-            "exclude_location",
-            "remove_location_exclusion",
-            "choose_root",
-            "remove_root",
-            "set_preferences",
-            "set_project_protection",
-            "scan",
-            "cancel_scan",
-            "measure_containers",
-            "dry_run",
-            "recovery_journal",
-            "automation_state",
-            "automation_preview",
-            "automation_edit",
-            "automation_run",
-            "storage_catalog",
-            "scan_developer_storage",
-            "history_list",
-            "history_detail",
-            "history_compare",
-            "history_remove",
-            "history_clear",
-            "history_set_retention",
-            "export_inventory",
-            "check_for_updates",
-            "set_update_channel",
-            "open_release_page",
-            "diagnostics_preview",
-            "export_diagnostics"
-        ]
-    );
-}
-
-#[test]
 fn threshold_check_has_a_versioned_result_and_keeps_observations_read_only() {
     let fixture = fixture();
     for (limit, status, code) in [("1B", "exceeded", 4), ("1MiB", "within_limit", 0)] {
@@ -204,4 +137,58 @@ fn threshold_check_has_a_versioned_result_and_keeps_observations_read_only() {
         .path()
         .join("sample app/node_modules/.package-lock.json")
         .is_file());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn clean_moves_safe_items_to_the_trash_and_logs_them() {
+    let fixture = fixture();
+    let data = fixture.path().join("data");
+    let log = fixture.path().join("log.jsonl");
+    let modules = fixture.path().join("sample app/node_modules");
+    // The Trash lives on the same filesystem as the fixture.
+    let output = command()
+        .env("XDG_DATA_HOME", &data)
+        .args(["clean", "--yes", "--json", "--log"])
+        .arg(&log)
+        .arg(fixture.path().join("sample app").canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["mode"], "clean");
+    assert_eq!(result["method"], "trash");
+    assert_eq!(result["cleaned_items"], 1);
+    assert!(!modules.exists());
+    assert!(data
+        .join("Trash/files/node_modules/.package-lock.json")
+        .exists());
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    // Nothing is left to clean, so a second run changes nothing.
+    let again = run("clean", fixture.path(), &["--yes", "--json"]);
+    assert!(again.status.success(), "{again:?}");
+}
+
+#[test]
+fn clean_permanent_is_explicit_and_safe_only() {
+    let fixture = fixture();
+    assert_eq!(
+        run("clean", fixture.path(), &["--permanent", "--include-check"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let log = fixture.path().join("log.jsonl");
+    let output = command()
+        .args(["clean", "--yes", "--permanent", "--log"])
+        .arg(&log)
+        .arg(fixture.path().join("sample app").canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("1 of 1 items deleted permanently"));
+    assert!(!fixture.path().join("sample app/node_modules").exists());
+    assert!(fixture.path().join("sample app/package.json").exists());
 }

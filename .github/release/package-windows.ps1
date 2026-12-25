@@ -1,7 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][string]$RustNotices,
-    [switch]$ExperimentalCleanup
+    [Parameter(Mandatory)][string]$RustNotices
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +26,7 @@ if ($metadata.ProductName -cne 'StackRinse' -or $metadata.FileDescription -cne '
     throw "Unexpected executable metadata: $metadata"
 }
 if ((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned') {
-    throw 'Unexpected Authenticode status for the unsigned alpha.'
+    throw 'Unexpected Authenticode status for the unsigned build.'
 }
 
 $commit = git rev-parse HEAD
@@ -40,7 +39,7 @@ $verify = Join-Path $env:RUNNER_TEMP 'stackrinse-unpacked'
 New-Item -ItemType Directory -Path $stage, $OutputDirectory | Out-Null
 Copy-Item $exe "$stage/StackRinse.exe"
 Copy-Item LICENSE "$stage/LICENSE"
-$instructions = if ($ExperimentalCleanup) { 'docs/releases/windows-cleanup-preview.txt' } else { 'docs/releases/windows-launch.txt' }
+$instructions = 'docs/releases/windows-launch.txt'
 Copy-Item $instructions "$stage/START-HERE.txt"
 
 node .github/release/prepare-bundle.mjs $RustNotices $target
@@ -52,12 +51,11 @@ $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
     "StackRinse $version"
     "Source commit: $commit"
     "Target: $target (Windows x64)"
-    if ($ExperimentalCleanup) { 'Build: private experimental cleanup preview' }
     "Authenticode: unsigned"
     "Executable SHA-256: $exeHash  StackRinse.exe"
 ) | Set-Content "$stage/BUILD.txt"
 
-$variant = if ($ExperimentalCleanup) { 'Experimental-Cleanup' } else { 'Portable' }
+$variant = 'Portable'
 $zipName = "StackRinse-v$version-Windows-x64-$variant.zip"
 $zip = Join-Path $OutputDirectory $zipName
 Compress-Archive -Path "$stage/*" -DestinationPath $zip

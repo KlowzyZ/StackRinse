@@ -49,7 +49,7 @@ impl Vaults {
                 return Ok(Directory::Vault);
             }
         }
-        if crate::policy::reserved_vault(path)? {
+        if crate::policy::reserved_vault(path) || crate::policy::held_vault_file(path) {
             return Ok(Directory::Vault);
         }
         Ok(Directory::Open(pinned.into_iter().collect()))
@@ -114,7 +114,7 @@ mod windows {
     use std::{io, ptr::null_mut};
     use windows_sys::Win32::{Foundation::ERROR_FILE_NOT_FOUND, System::Registry::*};
 
-    // Shared by the ordinary Windows desktop, CLI and qualified native writer.
+    // Shared by the ordinary Windows desktop, CLI for legacy exclusions.
     const KEY: *const u16 = windows_sys::w!(r"Software\KLOWZY\StackRinse\RecoveryVaultV1");
     const VALUE: *const u16 = windows_sys::w!("Identity");
 
@@ -174,178 +174,20 @@ mod windows {
         }
         Ok((volume, file))
     }
-
-    #[cfg(test)]
-    struct DisposableKey {
-        path: Vec<u16>,
-        _temp: tempfile::TempDir,
-    }
-
-    #[cfg(test)]
-    impl DisposableKey {
-        fn new() -> Self {
-            use std::{ffi::OsString, os::windows::ffi::OsStrExt};
-            let temp = tempfile::tempdir().unwrap();
-            let mut path = OsString::from(r"Software\StackRinse-Disposable-Test-");
-            path.push(temp.path().file_name().unwrap());
-            Self {
-                path: path.encode_wide().chain([0]).collect(),
-                _temp: temp,
-            }
-        }
-    }
-
-    #[cfg(test)]
-    impl Drop for DisposableKey {
-        fn drop(&mut self) {
-            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.path.as_ptr()) };
-        }
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn missing_or_corrupt_identity_in_an_existing_key_fails_closed() {
-        let disposable = DisposableKey::new();
-        let path = disposable.path.as_ptr();
-        assert!(load_at(path).unwrap().id.is_none());
-        let mut handle = null_mut();
-        assert_eq!(
-            unsafe { RegCreateKeyW(HKEY_CURRENT_USER, path, &mut handle) },
-            0
-        );
-        let key = Key(handle);
-        assert!(load_at(path).is_err());
-        let wrong = [42u8; 23];
-        assert_eq!(
-            unsafe {
-                RegSetValueExW(
-                    key.0,
-                    VALUE,
-                    0,
-                    REG_BINARY,
-                    wrong.as_ptr(),
-                    wrong.len() as u32,
-                )
-            },
-            0
-        );
-        assert!(load_at(path).is_err());
-        assert!(register_at(path, (5, [4; 16])).is_err());
-        assert!(load_at(path).is_err());
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn concurrent_first_registration_cannot_replace_the_winner() {
-        let disposable = DisposableKey::new();
-        let first = (7, [3; 16]);
-        let second = (8, [2; 16]);
-        let barrier = std::sync::Barrier::new(2);
-        let (one, two) = std::thread::scope(|scope| {
-            let one = scope.spawn(|| {
-                barrier.wait();
-                register_at(disposable.path.as_ptr(), first)
-            });
-            barrier.wait();
-            let two = register_at(disposable.path.as_ptr(), second);
-            (one.join().unwrap(), two)
-        });
-        assert_ne!(one.is_ok(), two.is_ok());
-        let winner = if one.is_ok() { first } else { second };
-        assert_eq!(load_at(disposable.path.as_ptr()).unwrap().id, Some(winner));
-        assert!(register_at(disposable.path.as_ptr(), winner).is_ok());
-    }
-
-    #[cfg(feature = "managed-qualification")]
-    pub(super) fn register(id: Identity) -> io::Result<()> {
-        register_at(KEY, id)
-    }
-
-    #[cfg(any(test, feature = "managed-qualification"))]
-    fn register_at(path: *const u16, id: Identity) -> io::Result<()> {
-        let mut value = [0u8; 24];
-        value[..8].copy_from_slice(&id.0.to_le_bytes());
-        value[8..].copy_from_slice(&id.1);
-        decode(&value)?;
-        let mut handle = null_mut();
-        let mut disposition = 0;
-        // SAFETY: path is NUL-terminated, optional inputs are null, and output slots are live.
-        let status = unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                path,
-                0,
-                null_mut(),
-                REG_OPTION_NON_VOLATILE,
-                KEY_QUERY_VALUE | KEY_SET_VALUE,
-                std::ptr::null(),
-                &mut handle,
-                &mut disposition,
-            )
-        };
-        if status != 0 {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-        let key = Key(handle);
-        match disposition {
-            REG_CREATED_NEW_KEY => {
-                // Only the atomic key creator may set the value.
-                let status = unsafe {
-                    RegSetValueExW(
-                        key.0,
-                        VALUE,
-                        0,
-                        REG_BINARY,
-                        value.as_ptr(),
-                        value.len() as u32,
-                    )
-                };
-                if status != 0 {
-                    return Err(io::Error::from_raw_os_error(status as i32));
-                }
-            }
-            REG_OPENED_EXISTING_KEY if load_at(path)?.id == Some(id) => (),
-            _ => {
-                return Err(io::Error::other(
-                    "This qualification supports one registered vault per Windows user",
-                ))
-            }
-        }
-        let status = unsafe { RegFlushKey(key.0) };
-        if status != 0 {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-        if load_at(path)?.id != Some(id) {
-            return Err(io::Error::other(
-                "Could not verify the committed recovery vault identity",
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[cfg(all(windows, feature = "managed-qualification"))]
-impl Vaults {
-    pub(crate) fn registered(id: Identity) -> io::Result<bool> {
-        Ok(Self::load()?.id == Some(id))
-    }
-}
-
-#[cfg(all(windows, feature = "managed-qualification"))]
-pub(crate) fn register_disposable_vault(handle: &File) -> io::Result<()> {
-    windows::register(identity(handle)?)
 }
 
 #[cfg(all(test, windows))]
-impl Vaults {
-    pub(crate) fn fixture(path: &Path) -> Self {
-        let held = crate::volumes::directory_handle(path).unwrap();
-        let (volume, file) = identity(&held).unwrap();
-        let mut value = [0u8; 24];
-        value[..8].copy_from_slice(&volume.to_le_bytes());
-        value[8..].copy_from_slice(&file);
-        Self {
-            id: Some(windows::decode(&value).unwrap()),
-        }
-    }
+#[test]
+fn registered_identity_excludes_renamed_vault_and_descendants() {
+    let fixture = tempfile::tempdir().unwrap();
+    let old = fixture.path().join(crate::policy::VAULT_DIRECTORY);
+    std::fs::create_dir_all(old.join("nested")).unwrap();
+    let id = identity(&crate::volumes::directory_handle(&old).unwrap()).unwrap();
+    let vaults = Vaults { id: Some(id) };
+    let new = fixture.path().join("renamed");
+    std::fs::rename(&old, &new).unwrap();
+    assert!(matches!(
+        vaults.chain(&new.join("nested")).unwrap(),
+        Directory::Vault
+    ));
 }

@@ -41,5 +41,5 @@ writeFileSync(join(destination, "BUILD.txt"), [
   "Application ID: " + config.identifier,
   "Rust: " + execFileSync("rustc", ["--version"], { encoding: "utf8" }).trim(),
   "Node: " + process.version, "Build profile: Cargo release and embedded production frontend",
-  "Distribution qualification only. Publisher signing and notarization have not been applied.",
+  "Unsigned Windows x64 build. Verify the release checksums before use.",
 ].join("\n") + "\n");

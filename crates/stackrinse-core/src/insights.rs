@@ -242,6 +242,7 @@ mod tests {
 
     fn candidate(name: &str, bytes: u64, classification: Classification) -> Candidate {
         Candidate {
+            snapshot: None,
             path: Path::new("project").join(name),
             ecosystem: "Node.js",
             evidence: Some("generated output marker".into()),

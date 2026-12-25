@@ -1,11 +1,10 @@
-//! Read-only artifact inventory. Plans are snapshots, never deletion capabilities.
+//! Artifact inventory, review policy and recoverable cleanup. Plans are snapshots; cleanup re-checks every item before it acts.
+pub mod cleanup;
 pub mod containers;
+mod git_index;
 pub mod insights;
-#[cfg(all(windows, feature = "managed-qualification"))]
-pub mod managed;
 pub mod monitoring;
 mod policy;
-pub mod recovery;
 mod rules;
 mod scanner;
 pub mod storage;
@@ -18,7 +17,7 @@ pub use policy::within;
 pub use scanner::{folder_root, scan, scan_scoped, ScanError};
 
 /// Increment when discovery, artifact attribution, or measurement semantics change.
-pub const DISCOVERY_RULE_VERSION: u32 = 3;
+pub const DISCOVERY_RULE_VERSION: u32 = 5;
 pub const TRAVERSAL_POLICY_VERSION: u32 = 4;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
@@ -98,6 +97,8 @@ pub enum Cost {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Candidate {
+    #[serde(skip)]
+    pub(crate) snapshot: Option<cleanup::Snapshot>,
     pub path: PathBuf,
     pub ecosystem: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -237,6 +238,3 @@ pub fn dry_run_selected(report: &Report, selected: impl Fn(&Project, &Candidate)
         logical_bytes,
     }
 }
-
-#[cfg(all(windows, feature = "managed-qualification"))]
-extern crate self as stackrinse_core;

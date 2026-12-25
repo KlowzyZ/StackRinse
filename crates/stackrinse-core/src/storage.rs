@@ -455,36 +455,6 @@ mod tests {
         assert!(!report.complete);
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn registered_vault_is_not_probed_or_measured_as_a_bun_package() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let caches = root.join("bun-store");
-        let vault = caches.join(crate::policy::VAULT_DIRECTORY);
-        fs::create_dir_all(vault.join("builds")).unwrap();
-        fs::write(vault.join("package.json"), b"hidden package").unwrap();
-        fs::write(vault.join("builds/item"), b"private").unwrap();
-        let vaults = Vaults::fixture(&vault);
-        let alias = caches.join("hidden@1.2.3@@@1");
-        fs::rename(vault, &alias).unwrap();
-        assert!(catalog::safe_directory(&alias.join("builds"), &vaults).is_err());
-        let normal = caches.join("normal@1.2.3@@@1");
-        fs::create_dir(&normal).unwrap();
-        fs::write(normal.join("package.json"), b"{}").unwrap();
-        let report = measure(
-            vec![location("bun-packages", &caches)],
-            &ScanOptions::default(),
-            &vaults,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert!(report.complete);
-        assert_eq!(report.unique_logical_bytes, 2);
-        assert_eq!(report.observations[0].skipped, 1);
-    }
-
     #[test]
     fn bun_measures_only_verified_packages_under_normal_and_scoped_names() {
         let fixture = tempfile::tempdir().unwrap();

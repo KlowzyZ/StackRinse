@@ -56,6 +56,7 @@ export function ScanLocations({
   const { mode, folders, drives, workspaceIds, remember } = selection;
   const [editing, setEditing] = useState<{ id?: number; name: string; folders: string[] } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [typed, setTyped] = useState("");
   const [picking, setPicking] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [pendingAll, setPendingAll] = useState(false);
@@ -172,6 +173,14 @@ export function ScanLocations({
       {editable && (
         <div className={"locationTools" + (dragging ? " dragging" : "")}>
           <button onClick={() => void pick()} disabled={locked}><FolderPlus size={16} />{picking ? "Choosing folders…" : "Add folders"}</button>
+          <form className="pathEntry" onSubmit={event => {
+            event.preventDefault();
+            const value = typed.trim().replace(/^"(.+)"$/, "$1");
+            if (value) { acceptFolders([value]); setTyped(""); }
+          }}>
+            <input aria-label="Folder path" placeholder="Paste a folder path" value={typed} disabled={locked} onChange={e => setTyped(e.target.value)} />
+            <button disabled={locked || !typed.trim()}>Add path</button>
+          </form>
           {!!folderList.length && <>
             <button className="linkBtn" disabled={locked} onClick={() => void pick(true)}>Replace selection</button>
             <button className="linkBtn" disabled={locked} onClick={() => replaceFolders([])}>Clear selection</button>
@@ -245,6 +254,8 @@ export function ScanLocations({
                 <button className="linkBtn" disabled={locked || !eligible.length} onClick={() => setSelection({ ...selection, drives: eligible.flatMap((v) => v.selection ? [v.selection] : []) })}>Select eligible drives</button>
               </div>
             )}
+            {!!drives.length && <div className="locationTools"><span>{usableDrives.length} selected</span>
+              <button className="linkBtn" disabled={locked} onClick={() => setSelection({ ...selection, drives: [] })}>Clear drives</button></div>}
             <ul className="locationList driveList">
               {listedDrives.map((v) => {
                 const chosen = usableDrives.some((item) => item.root === v.root);

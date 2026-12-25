@@ -5,6 +5,9 @@ import type { ContainerReport } from "../src/container-storage";
 import { connectDesktop } from "./desktop-bridge";
 import { scanFixture } from "./workspace";
 
+// The native container view is Linux-only, including when the test host is Windows.
+test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36" });
+
 const fixtureOutput = process.env.STACKRINSE_CONTAINER_REPORT;
 
 test("Docker inventory is explicit, separate and read-only", async ({ page }) => {

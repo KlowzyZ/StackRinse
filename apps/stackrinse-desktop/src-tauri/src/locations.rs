@@ -127,8 +127,6 @@ pub(crate) async fn pick_folders(app: AppHandle) -> Result<Vec<PathBuf>> {
             .into_iter()
             .map(|path| path.into_path().map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>>>()?;
-        #[cfg(all(windows, feature = "managed-shell-qualification"))]
-        crate::managed::record_picker(&app, &result)?;
         Ok(result)
     })
     .await

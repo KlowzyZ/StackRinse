@@ -1,4 +1,4 @@
-param([long]$Handle, [string]$Screenshot, [switch]$Maximize, [string]$RecoveryState)
+param([long]$Handle, [string]$Screenshot, [switch]$Maximize)
 
 $ErrorActionPreference = 'Stop'
 try {
@@ -43,71 +43,29 @@ try {
 }
 if (-not $action.Current.IsEnabled) { throw 'New scan stayed disabled after settings initialization.' }
 
-if ($RecoveryState) {
-    $nav = Find-Control 'Recovery Center'
-    if (-not $nav) { throw 'Recovery Center navigation was not exposed.' }
-    $nav.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $separator = [char]0x00B7
-    $recordName = "fixture.cpython-312.pyc $separator $RecoveryState"
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    do {
-        $record = Find-Control $recordName
-        if (-not $record) {
-            $record = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-                ([string]$_.Current.Name).StartsWith("$recordName ", [StringComparison]::Ordinal)
-            } | Select-Object -First 1
+$modes = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces')
+$missing = $modes
+for ($attempt = 0; $attempt -lt 2 -and $missing; $attempt++) {
+    $action = Find-Control 'New scan'
+    if ($action -and $action.Current.IsEnabled -and
+        $action.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+        try {
+            $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $invoke.Invoke()
+        } catch {
+            Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
+            exit 2
         }
-        if ($record) { break }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $record) { throw 'The native workbench did not render the genuine NTFS outcome.' }
-    if ($record.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text) {
-        $record = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($record)
     }
-    $pattern = $null
-    if ($record.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
-        $pattern.Expand()
-    } elseif ($record.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-        $pattern.Invoke()
-    } else {
-        Add-Type -AssemblyName System.Windows.Forms
-        $record.SetFocus()
-        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    }
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
-        $steps = Find-Control 'Recorded operation steps'
-        if ($steps) { break }
-        Start-Sleep -Milliseconds 250
+        $missing = $modes | Where-Object { -not (Find-Control $_) }
+        if (-not $missing) { break }
+        Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
-    if (-not $steps) { throw 'The recorded operation steps were not exposed after opening the record.' }
-    Write-Host "Windows UI Automation read a genuine recovery record with state '$RecoveryState'."
-} else {
-    $modes = @('Scan Folders', 'Scan Drives', 'Scan All Drives', 'Saved Workspaces')
-    $missing = $modes
-    for ($attempt = 0; $attempt -lt 2 -and $missing; $attempt++) {
-        $action = Find-Control 'New scan'
-        if ($action -and $action.Current.IsEnabled -and
-            $action.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
-            try {
-                $invoke = $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-                $invoke.Invoke()
-            } catch {
-                Write-Warning "Windows UI Automation could not invoke the renderer control: $_"
-                exit 2
-            }
-        }
-        $deadline = [DateTime]::UtcNow.AddSeconds(8)
-        do {
-            $missing = $modes | Where-Object { -not (Find-Control $_) }
-            if (-not $missing) { break }
-            Start-Sleep -Milliseconds 300
-        } while ([DateTime]::UtcNow -lt $deadline)
-    }
-    if ($missing) { throw "Missing scan mode controls: $($missing -join ', ')" }
-    Write-Host 'Windows UI Automation opened New scan and verified all four modes.'
 }
+if ($missing) { throw "Missing scan mode controls: $($missing -join ', ')" }
+Write-Host 'Windows UI Automation opened New scan and verified all four modes.'
 
 try {
     $bounds = $window.Current.BoundingRectangle

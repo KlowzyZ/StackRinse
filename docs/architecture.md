@@ -4,7 +4,7 @@ The Cargo workspace contains a headless discovery library, a terminal client and
 
 | Component | Responsibility |
 | --- | --- |
-| `crates/stackrinse-core` | Project and artifact evidence, traversal policy, classifications, logical size inventory and a dry-run plan |
+| `crates/stackrinse-core` | Project and artifact evidence, traversal policy, classifications, logical size inventory, review plans and cleanup |
 | `crates/stackrinse-cli` | Explicit roots, cancellation and terminal or JSON presentation |
 | `apps/stackrinse-desktop/src-tauri` | Native folder and save dialogs, settings and history persistence, scan lifetime and renderer IPC |
 | `apps/stackrinse-desktop/src` | Storage map, project navigation, candidate inspection, review, history and preferences |
@@ -18,6 +18,10 @@ A scan receives explicit roots, exclusions and protected project paths. Manifest
 A project reports its effective protection and any mandatory repository-boundary reason. Each candidate reports whether its logical size is complete. The renderer uses these fields to explain protection and partial measurements.
 
 The CLI formats the report directly. The native desktop host runs traversal outside the UI thread and forwards throttled progress events. The renderer uses the report for the category ring, sorting and detailed inspection. Only the native side touches the filesystem. Selecting a candidate for review does not grant a capability to delete it.
+
+## Cleanup
+
+The desktop locks inventory and preferences while resolving requests against the latest scan. Native-only snapshots retain project and folder IDs and a fingerprint of entry metadata. The core rechecks only the owning project and selected subtree for each item, rereads Git protection and reports skipped and failed attempts separately. Windows calls the Shell's recycle-only operation. Permanent deletion uses a separate Safe-only branch. The renderer refreshes inventory after the batch.
 
 ## Review snapshots
 
@@ -59,23 +63,21 @@ The global walker uses native metadata for filesystem boundaries and repeated ha
 
 Opt-in history stores global observations in the existing bounded JSON columns. Legacy payloads default to the project domain. The SQLite schema, settings and operation journal retain their existing formats. Complete global snapshots compare only against their own domain, identical versions, normalized exclusions and protections, and the same selected locations and observed root identities. Global exports use a distinct JSON kind and typed CSV rows while existing project export fields keep their meanings.
 
-## Recovery Center and review state
-
-The desktop reads a fixed, separate recovery journal in the per-user local application data directory. The reader checks the journal format, SQLite integrity, event ownership and complete per-operation transition history within bounded limits. Corruption or a newer format stops projection. The screen shows recorded state and paths as text. The reader has no filesystem action or journal writer. A missing journal returns an empty state without creating storage. Fixture journals stay in test directories.
+## Cleanup and review state
 
 Manual dry-run selections are evaluated from the current in-memory scan only. Each response contains an immutable inventory preview and reasons for paths left out. A persisted review policy version advances under the settings lock when roots, protection or exclusions change. Reverting preferences through another app instance does not revive an earlier preview. This is application-level revocation. The filesystem and Git state can still change independently.
 
-A future serial executor should commit one intent for one authorized item, make a platform-enforced exclusive move, and commit a verified result. Cancellation stops before starting another item. A completed item keeps its independent recovery record. A pending or uncertain item requires reconciliation before more movement. The current fixture protocol exercises one synthetic file and both movement directions. Grouping effects into a production operation requires a later journal version and independent review.
+`stackrinse_core::cleanup::clean` is shared by the CLI and the desktop `clean` command. It groups the selection by project, scans each project again, and acts only on items whose fresh tier still allows the requested method. It then calls the platform Recycle Bin or Trash (`IFileOperation` on Windows, `NSFileManager` on macOS, the freedesktop Trash on Linux) or, for an explicit permanent request, removes a Safe item. Every attempt is appended to a JSON Lines log. A failed item is reported and never retried another way. [Safety](safety.md#how-cleanup-works)
 
 ## Storage Insights
 
-The core reduces a current inventory to bounded rankings, concentration and uncertainty observations. It uses native path ordering to resolve ties and emits at most six items per ranking. The application derives insights during a scan and renders the compact result. Rankings neither consult the operation journal nor create dry-run plans.
+The core reduces a current inventory to bounded rankings, concentration and uncertainty observations. It uses native path ordering to resolve ties and emits at most six items per ranking. The application derives insights during a scan and renders the compact result. Rankings never create cleanup plans.
 
 History applies its existing scope checks before deriving decreases, increases, top-three concentration or shared-store changes. Observed lockfile names and manifest times are additive JSON payload fields. Older snapshots omit them. Derived ranks are never required to deserialize history and are not stored by the desktop.
 
 ## Desktop startup and navigation
 
-The renderer loads settings once for preferences and initial automation state. The first History read checks for a database before opening SQLite. History, Automation, Storage Insights, Recovery Center and Settings load their renderer modules on navigation. Overview retains a bounded ranking and summary for the current report across route changes. [Native lifecycle](native-lifecycle.md)
+The renderer loads settings once for preferences and initial automation state. The first History read checks for a database before opening SQLite. History, Automation, Storage Insights and Settings load their renderer modules on navigation. Overview retains a bounded ranking and summary for the current report across route changes. [Native lifecycle](native-lifecycle.md)
 
 ## Automation
 
@@ -85,4 +87,4 @@ Automation is an additive, versioned section of the settings document. Updates u
 
 ## Distribution and diagnostics
 
-The About distribution module keeps release discovery and diagnostics outside startup. Rust owns the fixed HTTPS release endpoint, platform and channel matching, and the short-lived in-memory cache. Diagnostics serialize an allowlisted build payload and reuse the atomic no-overwrite inventory export writer after the native Save dialog. Neither path participates in inventory nor recovery authorization. [Release checks](updates.md) · [Diagnostic report](diagnostics.md)
+The About distribution module keeps release discovery and diagnostics outside startup. Rust owns the fixed HTTPS release endpoint, platform and channel matching, and the short-lived in-memory cache. Diagnostics serialize an allowlisted build payload and reuse the atomic no-overwrite inventory export writer after the native Save dialog. Neither path participates in inventory or cleanup authorization. [Release checks](updates.md) · [Diagnostic report](diagnostics.md)

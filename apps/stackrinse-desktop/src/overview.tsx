@@ -1,3 +1,4 @@
+import { locationPath } from "./scan-model";
 import { useState, type ReactNode } from "react";
 import { ExportControl } from "./export-control";
 import {
@@ -281,8 +282,8 @@ export function Overview({
             <p>
               <ShieldCheck size={17} aria-hidden="true" />
               <span>
-                Scans run locally in the folders you choose. Cleanup review is a
-                read-only preview.
+                Scans run locally in the folders you choose. Cleanup moves only the
+                items you confirm, to the Recycle Bin or Trash.
               </span>
             </p>
           </div>
@@ -425,7 +426,7 @@ export function Overview({
             </button>
           </header>
           {data.top.length ? (
-            data.top.map((p) => <ProjectRow key={p.path} p={p} open={open} />)
+            data.top.map((p) => <ProjectRow key={p.path} p={p} open={open} displayPath={path => locationPath(path, report?.scope)} />)
           ) : (
             <Empty title={report ? "No projects discovered" : "Ready to scan"}>
               {report
@@ -454,7 +455,7 @@ export function Overview({
           </div>
           <div className="safetyFoot">
             <LockKeyhole size={14} />
-            Read-only discovery
+            Scans never change files
           </div>
         </section>
       </div>

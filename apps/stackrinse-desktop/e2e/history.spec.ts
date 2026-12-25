@@ -170,12 +170,8 @@ test("filters incompatible snapshots and manages saved history with the keyboard
     await expect(page.getByText("cache", { exact: true })).toBeVisible();
     await pageButton(page, "Overview").click();
     await scan(page);
-    // A symlink inside an otherwise recognized artifact leaves the measurement partial.
-    const { symlinkSync } = await import("node:fs");
-    symlinkSync(
-      "librelay.rlib",
-      join(fixture.root, "relay-engine/target/debug/linked"),
-    );
+    // Reserved metadata makes this scan partial on every supported platform.
+    mkdirSync(join(fixture.root, "relay-engine/target/debug/.git"));
     await scan(page);
     await pageButton(page, "History").click();
     await expect(

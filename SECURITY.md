@@ -1,6 +1,6 @@
 # Security
 
-The Windows alpha supports scan and dry-run review. Its production command surface has no cleanup, quarantine, restore, purge or permanent-delete operation. Include the executable SHA-256 from `BUILD.txt` when reporting unexpected behavior in a portable build.
+StackRinse 0.4 can recycle reviewed project artifacts and permanently delete Safe selections. Report unexpected deletion, an unverified recycle operation, or stale protection as a security issue. Include the build commit and package hash.
 
 A scan report can reveal usernames, project names and directory structure. Replace identifying paths with a minimal temporary fixture before sharing logs or screenshots.
 
