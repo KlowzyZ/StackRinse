@@ -372,6 +372,20 @@ fn go_and_cmake_require_context_and_separate_build_outputs() {
 }
 
 #[test]
+fn handmade_build_directory_is_not_a_cmake_candidate() {
+    let (_temp, root) = root();
+    file(&root, "CMakeLists.txt", "project(demo)");
+    file(&root, "build/notes.md", "Release notes");
+    file(&root, "build/release.zip", "saved archive");
+
+    let report = inventory(&root, Default::default());
+    assert!(report.inventory_complete());
+    assert_eq!(report.projects.len(), 1);
+    assert_eq!(report.projects[0].ecosystems, ["CMake"]);
+    assert!(report.projects[0].candidates.is_empty());
+}
+
+#[test]
 fn incomplete_and_cancelled_inventory_never_inflates_reviewable_size() {
     let (_temp, root) = root();
     file(&root, "Cargo.toml", "");
